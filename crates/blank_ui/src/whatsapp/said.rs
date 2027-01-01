@@ -5,6 +5,7 @@ use super::{
     Formatted,
     brush::Brush,
     bubble::{Bubble, button},
+    place::place_words,
 };
 use crate::icons;
 
@@ -51,7 +52,7 @@ fn message(content: &Content, brush: &Brush) -> Vec<AnyElement> {
             footer,
             buttons,
         } => {
-            let bubble = top(bubble, header)
+            let bubble = top(bubble, header, brush)
                 .text(&Formatted::new(text))
                 .footer(footer);
             buttons.iter().fold(bubble, |bubble, words| {
@@ -75,7 +76,7 @@ fn message(content: &Content, brush: &Brush) -> Vec<AnyElement> {
             footer,
             label,
             ..
-        } => top(bubble, header)
+        } => top(bubble, header, brush)
             .text(&Formatted::new(text))
             .footer(footer)
             .button(button(Some(icons::EXTERNAL_LINK), label, zoom)),
@@ -111,10 +112,27 @@ fn under(bubble: Bubble, text: &str) -> Bubble {
 }
 
 /// What stands at the top of a message.
-fn top(bubble: Bubble, header: &Header) -> Bubble {
-    match header {
-        Header::Text { text } if text.is_empty() => bubble.title("Header"),
-        Header::Text { text } => bubble.title(text),
-        _ => bubble,
+fn top(bubble: Bubble, header: &Header, brush: &Brush) -> Bubble {
+    let (drawing, place) = match header {
+        Header::None => return bubble,
+        Header::Text { text } if text.is_empty() => return bubble.title("Header"),
+        Header::Text { text } => return bubble.title(text),
+        Header::Image { file: Some(file) } => {
+            return bubble.wide().part(brush.top_picture(Some(file)));
+        }
+        Header::Image { file: None } | Header::Gif { .. } => (icons::IMAGE, None),
+        Header::Video { .. } => (icons::VIDEO, None),
+        Header::Document { .. } => (icons::FILE_TEXT, None),
+        Header::Location { place } => (icons::MAP_PIN, Some(place)),
+    };
+    let bubble = bubble.wide().part(brush.top_icon(drawing));
+    match place {
+        None => bubble,
+        Some(Some(place)) => bubble.part(place_words(
+            place.name.clone(),
+            place.address.clone(),
+            brush.zoom,
+        )),
+        Some(None) => bubble.part(place_words("{{Location name}}", "{{Address}}", brush.zoom)),
     }
 }

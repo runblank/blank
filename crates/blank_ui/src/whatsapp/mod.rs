@@ -8,6 +8,7 @@ mod bubble;
 mod colors;
 mod formatted;
 mod phone;
+mod place;
 mod said;
 mod zoom;
 
