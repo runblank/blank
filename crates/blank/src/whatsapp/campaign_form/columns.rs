@@ -21,6 +21,8 @@ pub struct Column {
     /// What stands above it.
     pub title: SharedString,
     pub kind: ColumnKind,
+    /// Something stands in it.
+    pub filled: bool,
     /// The same few values stand in it again and again.
     pub repeats: bool,
     /// It holds days that are still to come.
@@ -85,6 +87,7 @@ impl Columns {
                     name: column.name.clone(),
                     title: title(column),
                     kind: column.kind,
+                    filled: cells(&page.rows, at).next().is_some(),
                     repeats: repeats(&page.rows, at),
                     ahead: false,
                 })

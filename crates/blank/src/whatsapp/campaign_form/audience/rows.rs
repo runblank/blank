@@ -12,6 +12,15 @@ use crate::whatsapp::{
     parts::{ColumnWidth, TableColumn, found},
 };
 
+/// So many columns have room beside the name and the phone number without cutting a date.
+const MOST_BESIDE: usize = 5;
+
+/// The other columns that stand in the table: the first ones of the list that hold something.
+fn beside(columns: &Columns) -> impl Iterator<Item = &Column> {
+    let filled = columns.others().filter(|column| column.filled);
+    filled.take(MOST_BESIDE)
+}
+
 /// The name and the phone number come first, then the other columns of the list.
 pub fn table_columns(columns: &Columns) -> Vec<TableColumn> {
     let named = |column: &Column, width| {
@@ -21,8 +30,7 @@ pub fn table_columns(columns: &Columns) -> Vec<TableColumn> {
     let name = name.map(|column| named(column, ColumnWidth::Share(1.5)));
     let phone = columns.phone();
     let phone = phone.map(|column| named(column, ColumnWidth::Fixed(124.0)));
-    let others = columns.others();
-    let others = others.map(|column| named(column, ColumnWidth::Share(1.0)));
+    let others = beside(columns).map(|column| named(column, ColumnWidth::Share(1.0)));
     name.into_iter().chain(phone).chain(others).collect()
 }
 
@@ -86,7 +94,7 @@ pub fn cells(row: &AudiencePerson, columns: &Columns, search: &str, cx: &App) ->
         true => div().child("No number"),
         false => div().truncate().child(found(row.phone.clone(), search, cx)),
     };
-    let others = columns.others().map(|column| {
+    let others = beside(columns).map(|column| {
         let words = found(in_table(row, column), search, cx);
         div().truncate().child(words)
     });
