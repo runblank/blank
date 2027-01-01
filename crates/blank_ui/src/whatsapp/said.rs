@@ -6,7 +6,7 @@ use super::{
     brush::Brush,
     bubble::{Bubble, button},
     cards::{card, cards},
-    group::group_link,
+    group::{group_link, join_sheet},
     list::{address_sheet, list_sheet},
     order::{order_sheet, order_status, payment},
     permission::{permission, permission_sheet},
@@ -42,6 +42,20 @@ impl Said {
     pub(super) fn draw(&self, brush: &Brush, cx: &mut App) -> Vec<AnyElement> {
         match self {
             Self::Message(content) => message(content, brush, cx),
+        }
+    }
+
+    /// The invite behind the link of a group.
+    pub(super) fn group_sheet(&self, about: &str, brush: &Brush) -> Option<AnyElement> {
+        let Self::Message(content) = self;
+        match content {
+            Content::GroupLink {
+                group,
+                photo,
+                approved,
+                ..
+            } => Some(join_sheet(group, photo.as_ref(), about, *approved, brush)),
+            _ => None,
         }
     }
 

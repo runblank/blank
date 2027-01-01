@@ -46,6 +46,8 @@ pub struct Phone {
     questions: Vec<SharedString>,
     /// The commands of the business and what each does.
     commands: Vec<(SharedString, SharedString)>,
+    /// What the group is for whose invite is open.
+    joins: Option<SharedString>,
     flow: Option<Rc<Flow>>,
     /// The open screen of the flow and who is told to change it, when the phone doesn't
     /// decide itself.
@@ -70,6 +72,7 @@ impl Phone {
             typed: SharedString::default(),
             questions: Vec::new(),
             commands: Vec::new(),
+            joins: None,
             flow: None,
             screen: None,
         }
@@ -130,6 +133,13 @@ impl Phone {
         self.typed("/")
     }
 
+    /// Opens the invite of the group whose link stands in the chat. `about` is what the
+    /// group is for.
+    pub fn joins(mut self, about: impl Into<SharedString>) -> Self {
+        self.joins = Some(about.into());
+        self
+    }
+
     /// The flow that opens from a button in the chat.
     pub fn flow(mut self, flow: impl Into<Rc<Flow>>) -> Self {
         self.flow = Some(flow.into());
@@ -156,6 +166,13 @@ impl Phone {
         flow_screen(self.flow.as_ref()?, at?, brush, window, cx)
     }
 
+    /// The sheet that is open without a tap in the chat.
+    fn own_sheet(&self, brush: &Brush) -> Option<AnyElement> {
+        let about = self.joins.as_ref()?;
+        let mut said = self.said.iter();
+        said.find_map(|said| said.group_sheet(about, brush))
+    }
+
     /// The phone at one size.
     fn frame(
         self,
@@ -166,10 +183,12 @@ impl Phone {
     ) -> Stateful<Div> {
         let zoom = brush.zoom;
         let screen = self.open_screen(&brush, window, cx);
-        let sheet = brush.touched.read(cx).opened().and_then(|(message, card)| {
+        let opened = brush.touched.read(cx).opened();
+        let sheet = opened.and_then(|(message, card)| {
             brush.message = message;
             self.said.get(message)?.sheet(card, &brush)
         });
+        let sheet = sheet.or_else(|| self.own_sheet(&brush));
         div()
             .id(self.id.clone())
             .relative()

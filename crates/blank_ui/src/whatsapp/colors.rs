@@ -171,3 +171,13 @@ pub(super) fn answer() -> Hsla {
 pub(super) fn mine() -> Hsla {
     rgb(0xd9fdd3).into()
 }
+
+/// The chat behind the invite of a group.
+pub(super) fn lighter_dim() -> Hsla {
+    rgba(0x0b141a6b).into()
+}
+
+/// The short line at the top of such an invite.
+pub(super) fn grip() -> Hsla {
+    rgb(0xd1d7db).into()
+}
