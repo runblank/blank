@@ -137,6 +137,11 @@ impl FormText {
         self
     }
 
+    /// What takes the typing in the field. It tells when Enter is pressed.
+    pub fn input(&self) -> &Entity<TextInput> {
+        &self.input
+    }
+
     pub fn text<'a>(&self, cx: &'a App) -> &'a str {
         self.input.read(cx).text()
     }

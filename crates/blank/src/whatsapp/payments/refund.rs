@@ -1,7 +1,7 @@
 //! Giving money back: how much and how fast.
 
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, PickChoice, Segmented, SegmentedEvent, TextStyles};
+use blank_ui::{Button, PickChoice, Segmented, SegmentedEvent, TextInputEvent, TextStyles};
 use blank_whatsapp::{Money, RefundSpeed, Refusal, rules::selling::wrong_refund};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent,
@@ -43,7 +43,7 @@ pub struct RefundAsked {
     waits: bool,
     /// Why it wasn't given back.
     refused: Option<SharedString>,
-    _heard: [Subscription; 2],
+    _heard: [Subscription; 3],
 }
 
 impl EventEmitter<RefundEvent> for RefundAsked {}
@@ -62,7 +62,13 @@ impl RefundAsked {
             let speed = Segmented::new(cx).like_field().full().tall();
             speed.with_choices(choices.into()).with_chosen(SPEEDS[0].0)
         });
+        let input = amount.read(cx).input().clone();
         let heard = [
+            cx.subscribe(&input, |this, _, event, cx| {
+                if matches!(event, TextInputEvent::Submitted(_)) {
+                    this.refund(cx);
+                }
+            }),
             cx.subscribe(&amount, |this, _, event, cx| {
                 if *event == FormFieldEvent::Changed {
                     this.refused = None;
