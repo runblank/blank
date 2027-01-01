@@ -10,6 +10,7 @@ mod colors;
 mod flow;
 mod formatted;
 mod group;
+mod lines;
 mod list;
 mod offer;
 mod order;
@@ -28,6 +29,7 @@ mod zoom;
 
 pub use brush::Words;
 pub use formatted::{Formatted, Look};
+pub use lines::{contact_line, file_line};
 pub use offer::{ChangedOffer, SignUp};
 pub use page::{Details, Page, Profile, Reached};
 pub use phone::Phone;
