@@ -17,7 +17,9 @@ mod key;
 mod meta;
 #[allow(dead_code)]
 mod news;
-mod standing;
+mod reading;
+
+use reading::standing;
 
 /// What the server keeps for WhatsApp while it runs.
 pub(crate) struct WhatsApp {
@@ -80,8 +82,4 @@ where
         .map_err(|error| Failure::new(code::INVALID_PARAMS, format!("{}: {error}", M::NAME)))?;
     let answer = run(params).await?;
     serde_json::to_value(answer).map_err(|error| Failure::new(code::FAILED, error.to_string()))
-}
-
-fn failed(error: anyhow::Error) -> Failure {
-    Failure::new(code::FAILED, format!("{error:#}"))
 }

@@ -9,7 +9,10 @@ use blank_protocol::{
 use super::failed;
 use crate::shared::{Shared, unix_secs};
 
-pub(super) async fn standing(shared: &Shared, db: &Database) -> Result<Standing, Failure> {
+pub(in crate::whatsapp) async fn standing(
+    shared: &Shared,
+    db: &Database,
+) -> Result<Standing, Failure> {
     let by = WhatsAppBy::Person;
     let numbers = db.whatsapp_numbers(by).await.map_err(failed)?;
     if numbers.is_empty() {
