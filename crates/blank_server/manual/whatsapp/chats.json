@@ -38,7 +38,7 @@
       "add.cards.address": "Full address, starting with https://.",
       "add.cards.answers": "In place of a link: up to 2 answers they can tap."
     },
-    "form": ["content"],
+    "form": ["content", "add.location.link"],
     "example": {"to": "Ella Moore", "text": "Hi Ella, the handles arrive on Tuesday. Shall we come on Wednesday?", "add": {"buttons": ["Wednesday is fine", "Another day"]}},
     "gives": "The message's id and the state accepted. Accepted only means Meta took it.",
     "later": "delivered, read or failed, in whatsapp.messages"

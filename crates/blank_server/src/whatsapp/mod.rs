@@ -23,6 +23,7 @@ mod current;
 mod files;
 mod functions;
 mod key;
+pub(crate) mod library;
 mod look;
 mod mark;
 mod meta;
