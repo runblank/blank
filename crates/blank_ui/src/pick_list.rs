@@ -921,22 +921,17 @@ impl Render for PickList {
                 .map(|choice| choice.label.clone())
                 .unwrap_or_else(|| key.clone())
         });
+        // In a form with sections, a field that can't be changed is grey like its text fields.
+        let shut = self.disabled && self.size == PickListSize::Tall;
+        let (ground, off) = match shut {
+            true => (colors.shut, colors.soft),
+            false => (colors.field, colors.off),
+        };
         let (words, words_color) = match &chosen_label {
-            Some(label) => (
-                label.clone(),
-                if self.disabled {
-                    colors.off
-                } else {
-                    colors.ink
-                },
-            ),
+            Some(label) => (label.clone(), if self.disabled { off } else { colors.ink }),
             None => (
                 self.placeholder.clone(),
-                if self.disabled {
-                    colors.off
-                } else {
-                    colors.hint
-                },
+                if self.disabled { off } else { colors.hint },
             ),
         };
 
@@ -951,7 +946,7 @@ impl Render for PickList {
             .rounded(px(CORNER_CONTROL))
             .border_1()
             .border_color(border)
-            .bg(colors.field)
+            .bg(ground)
             .overflow_hidden()
             .text_body()
             .text_color(colors.ink)
@@ -972,11 +967,7 @@ impl Render for PickList {
                     .data(icons::CHEVRON_DOWN)
                     .flex_none()
                     .size(px(13.0))
-                    .text_color(if self.disabled {
-                        colors.off
-                    } else {
-                        colors.soft
-                    }),
+                    .text_color(if self.disabled { off } else { colors.soft }),
             );
         if active {
             field = field.shadow(vec![
