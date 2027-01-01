@@ -530,14 +530,15 @@ impl Place {
             | Self::Link { name }
             | Self::Greeting { name }
             | Self::SignUpLink { name } => name.clone().into(),
-            Self::Product { .. } | Self::GroupInfo { .. } => SharedString::default(),
+            // A draft is still being made, and only the form knows whether it is one.
+            Self::TemplateForm {
+                start: TemplateStart::Edit(_),
+            }
+            | Self::Product { .. }
+            | Self::GroupInfo { .. } => SharedString::default(),
             Self::Connect { .. } => "Connect WhatsApp".into(),
             Self::MoveNumber { number } => format!("Use {number} only in Blank").into(),
-            Self::TemplateForm { start } => form(
-                matches!(start, TemplateStart::Edit(_)),
-                "Edit template",
-                "Create template",
-            ),
+            Self::TemplateForm { .. } => "Create template".into(),
             Self::TemplateLibrary => "Template library".into(),
             Self::TemplateGroups => "Template groups".into(),
             Self::TemplateGroupForm { group, .. } | Self::GroupForm { group } => {
