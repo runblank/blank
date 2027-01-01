@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use super::{Left, Why, number, reports};
 use crate::{
     shared::Shared,
-    whatsapp::{look, news},
+    whatsapp::{flows::answers, look, news},
 };
 
 /// How many things are taken in with one change of the database.
@@ -190,16 +190,18 @@ async fn follow(shared: &Arc<Shared>, db: &Database, taken: WhatsAppTaken) -> Op
             }
         }
         WhatsAppTaken::Came(message) => {
+            shared.whatsapp.files.notify_one();
+            // The windows look once it stands as it stays, such as in the words of a flow.
+            let why = sets_off(shared, db, &message).await;
             news::changed(shared, &chats, Some(&message.chat));
             news::changed(shared, &[Part::Standing], None);
             if message.from_customer {
                 // It can be the answer to a campaign.
                 news::changed(shared, &[Part::Campaigns], None);
             }
-            shared.whatsapp.files.notify_one();
-            return sets_off(db, &message).await;
+            return why;
         }
-        WhatsAppTaken::Again(message) => return sets_off(db, &message).await,
+        WhatsAppTaken::Again(message) => return sets_off(shared, db, &message).await,
     }
     None
 }
@@ -207,9 +209,10 @@ async fn follow(shared: &Arc<Shared>, db: &Database, taken: WhatsAppTaken) -> Op
 /// What a message that came in sets off besides, by what it holds. Each part of WhatsApp that
 /// has something to do with one has its line here. Meta can tell the same message twice, and
 /// then this runs twice.
-async fn sets_off(db: &Database, message: &WhatsAppMessage) -> Option<Why> {
+async fn sets_off(shared: &Arc<Shared>, db: &Database, message: &WhatsAppMessage) -> Option<Why> {
     let done = match message.kind.as_str() {
         "call_permission" if message.from_customer => may_call(db, message).await,
+        "flow_answer" if message.from_customer => answers::came(shared, db, message).await,
         "text" if message.from_customer => db.whatsapp_through_link(&message.id).await,
         _ => Ok(()),
     };
