@@ -5,8 +5,8 @@ use blank_core::ListQuery;
 use blank_protocol::whatsapp::{Listed, Part, WhatsAppNews};
 use blank_ui::Segmented;
 use gpui::{
-    AnyElement, App, Context, Entity, IntoElement, Render, Subscription, Task, Window, div,
-    prelude::*,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, Subscription,
+    Task, Window, div, prelude::*,
 };
 
 use super::{
@@ -202,6 +202,12 @@ impl<K: Kept> KeptList<K> {
         let (finder, read) = (self.finder.as_ref()?, self.read.as_ref()?);
         let words = finder.read(cx).count(read.total, read.all);
         (!self.pages.read(cx).is_shown()).then(|| list_count(words, cx))
+    }
+}
+
+impl<K: Kept> Focusable for KeptList<K> {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.table.focus_handle(cx)
     }
 }
 

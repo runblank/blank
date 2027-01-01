@@ -23,7 +23,8 @@ pub mod rows;
 use blank_protocol::whatsapp::WhatsAppNews;
 use blank_ui::{PickChoice, Segmented, SegmentedEvent, icons};
 use gpui::{
-    AnyElement, Context, Entity, IntoElement, Render, Subscription, Window, div, prelude::*,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, Subscription,
+    Window, div, prelude::*,
 };
 
 use self::{
@@ -103,6 +104,10 @@ impl LinksView {
         self.choose(cx);
         self.count(cx);
         self.show_beside(cx);
+        // The keys go through the rows from the start.
+        if let Some(keys) = self.keyboard(cx) {
+            window.focus(&keys, cx);
+        }
     }
 
     /// Marks the list that is shown in the choice.
@@ -190,6 +195,15 @@ impl PlaceView for LinksView {
             lists.links.update(cx, |links, cx| links.heard(news, cx));
             lists.greetings.update(cx, |list, cx| list.heard(news, cx));
             lists.sign_ups.update(cx, |list, cx| list.heard(news, cx));
+        }
+    }
+
+    fn keyboard(&self, cx: &App) -> Option<FocusHandle> {
+        let lists = self.lists.as_ref()?;
+        match self.part {
+            LinksPart::Links => Some(lists.links.focus_handle(cx)),
+            LinksPart::Greetings => Some(lists.greetings.focus_handle(cx)),
+            LinksPart::SignUps => None,
         }
     }
 }
