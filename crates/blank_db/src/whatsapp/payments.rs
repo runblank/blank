@@ -62,11 +62,12 @@ impl Database {
 
     /// Keeps the money that came for an order a second time as a payment of its own, so that it
     /// can go back to where it came from. `paid` is that payment with the reference it was paid
-    /// by, and gets an order number that is free. Does nothing when it is kept already.
+    /// by, and gets an order number that is free. Does nothing when it is kept already. Gives
+    /// whether it is new.
     pub fn whatsapp_paid_twice(
         &self,
         paid: WhatsAppPayment,
-    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
             write(&db, WhatsAppBy::Blank, async |conn| {
@@ -86,13 +87,14 @@ impl Database {
                 .await
                 .context("find a number for what was paid twice")?;
                 let Some(order_number) = moved else {
-                    return Ok(());
+                    return Ok(false);
                 };
                 let paid = WhatsAppPayment {
                     order_number,
                     ..paid
                 };
-                add_many(conn, &[paid], false).await.map(drop)
+                add_many(conn, &[paid], false).await?;
+                Ok(true)
             })
             .await
         })

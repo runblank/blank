@@ -14,7 +14,7 @@ use serde_json::Value;
 use tokio::sync::Notify;
 
 use super::{
-    goes_on::goes_on,
+    goes_on::{goes_on, moves_up},
     stands::{Answer, alone, settle},
 };
 use crate::{
@@ -174,8 +174,11 @@ async fn look(
     .await?;
     let twice = std::mem::take(&mut *twice.lock().unwrap_or_else(PoisonError::into_inner));
     for paid in twice {
-        db.whatsapp_paid_twice(paid).await?;
-        super::changed(shared, &payment.chat);
+        let at = paid.paid_at.unwrap_or(paid.state_at);
+        if db.whatsapp_paid_twice(paid).await? {
+            moves_up(shared, db, &payment.chat, at).await?;
+            super::changed(shared, &payment.chat);
+        }
     }
     Ok(true)
 }

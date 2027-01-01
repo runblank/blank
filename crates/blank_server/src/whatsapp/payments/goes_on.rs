@@ -84,7 +84,12 @@ async fn saying(
 }
 
 /// A payment is news in its chat, as a message is.
-async fn moves_up(shared: &Arc<Shared>, db: &Database, chat: &str, at: i64) -> anyhow::Result<()> {
+pub(super) async fn moves_up(
+    shared: &Arc<Shared>,
+    db: &Database,
+    chat: &str,
+    at: i64,
+) -> anyhow::Result<()> {
     let newest = move |chat: &mut WhatsAppChat| chat.last_at = chat.last_at.max(at);
     let moved = db.change_whatsapp_row(WhatsAppBy::Blank, &[chat], newest);
     moved.await?;
