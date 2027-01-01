@@ -14,7 +14,7 @@ use blank_whatsapp::{AccountNews, AccountSaid, Held, Stop, Stopped, digits};
 use super::{
     look,
     meta::{Meta, MetaError},
-    news, set_up,
+    news, profile, set_up,
 };
 use crate::shared::{Shared, unix_secs};
 
@@ -273,7 +273,13 @@ pub(super) async fn look_again(
                 }
                 None => no_longer_reached(row, left, now),
             });
-        changed.await?;
+        // The profile of a number on a phone stays on the phone.
+        if let Some(row) = changed.await?
+            && row.state != "disconnected"
+            && !row.on_phone
+        {
+            profile::look(shared.clone(), row).await;
+        }
     }
     Ok(any_left)
 }

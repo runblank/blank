@@ -13,6 +13,7 @@ use serde_json::json;
 use super::{
     key, look,
     meta::{Meta, MetaError},
+    profile,
     service::ServiceError,
 };
 use crate::shared::{Shared, unix_secs};
@@ -114,6 +115,8 @@ async fn number(
     let kept = kept.map_err(|_| "the number could not be kept")?;
     if kept.on_phone {
         tokio::spawn(from_the_phone(shared.clone(), kept.clone()));
+    } else {
+        tokio::spawn(profile::look(shared.clone(), kept.clone()));
     }
     Ok((kept.name, kept.phone))
 }

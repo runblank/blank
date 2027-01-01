@@ -7,7 +7,7 @@ use std::{
 };
 
 use blank_whatsapp::Refusal;
-use reqwest::{Client, Method, Url, redirect::Policy};
+use reqwest::{Client, Method, RequestBuilder, Response, Url, redirect::Policy};
 use serde_json::Value;
 
 use super::key;
@@ -59,6 +59,23 @@ impl Line {
     pub(super) fn out_since(&self, known: Option<i64>) -> Option<i64> {
         let (last, out) = *self.reached.lock().unwrap_or_else(PoisonError::into_inner);
         if out { last.or(known) } else { None }
+    }
+
+    /// Fetches a photo from an address that Meta gave. Anybody may see it, so no key goes
+    /// along.
+    pub(super) async fn fetch(&self, address: &str, most: usize) -> Option<Vec<u8>> {
+        let (http, meta) = (self.http.as_ref()?, self.address.as_ref()?);
+        let url = Url::parse(address).ok()?;
+        // Plain `http` is only for the same stand-in that answers as Meta.
+        let as_meta = url.scheme() == meta.scheme() && url.host_str() == meta.host_str();
+        if url.scheme() != "https" && !as_meta {
+            return None;
+        }
+        let answer = http.get(url).send().await.ok()?;
+        if !answer.status().is_success() {
+            return None;
+        }
+        whole(answer, most).await.ok()
     }
 
     /// Keeps whether Meta answered.
@@ -171,9 +188,14 @@ impl<'a> Meta<'a> {
         if !in_address {
             asked = asked.json(with);
         }
+        self.answer(asked).await
+    }
+
+    /// Sends what is asked and reads what Meta says.
+    async fn answer(&self, asked: RequestBuilder) -> Result<Value, MetaError> {
         let answer = asked.send().await;
         self.line.note(answer.is_ok());
-        let mut answer = answer.map_err(|error| {
+        let answer = answer.map_err(|error| {
             if error.is_connect() {
                 MetaError::NotReached
             } else {
@@ -181,13 +203,7 @@ impl<'a> Meta<'a> {
             }
         })?;
         let went_well = answer.status().is_success();
-        let mut bytes = Vec::new();
-        while let Some(part) = answer.chunk().await.map_err(|_| MetaError::NoAnswer)? {
-            if bytes.len() + part.len() > MOST_ANSWER_BYTES {
-                return Err(MetaError::NoAnswer);
-            }
-            bytes.extend_from_slice(&part);
-        }
+        let bytes = whole(answer, MOST_ANSWER_BYTES).await?;
         let said: Value = serde_json::from_slice(&bytes).map_err(|_| MetaError::NoAnswer)?;
         match no_in(&said) {
             Some(no) => {
@@ -198,6 +214,18 @@ impl<'a> Meta<'a> {
             None => Err(MetaError::NoAnswer),
         }
     }
+}
+
+/// Everything an answer holds, when it isn't more than `most` bytes.
+async fn whole(mut answer: Response, most: usize) -> Result<Vec<u8>, MetaError> {
+    let mut bytes = Vec::new();
+    while let Some(part) = answer.chunk().await.map_err(|_| MetaError::NoAnswer)? {
+        if bytes.len() + part.len() > most {
+            return Err(MetaError::NoAnswer);
+        }
+        bytes.extend_from_slice(&part);
+    }
+    Ok(bytes)
 }
 
 /// The no in an answer of Meta, when it holds one.

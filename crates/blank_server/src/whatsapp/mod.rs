@@ -19,6 +19,7 @@ mod key;
 mod look;
 mod meta;
 mod news;
+mod profile;
 mod reading;
 mod service;
 mod set_up;
