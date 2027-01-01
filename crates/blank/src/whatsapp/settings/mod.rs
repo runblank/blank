@@ -3,7 +3,9 @@
 mod attempt;
 pub mod blocked;
 pub mod connect;
+mod doing;
 pub mod move_number;
+mod number_name;
 pub mod profile;
 mod steps;
 mod where_used;

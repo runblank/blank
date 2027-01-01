@@ -1,10 +1,14 @@
 //! Connecting a number, in the browser and back.
 
 use blank_protocol::whatsapp::ConnectBegin;
-use blank_ui::Button;
-use gpui::{Context, Div, Entity, IntoElement, Render, Subscription, Window, div, prelude::*, px};
+use blank_theme::ActiveTheme;
+use blank_ui::{Button, TextStyles};
+use gpui::{
+    Context, Div, Entity, Focusable, IntoElement, Render, Subscription, Window, div, prelude::*, px,
+};
 
 use super::attempt::{Attempt, AttemptEvent, waiting_line};
+use super::number_name::NumberName;
 use super::steps::{steps_card, steps_failure, steps_list, steps_page};
 use super::where_used::where_used;
 use crate::whatsapp::{Frame, PlaceView};
@@ -53,7 +57,17 @@ pub struct ConnectView {
     /// The number stays on the phone too, and isn't used only in Blank.
     on_phone: bool,
     attempt: Entity<Attempt>,
+    /// The number that is connected now and wants a name.
+    connected: Option<Connected>,
     _heard: [Subscription; 2],
+}
+
+/// A number that was just connected.
+struct Connected {
+    number: String,
+    phone: String,
+    /// The field for its name, made when the window first draws it.
+    name: Option<(Entity<NumberName>, Subscription)>,
 }
 
 impl ConnectView {
@@ -73,6 +87,7 @@ impl ConnectView {
             frame,
             again,
             attempt,
+            connected: None,
             _heard: heard,
         };
         if this.again.is_some() {
@@ -90,10 +105,21 @@ impl ConnectView {
             .update(cx, |attempt, cx| attempt.begin(asked, cx));
     }
 
+    /// A new number gets a name next. One that connects again has its name already.
     fn ended(&mut self, event: &AttemptEvent, cx: &mut Context<Self>) {
-        if let AttemptEvent::Connected { .. } = event {
+        let AttemptEvent::Connected { number, phone } = event else {
+            return;
+        };
+        if self.again.is_some() {
             self.frame.back(cx);
+            return;
         }
+        self.connected = Some(Connected {
+            number: number.clone(),
+            phone: phone.clone(),
+            name: None,
+        });
+        cx.notify();
     }
 
     /// The choice where the number is used, and the button that begins.
@@ -141,13 +167,45 @@ impl ConnectView {
         let card = steps_card("WhatsApp", cx).child(waiting_line(cancel, cx));
         (card, steps_list(steps, None, cx))
     }
+
+    /// The name of the number that was connected.
+    fn naming(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<(Div, Div)> {
+        let connected = self.connected.as_mut()?;
+        let (name, _) = connected.name.get_or_insert_with(|| {
+            let (number, frame) = (connected.number.clone(), self.frame.clone());
+            let name = cx.new(|cx| NumberName::new(number, frame, window, cx));
+            window.focus(&name.focus_handle(cx), cx);
+            let named = cx.subscribe(&name, |this, _, _, cx| this.frame.back(cx));
+            (name, named)
+        });
+        let name = name.clone();
+        let label = div()
+            .mt(px(18.0))
+            .mb(px(5.0))
+            .text_meta()
+            .text_color(cx.theme().colors.soft)
+            .child("Name");
+        let done = Button::new("connect-done", "Done")
+            .working(name.read(cx).is_saving())
+            .on_click({
+                let name = name.clone();
+                move |_, _, cx| name.update(cx, |name, cx| name.save(cx))
+            });
+        let card = steps_card(connected.phone.clone(), cx)
+            .child(label)
+            .child(name)
+            .child(div().flex().mt(px(16.0)).child(done));
+        Some((card, div()))
+    }
 }
 
 impl PlaceView for ConnectView {}
 
 impl Render for ConnectView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (card, steps) = if self.attempt.read(cx).is_waiting() {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (card, steps) = if let Some(naming) = self.naming(window, cx) {
+            naming
+        } else if self.attempt.read(cx).is_waiting() {
             self.in_browser(cx)
         } else {
             self.choosing(cx)
