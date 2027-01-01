@@ -146,13 +146,13 @@ fn stay(said: &Value, trouble: Option<&Trouble>) -> Vec<(Who, Option<Trouble>)> 
     all.filter_map(one).collect()
 }
 
-fn people(all: &Value) -> Vec<Who> {
+pub(super) fn people(all: &Value) -> Vec<Who> {
     let all = all.as_array().into_iter().flatten();
     all.filter_map(named).collect()
 }
 
 /// Somebody in a group. Meta tells no names of them, only a username when they have one.
-fn named(one: &Value) -> Option<Who> {
+pub(super) fn named(one: &Value) -> Option<Who> {
     let who = Who::named(&one["wa_id"], &one["user_id"])?;
     Some(Who {
         username: text(&one["username"]).map(str::to_string),
