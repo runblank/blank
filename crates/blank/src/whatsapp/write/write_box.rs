@@ -207,6 +207,7 @@ impl WriteBox {
         let mut numbers = standing.into_iter().flat_map(|standing| &standing.numbers);
         let number: Option<&Number> = numbers.find(|number| number.name == from);
         Offers {
+            group: self.chat.as_ref().is_some_and(|chat| chat.is_group),
             few: self.without_template(),
             call_button: number.is_some_and(|number| number.can_call),
             asks_number: self.chat.as_ref().is_some_and(|chat| chat.phone.is_none()),

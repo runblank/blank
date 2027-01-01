@@ -280,6 +280,7 @@ impl WriteBox {
             Add::PhotoOrVideo => return self.choose(None, cx),
             Add::Document => return self.choose(Some(Attached::Document), cx),
             Add::Sticker => return self.choose(Some(Attached::Sticker), cx),
+            Add::Template => return self.choose_a_template(cx),
             Add::Say(what) => return self.say(chat, what, cx),
             Add::Flow => return self.send_flow(chat, cx),
             Add::Show(what) => return self.say(chat, Say::Show(what), cx),

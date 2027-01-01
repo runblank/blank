@@ -86,17 +86,19 @@ impl WriteBox {
     }
 
     fn choose_template(&self, cx: &mut Context<Self>) -> Button {
-        Button::new("choose-template", "Choose a template").on_click(cx.listener(
-            |this, _, _, cx| {
-                let Some(chat) = this.to() else {
-                    return;
-                };
-                let (to, frame, new) = (chat.clone(), this.frame.clone(), this.new.clone());
-                let dialog = cx.new(|cx| ChooseTemplate::new(to, frame, cx).writing_to(new));
-                this.frame
-                    .open_dialog(Place::ChooseTemplate { chat }, dialog, cx);
-            },
-        ))
+        Button::new("choose-template", "Choose a template")
+            .on_click(cx.listener(|this, _, _, cx| this.choose_a_template(cx)))
+    }
+
+    /// Opens the window that chooses a template for this chat.
+    pub(super) fn choose_a_template(&self, cx: &mut Context<Self>) {
+        let Some(chat) = self.to() else {
+            return;
+        };
+        let (to, frame, new) = (chat.clone(), self.frame.clone(), self.new.clone());
+        let dialog = cx.new(|cx| ChooseTemplate::new(to, frame, cx).writing_to(new));
+        self.frame
+            .open_dialog(Place::ChooseTemplate { chat }, dialog, cx);
     }
 
     /// The box while only a template can be sent.

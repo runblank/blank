@@ -19,6 +19,7 @@ pub enum Add {
     PhotoOrVideo,
     Document,
     Sticker,
+    Template,
     Say(Say),
     Flow,
     Show(Show),
@@ -28,6 +29,8 @@ pub enum Add {
 /// What the menu leaves out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Offers {
+    /// Only what WhatsApp takes in a group.
+    pub group: bool,
     /// Only what a business may send without a template after 24 hours.
     pub few: bool,
     pub call_button: bool,
@@ -83,6 +86,7 @@ impl PlusMenu {
 
     fn groups(&self) -> Vec<(&'static str, Vec<Row>)> {
         let Offers {
+            group,
             few,
             call_button,
             asks_number,
@@ -90,6 +94,11 @@ impl PlusMenu {
         } = self.offers;
         let photo = (Add::PhotoOrVideo, "Photo or video", icons::IMAGE);
         let document = (Add::Document, "Document", icons::FILE_TEXT);
+        let sticker = (Add::Sticker, "Sticker", icons::STICKER);
+        if group {
+            let template = (Add::Template, "Template", icons::COPY);
+            return vec![("Send", vec![photo, document, sticker, template])];
+        }
         let reply = (
             Add::Say(Say::Buttons),
             "Reply buttons",
@@ -105,7 +114,7 @@ impl PlusMenu {
         let send = vec![
             photo,
             document,
-            (Add::Sticker, "Sticker", icons::STICKER),
+            sticker,
             (Add::Say(Say::Location), "Location", icons::MAP_PIN),
             (Add::Say(Say::Contact), "Contact", icons::CONTACT_ROUND),
         ];

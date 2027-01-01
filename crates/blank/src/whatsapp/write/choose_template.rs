@@ -173,8 +173,9 @@ impl ChooseTemplate {
             from: None,
             to: None,
         });
+        let in_group = chat.is_some_and(|chat| chat.is_group).then(for_groups);
         let why = ChooseFor {
-            only: asks.into_iter().collect(),
+            only: asks.into_iter().chain(in_group).collect(),
             business: self.business.clone().into(),
             pictures: Some(Rc::new(move |file, cx| Files::picture(&files, file, cx))),
             chosen: self.first.clone(),
@@ -245,6 +246,16 @@ impl ChooseTemplate {
             })
             .ok();
         }));
+    }
+}
+
+/// Leaves only the templates that WhatsApp takes in a group.
+fn for_groups() -> Filter {
+    Filter {
+        column: "for_groups".to_string(),
+        keep: vec![true.to_string()],
+        from: None,
+        to: None,
     }
 }
 
