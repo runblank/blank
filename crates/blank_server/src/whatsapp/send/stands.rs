@@ -181,6 +181,8 @@ impl Stands {
             return None;
         }
         Some(match &whom.group {
+            // What stops a template too is said by itself.
+            Some(group) if self.of_group(group).is_some() => return None,
             Some(group) => groups::only_a_template(u64::try_from(group.people).unwrap_or(0)),
             None => chats::only_a_template(),
         })
