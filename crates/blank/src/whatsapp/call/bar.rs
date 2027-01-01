@@ -2,7 +2,11 @@
 
 use std::{collections::HashSet, time::Duration};
 
-use blank_protocol::whatsapp::{CallNow, Ringing};
+use blank_core::ListQuery;
+use blank_protocol::{
+    call::WhatsAppCalls,
+    whatsapp::{CallNow, CallsOf, ListOf, Ringing},
+};
 use blank_ui::{Button, ButtonVariant, icons};
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, IntoElement, Render, Subscription, Task, Window, div,
@@ -18,7 +22,6 @@ use crate::{
         Frame, Place,
         call_sound::{CallSound, Problem, Stage, Trouble},
         parts::when::running,
-        write::send::did_not_work,
     },
 };
 
@@ -28,6 +31,9 @@ const LONGEST_RING: Duration = Duration::from_secs(120);
 /// How often the time of a call is looked at.
 const CLOCK: Duration = Duration::from_millis(500);
 
+/// The call somebody else took is among this many of the newest ones.
+const NEWEST: u64 = 20;
+
 /// What the row has to tell the person, where the row itself has no place for it.
 #[derive(Clone, PartialEq, Eq)]
 pub enum CallBarEvent {
@@ -35,6 +41,8 @@ pub enum CallBarEvent {
     Failed(String),
     /// Blank may not use the microphone.
     MicrophoneOff,
+    /// Who of the team was faster, in words.
+    Elsewhere(String),
 }
 
 /// The call of this window.
@@ -115,8 +123,9 @@ impl CallBar {
         }
         if let Some(sound) = &sound {
             heard.push(cx.observe(sound, |this, _, cx| {
+                let before = this.shown.clone();
                 this.follow(cx);
-                this.tell_trouble(cx);
+                this.tell_trouble(before, cx);
             }));
         }
         let mut this = Self {
@@ -214,22 +223,39 @@ impl CallBar {
         }
     }
 
-    /// Tells what was wrong with a call, once.
-    fn tell_trouble(&mut self, cx: &mut Context<Self>) {
-        let trouble = self
-            .sound
-            .as_ref()
-            .and_then(|sound| sound.read(cx).trouble());
-        let told = match trouble {
+    /// Tells what is wrong with a call, once. The row showed `before` until now.
+    fn tell_trouble(&mut self, before: Option<Shown>, cx: &mut Context<Self>) {
+        let Some(sound) = self.sound.as_ref().map(|sound| sound.read(cx)) else {
+            return;
+        };
+        let goes_on = sound.stage().is_some();
+        let failed = |words: &str| Some(CallBarEvent::Failed(words.to_string()));
+        let told = match sound.trouble() {
             Some(Trouble::Refused(reasons)) => {
                 let reasons: Vec<&str> = reasons.iter().map(|one| one.why.as_str()).collect();
-                Some(CallBarEvent::Failed(reasons.join(" ")))
+                failed(&reasons.join(" "))
             }
-            Some(Trouble::Sound(Problem::Refused | Problem::NoMicrophone)) => {
-                Some(CallBarEvent::MicrophoneOff)
+            Some(Trouble::Sound(Problem::Refused)) => Some(CallBarEvent::MicrophoneOff),
+            Some(Trouble::Sound(Problem::NoMicrophone)) if goes_on => {
+                failed("Blank can't find a microphone. Connect one so they can hear you.")
             }
-            Some(Trouble::Sound(Problem::Lost)) => Some(CallBarEvent::Failed(did_not_work().why)),
-            Some(Trouble::Sound(Problem::NoLoudspeaker) | Trouble::Elsewhere) | None => None,
+            Some(Trouble::Sound(Problem::NoMicrophone)) => {
+                failed("Blank can't find a microphone. Connect one and try again.")
+            }
+            Some(Trouble::Sound(Problem::NoLoudspeaker)) => {
+                failed("Blank can't find a speaker. Connect one to hear them.")
+            }
+            Some(Trouble::Sound(Problem::Lost)) => {
+                failed("The connection was lost and the call ended.")
+            }
+            Some(Trouble::Elsewhere) => {
+                let taken = before.filter(|before| before.stands != Stands::Rings);
+                if let Some(taken) = taken {
+                    self.tell_who_took(taken.call, cx);
+                }
+                None
+            }
+            None => None,
         };
         if self.told != told {
             self.told = told;
@@ -237,6 +263,33 @@ impl CallBar {
                 cx.emit(told.clone());
             }
         }
+    }
+
+    /// Tells who of the team took a call first.
+    fn tell_who_took(&self, call: String, cx: &mut Context<Self>) {
+        let newest = CallsOf {
+            missed: false,
+            list: ListOf {
+                find: ListQuery::default(),
+                from: 0,
+                count: NEWEST,
+            },
+        };
+        let store = self.frame.store().map(|store| store.read(cx));
+        let Some(asked) = store.and_then(|store| store.whatsapp_ask::<WhatsAppCalls>(newest, cx))
+        else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let calls = asked.await.map(|calls| calls.rows).unwrap_or_default();
+            let taken = calls.into_iter().find(|one| one.id == call);
+            if let Some(who) = taken.and_then(|call| call.taken_by) {
+                let words = format!("{who} took this call.");
+                this.update(cx, |_, cx| cx.emit(CallBarEvent::Elsewhere(words)))
+                    .ok();
+            }
+        })
+        .detach();
     }
 
     fn answer(&mut self, cx: &mut Context<Self>) {

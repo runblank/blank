@@ -82,13 +82,15 @@ impl WindowWhatsApp {
         let call = cx.new(|cx| CallBar::new(frame, cx));
         cx.observe(&call, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&call, |this, _, event, cx| {
-            let (words, action) = match event {
-                CallBarEvent::Failed(words) => (words.as_str(), None),
+            let (words, tone, action) = match event {
+                CallBarEvent::Failed(words) => (words.as_str(), ToastTone::Bad, None),
                 CallBarEvent::MicrophoneOff => {
-                    (MICROPHONE_OFF, Some(ToastAction::MicrophoneSettings))
+                    let settings = Some(ToastAction::MicrophoneSettings);
+                    (MICROPHONE_OFF, ToastTone::Bad, settings)
                 }
+                CallBarEvent::Elsewhere(words) => (words.as_str(), ToastTone::Plain, None),
             };
-            this.show_toast(words, ToastTone::Bad, action, cx);
+            this.show_toast(words, tone, action, cx);
         })
         .detach();
         call
