@@ -85,7 +85,10 @@ fn last_line(last: &server::LastLine) -> LastLine {
 }
 
 fn call(seconds: u32) -> SharedString {
-    format!("Call, {}", length(u64::from(seconds))).into()
+    match seconds {
+        0 => "Call".into(),
+        seconds => format!("Call, {}", length(u64::from(seconds))).into(),
+    }
 }
 
 /// One message for the chat with `person`, as it stands `now`.
