@@ -57,7 +57,13 @@ impl Going {
         let content = Value::Object(self.message.content.0.clone());
         let content: Content =
             serde_json::from_value(content).map_err(|_| MetaError::NotReached)?;
-        let (said, before) = self.once(shared, db, &content).await?;
+        // Without an answer about something that comes before the message, nothing went out.
+        let nothing_went = |no| match no {
+            MetaError::NoAnswer => MetaError::NotReached,
+            no => no,
+        };
+        let once = self.once(shared, db, &content).await;
+        let (said, before) = once.map_err(nothing_went)?;
         match (said, &self.number.meta_id) {
             (Err(MetaError::No(no)), Some(number))
                 if FILE_GONE.contains(&no.number) && !before.is_empty() =>
@@ -65,13 +71,17 @@ impl Going {
                 db.whatsapp_upload_gone(number, before)
                     .await
                     .map_err(lost)?;
-                self.once(shared, db, &content).await?.0
+                let id = &self.message.id;
+                db.whatsapp_message_not_handed(id).await.map_err(lost)?;
+                let again = self.once(shared, db, &content).await;
+                again.map_err(nothing_went)?.0
             }
             (said, _) => said,
         }
     }
 
-    /// Hands it in once. Gives what Meta said, and the files that Meta had before.
+    /// Hands it in once. Gives what Meta said, and the files that Meta had before. It fails when
+    /// the message itself never went out.
     async fn once(
         &self,
         shared: &Arc<Shared>,
@@ -115,6 +125,7 @@ impl Going {
                 if freely {
                     without_template::mark(&mut body);
                 }
+                self.leaves(db).await?;
                 let said = post_to(shared, &self.number, MESSAGES, &body.into()).await;
                 match (said, &self.number.account_id) {
                     (Err(MetaError::No(no)), Some(account))
@@ -132,6 +143,17 @@ impl Going {
             }
         };
         Ok((said, files.from_before))
+    }
+
+    /// Notes that the message goes out now. From here on Meta may have it, whatever becomes of the
+    /// answer.
+    async fn leaves(&self, db: &Database) -> Result<(), MetaError> {
+        match db.hand_whatsapp_message(&self.message.id).await {
+            Ok(true) => Ok(()),
+            // It was taken back meanwhile.
+            Ok(false) => Err(MetaError::NotReached),
+            Err(error) => Err(lost(error)),
+        }
     }
 
     /// The link to a group as the template that carries it. Meta puts the link itself in there.
@@ -184,13 +206,7 @@ impl Going {
             };
             post_to(shared, &self.number, way, &json!(body)).await
         };
-        // From here on Meta may have it, whatever becomes of the answer.
-        let message = &self.message;
-        if message.campaign.is_some()
-            && !db.hand_whatsapp_message(&message.id).await.map_err(lost)?
-        {
-            return Err(MetaError::NotReached);
-        }
+        self.leaves(db).await?;
         Ok(match post(way).await {
             Err(MetaError::No(MetaNo { number, .. })) if WRONG_WAY.contains(&number) => {
                 post(other).await

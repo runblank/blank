@@ -205,8 +205,8 @@ impl Database {
         })
     }
 
-    /// The messages that still wait to go to Meta, the longest waiting first. One of a campaign
-    /// that was handed over already may have arrived, and isn't among them.
+    /// The messages that still wait to go to Meta, the longest waiting first. One that was handed
+    /// over already may have arrived, and isn't among them.
     pub fn whatsapp_sending(
         &self,
         count: u32,
@@ -215,8 +215,8 @@ impl Database {
         self.run(async move {
             read(&db, WhatsAppBy::Blank, async |conn| {
                 let sql = format!(
-                    "SELECT {} FROM whatsapp.messages t WHERE t.state = 'sending' \
-                        AND (t.campaign IS NULL OR t.handed_at IS NULL) \
+                    "SELECT {} FROM whatsapp.messages t \
+                      WHERE t.state = 'sending' AND t.handed_at IS NULL \
                       ORDER BY t.place LIMIT $1",
                     select("t", WhatsAppMessage::COLUMNS)
                 );

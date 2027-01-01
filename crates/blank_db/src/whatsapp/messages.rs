@@ -68,7 +68,7 @@ kept! {
         pub members: Stored<Vec<serde_json::Value>>,
         /// What Meta counts it as, such as `marketing`.
         pub counted_as: Option<String>,
-        /// When a campaign's message was handed to Meta.
+        /// When it was handed to Meta. Without an answer of Meta's it may have arrived.
         pub handed_at: Option<i64>,
         /// Meta's id of the template it made of a message that was written without one.
         pub made_template: Option<String>,

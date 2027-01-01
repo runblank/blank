@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use blank_db::{Database, WhatsAppBy, WhatsAppChat, WhatsAppMessage, WhatsAppNumber};
+use blank_db::{Database, StoredObject, WhatsAppBy, WhatsAppChat, WhatsAppMessage, WhatsAppNumber};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::refusals::ONE_DAY;
 use reqwest::Method;
@@ -125,29 +125,30 @@ async fn take(shared: &Arc<Shared>, id: &str) -> anyhow::Result<Went> {
         let now = unix_secs() as i64;
         template.is_some_and(|template| syncing.is_awaited(template, now))
     };
+    let sent = left_out.map(|said| (said, going.message.content.clone()));
+    if let Err(MetaError::NoAnswer) = &said {
+        may_have_arrived(&db, &going.message, sent).await?;
+        return Ok(Went::Over);
+    }
     let again = match &said {
+        // Nobody sees one among many that didn't go out, so it goes again by itself, for a day.
+        _ if going.message.campaign.is_some()
+            && unix_secs() as i64 - going.message.at > ONE_DAY =>
+        {
+            None
+        }
+        Err(MetaError::NotReached | MetaError::NoKey) if going.message.campaign.is_some() => {
+            Some(Went::Later {
+                after: NOT_REACHED,
+                whole_number: false,
+            })
+        }
         Err(MetaError::No(no)) => later(no, is_awaited),
         _ => None,
     };
-    if going.message.campaign.is_some() {
-        // Nobody sees one among many that didn't go out, so it goes again by itself as soon as
-        // Meta surely hasn't got it, for a day. When that isn't sure, Meta's news of it says
-        // more.
-        let again = match &said {
-            _ if unix_secs() as i64 - going.message.at > ONE_DAY => None,
-            Err(MetaError::NotReached | MetaError::NoKey) => Some(Went::Later {
-                after: NOT_REACHED,
-                whole_number: false,
-            }),
-            Err(MetaError::NoAnswer) => return Ok(Went::Over),
-            _ => again,
-        };
-        if let Some(again) = again {
-            let waits = db.whatsapp_message_not_handed(id).await?;
-            return Ok(if waits { again } else { Went::Over });
-        }
-    } else if let Some(again) = again {
-        return Ok(again);
+    if let Some(again) = again {
+        let waits = db.whatsapp_message_not_handed(id).await?;
+        return Ok(if waits { again } else { Went::Over });
     }
     let now = unix_secs() as i64;
     let why = match &said {
@@ -157,7 +158,6 @@ async fn take(shared: &Arc<Shared>, id: &str) -> anyhow::Result<Went> {
         }
         _ => None,
     };
-    let sent = left_out.map(|said| (said, going.message.content.clone()));
     let kept = db.change_whatsapp_row::<WhatsAppMessage>(by, &[id], move |row| {
         keep(row, said, why, now);
         if let Some((why, content)) = sent.filter(|_| row.meta_id.is_some()) {
@@ -175,6 +175,24 @@ async fn take(shared: &Arc<Shared>, id: &str) -> anyhow::Result<Went> {
         shared.whatsapp.campaigns.wake();
     }
     Ok(Went::Over)
+}
+
+/// The answer of Meta got lost, and the message may have arrived all the same. So it stays on its
+/// way until Meta's news say how it went, or nothing comes for a while. `sent` is what it held
+/// when something was left out of it, and what is said about that.
+async fn may_have_arrived(
+    db: &Database,
+    message: &WhatsAppMessage,
+    sent: Option<(String, StoredObject)>,
+) -> anyhow::Result<()> {
+    if let Some((why, content)) = sent {
+        let keep = move |row: &mut WhatsAppMessage| {
+            (row.why, row.content) = (Some(why), content);
+        };
+        db.change_whatsapp_row(WhatsAppBy::Blank, &[&message.id], keep)
+            .await?;
+    }
+    calls::asked(db, message).await
 }
 
 /// Asks Meta to send something from a number.
