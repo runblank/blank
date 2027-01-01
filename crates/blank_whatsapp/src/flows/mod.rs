@@ -49,7 +49,7 @@ impl Flow {
                 part.column = None;
             }
             part.up_to = matches!(part.kind, FlowPartKind::Photos | FlowPartKind::Documents)
-                .then(|| part.up_to.unwrap_or(FILES).clamp(1, flow::MOST_FILES));
+                .then(|| part.up_to.unwrap_or(FILES).max(1));
         }
     }
 

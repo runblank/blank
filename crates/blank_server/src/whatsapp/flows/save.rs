@@ -6,9 +6,10 @@ use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{Flow, NO_NAME, Refusal, SaveFlow, SavedFlow, rules};
 use serde_json::{Value, json};
 
-use super::{can_change, flow, list, named, new_columns, no_flow, not_asked_for, now, pictures};
+use super::{
+    can_change, cant_change, flow, list, named, new_columns, no_flow, not_asked_for, now, pictures,
+};
 use crate::whatsapp::{
-    files::wont_work,
     functions::{Answer, By, Came, Step, Work, broke, not_allowed},
     news,
 };
@@ -38,8 +39,7 @@ pub(in crate::whatsapp) async fn save_flow(
         return Err(vec![no_flow()]);
     }
     if let Some(row) = before.as_ref().filter(|row| !can_change(row)) {
-        let why = wont_work("name", &row.name).next("another name");
-        return Err(vec![why]);
+        return Err(vec![cant_change(row).next("another name")]);
     }
     if by_agent {
         made.name_buttons();

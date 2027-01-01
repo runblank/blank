@@ -12,7 +12,10 @@ use blank_whatsapp::{
 use reqwest::Method;
 use serde_json::{Map, Value, json};
 
-use super::{can_change, copy, flow, list, new_columns, not_asked_for, now, pictures, there};
+use super::{
+    can_change, cant_change, copy, flow, list, new_columns, not_asked_for, now, pictures,
+    takes_no_rows, there,
+};
 use crate::whatsapp::{
     files::wont_work,
     functions::{Answer, Came, Step, Work, broke, not_allowed, nothing_stops},
@@ -40,7 +43,7 @@ pub(in crate::whatsapp) async fn publish_flow(
         return as_it_stands(work, &before, step).await;
     }
     if !can_change(&before) {
-        return Err(vec![wont_work("name", &before.name)]);
+        return Err(vec![cant_change(&before)]);
     }
     let mut made = flow(&before);
     let (mut wrong, mut lists, mut new) = (Vec::new(), None, Vec::new());
@@ -299,8 +302,8 @@ async fn add_columns(
     let added = work
         .db
         .whatsapp_add_columns(&list.id, columns.collect(), title);
-    let wont = || vec![wont_work("answers_go_to", &list.name)];
-    added.await.map_err(broke)?.ok_or_else(wont)
+    let changed = added.await.map_err(broke)?;
+    changed.ok_or_else(|| vec![takes_no_rows(&list.name)])
 }
 
 /// What a column holds that is made for the answers to a question.

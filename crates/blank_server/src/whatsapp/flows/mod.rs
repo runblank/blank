@@ -51,9 +51,26 @@ async fn list(
     let at = "answers_go_to";
     Ok(Some(match list.await.map_err(broke)? {
         Some(list) if list.takes_rows => Ok(list),
-        Some(list) => Err(wont_work(at, &list.name)),
+        Some(list) => Err(takes_no_rows(&list.name)),
         None => Err(Refusal::at(at, format!("There is no list {called}."))),
     }))
+}
+
+/// The list with this name lets nobody add a row.
+fn takes_no_rows(list: &str) -> Refusal {
+    let why = format!("Answers can't go into {list}. Choose another list.");
+    Refusal::at("answers_go_to", why).next("another list, or none to keep them in the chat")
+}
+
+/// Why a flow with this row can't have other screens.
+fn cant_change(row: &WhatsAppFlow) -> Refusal {
+    match row.fixed {
+        true => Refusal::at(
+            "name",
+            "This flow has parts Blank can't change. Change it at Meta.",
+        ),
+        false => wont_work("name", &row.name),
+    }
 }
 
 /// A column the list insists on and no question asks for, so that no answer becomes a row.
@@ -91,7 +108,8 @@ fn new_columns(flow: &mut Flow, list: &WhatsAppAnswerList) -> (Vec<String>, Vec<
                 new.push(column.clone());
             } else if !list.written.contains(&column) && !new.contains(&column) {
                 let at = format!("screens.{place}.parts.{at}.column");
-                wrong.push(wont_work(&at, &column));
+                let why = format!("Answers can't go into {column}. Choose another column.");
+                wrong.push(Refusal::at(at, why));
             }
             part.column = Some(column);
         }

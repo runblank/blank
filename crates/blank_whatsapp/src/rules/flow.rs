@@ -81,6 +81,7 @@ pub fn check(flow: &Flow, name_taken: bool) -> Vec<Refusal> {
                 .next("content, or leave the screen out"),
         );
     }
+    let mut files = 0;
     for (place, screen) in flow.screens.iter().enumerate() {
         let at = |field: &str| format!("screens.{place}.{field}");
         if screen.title.trim().is_empty() {
@@ -110,6 +111,12 @@ pub fn check(flow: &Flow, name_taken: bool) -> Vec<Refusal> {
                 && same.count() >= most
             {
                 wrong.push(Refusal::at(format!("{at}.kind"), on_a_screen(most)));
+            }
+            let fitted = files <= MOST_FILES;
+            files = what.up_to.unwrap_or_default().saturating_add(files);
+            if fitted && files > MOST_FILES {
+                let why = format!("One form can take up to {MOST_FILES} files.");
+                wrong.push(Refusal::at(format!("{at}.up_to"), why).next("fewer files"));
             }
             check_part(&at, what, &mut wrong);
         }
