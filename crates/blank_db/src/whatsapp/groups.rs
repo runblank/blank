@@ -1,11 +1,13 @@
 //! WhatsApp groups and who is in them. What is written in one stands in its chat.
 
-use sqlx::QueryBuilder;
+use anyhow::Context;
 use sqlx::postgres::Postgres;
+use sqlx::{AssertSqlSafe, QueryBuilder};
 
-use super::WhatsAppRow;
 use super::find::{WhatsAppList, WhatsAppListed};
-use super::kept::kept;
+use super::kept::{kept, select};
+use super::{WhatsAppBy, WhatsAppRow, read};
+use crate::Database;
 
 kept! {
     "whatsapp.groups",
@@ -108,5 +110,38 @@ impl WhatsAppListed for WhatsAppMember {
 
     fn only(group: &String, sql: &mut QueryBuilder<Postgres>) {
         sql.push("t.group_id = ").push_bind(group.clone());
+    }
+}
+
+impl Database {
+    /// The groups of a number that there are or may be at Meta: all but those that are deleted
+    /// or were never made. With `waits`, only those for which Meta hasn't done everything yet
+    /// that it was asked.
+    pub fn whatsapp_groups_of(
+        &self,
+        number: &str,
+        waits: bool,
+    ) -> impl Future<Output = anyhow::Result<Vec<WhatsAppGroup>>> + Send + 'static {
+        let (db, number) = (self.clone(), number.to_string());
+        self.run(async move {
+            read(&db, WhatsAppBy::Blank, async |conn| {
+                let sql = format!(
+                    "SELECT {} FROM whatsapp.groups t \
+                      WHERE t.number = $1 AND t.state NOT IN ('deleted', 'failed') \
+                        AND (NOT $2 OR t.request IS NOT NULL OR t.new_photo IS NOT NULL \
+                             OR EXISTS (SELECT 1 FROM whatsapp.group_members m \
+                                         WHERE m.group_id = t.id AND m.waits IS NOT NULL)) \
+                      ORDER BY t.state_at, t.id",
+                    select("t", WhatsAppGroup::COLUMNS)
+                );
+                sqlx::query_as(AssertSqlSafe(sql))
+                    .bind(&number)
+                    .bind(waits)
+                    .fetch_all(conn)
+                    .await
+                    .context("read the groups of a number")
+            })
+            .await
+        })
     }
 }
