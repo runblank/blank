@@ -81,6 +81,12 @@ pub fn not_verified() -> Refusal {
     Refusal::new("Business not verified yet").next("ask_person with verify business")
 }
 
+/// Meta looks at the website of a business before it gives the blue tick.
+pub fn blue_tick_needs_website() -> Refusal {
+    Refusal::new("Meta needs your website for this. Add it to the profile of this number first.")
+        .next("save_number with the website in its profile")
+}
+
 /// Meta gives the blue tick only after 30 days.
 pub fn blue_tick_too_early(since: i64, from: i64, clock: &Clock) -> Refusal {
     let (since, from) = (clock.date(since), clock.date(from));

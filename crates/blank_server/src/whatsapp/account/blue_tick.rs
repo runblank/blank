@@ -122,6 +122,9 @@ fn missing(stands: &BlueTick, number: &WhatsAppNumber, now: i64, clock: &Clock) 
     if stands.verified_at.is_none() {
         wrong.push(refusals::not_verified());
     }
+    if profile::known(number).websites.is_empty() {
+        wrong.push(refusals::blue_tick_needs_website());
+    }
     wrong
 }
 

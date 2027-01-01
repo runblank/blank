@@ -24,6 +24,8 @@ pub enum NotDelivered {
     TemplateDisabled,
     /// The account is locked. `refusals::business::locked` has the words.
     Locked,
+    /// Meta took it and couldn't keep it.
+    Lost,
     Other,
 }
 
@@ -41,6 +43,7 @@ impl NotDelivered {
             132_015 => NotDelivered::TemplatePaused,
             132_016 => NotDelivered::TemplateDisabled,
             131_031 => NotDelivered::Locked,
+            131_035 | 131_036 => NotDelivered::Lost,
             _ => NotDelivered::Other,
         }
     }
@@ -62,6 +65,7 @@ impl NotDelivered {
             NotDelivered::TemplatePaused => {
                 "Meta paused the template because people reported it or didn't read it."
             }
+            NotDelivered::Lost => "Meta lost this message. Send it again.",
             _ => return None,
         })
     }
@@ -81,7 +85,7 @@ impl NotDelivered {
     pub fn again_after(self) -> Option<i64> {
         match self {
             NotDelivered::HeldBack => Some(ONE_DAY),
-            NotDelivered::Price => Some(0),
+            NotDelivered::Price | NotDelivered::Lost => Some(0),
             _ => None,
         }
     }

@@ -19,6 +19,9 @@ use crate::{
     },
 };
 
+/// How long it is.
+const PIN_DIGITS: usize = 6;
+
 /// Changes it at Meta, and keeps it for when the number is registered again. Gives since when
 /// it stands.
 pub(in crate::whatsapp) async fn change_pin(
@@ -34,7 +37,8 @@ pub(in crate::whatsapp) async fn change_pin(
         return Err(vec![on_a_phone()]);
     }
     let pin = asked.pin;
-    if let Some(why) = wrong_pin(&pin, &pin) {
+    let other_length = (pin.len() != PIN_DIGITS).then_some("The PIN has 6 digits.");
+    if let Some(why) = wrong_pin(&pin, &pin).or(other_length) {
         return Err(vec![Refusal::at("pin", why)]);
     }
 
