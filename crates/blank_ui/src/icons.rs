@@ -168,6 +168,8 @@ pub const TRASH_2: &[u8] = include_bytes!("../assets/icons/trash-2.svg");
 pub const USERS: &[u8] = include_bytes!("../assets/icons/users.svg");
 /// A video camera.
 pub const VIDEO: &[u8] = include_bytes!("../assets/icons/video.svg");
+/// The two reels of a tape.
+pub const VOICEMAIL: &[u8] = include_bytes!("../assets/icons/voicemail.svg");
 /// A cross.
 pub const X: &[u8] = include_bytes!("../assets/icons/x.svg");
 
@@ -484,6 +486,10 @@ pub const ALL: &[Icon] = &[
     Icon {
         name: "video",
         svg: VIDEO,
+    },
+    Icon {
+        name: "voicemail",
+        svg: VOICEMAIL,
     },
     Icon { name: "x", svg: X },
 ];
