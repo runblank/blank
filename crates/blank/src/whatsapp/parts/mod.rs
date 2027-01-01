@@ -4,6 +4,7 @@ pub mod amount;
 pub mod find_field;
 pub mod menu;
 pub mod menu_line;
+pub mod month;
 pub mod notice;
 pub mod page_marks;
 pub mod pages;

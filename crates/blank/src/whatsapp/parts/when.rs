@@ -2,6 +2,10 @@
 //! list of chats, the day line in a chat and the list of calls say "Today", "Yesterday" or a
 //! time alone.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use jiff::{civil, tz::TimeZone};
+
 use crate::{
     cloud_time::{LocalDay, LocalTime, clock_text, day_number, full_date_text, local_time},
     days::MONTH_NAMES,
@@ -17,9 +21,20 @@ impl When {
         Self::in_zone(unix, None)
     }
 
+    /// This moment.
+    pub fn now() -> Self {
+        let since = SystemTime::now().duration_since(UNIX_EPOCH);
+        Self::at(since.map_or(0, |since| since.as_secs() as i64))
+    }
+
     /// The moment `unix` in the zone named `zone`, for a number that keeps another clock.
     pub fn in_zone(unix: i64, zone: Option<&str>) -> Self {
         Self(local_time(unix, zone))
+    }
+
+    /// The day it falls on.
+    pub fn day(self) -> LocalDay {
+        self.0.day
     }
 
     /// In a table: `Jan 2, 2027`.
@@ -77,6 +92,13 @@ impl When {
     fn days_before(self, now: When) -> i64 {
         day_number(now.0.day) - day_number(self.0.day)
     }
+}
+
+/// When `day` begins on this computer's clock, in seconds since 1970.
+pub fn day_begins(day: LocalDay) -> i64 {
+    let date = civil::Date::new(day.year as i16, day.month as i8, day.day as i8);
+    let begins = date.and_then(|date| date.to_zoned(TimeZone::system()));
+    begins.map_or(0, |begins| begins.timestamp().as_second())
 }
 
 /// Two days and what lies between them: `Dec 1 to Dec 31, 2026`, with both years when they
