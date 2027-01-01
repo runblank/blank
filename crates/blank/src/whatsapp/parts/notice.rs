@@ -77,9 +77,9 @@ impl Notice {
         self
     }
 
-    /// The button at the right. Give it `plain()`.
+    /// The one button it may have, at the right.
     pub fn button(mut self, button: Button) -> Self {
-        self.button = Some(button);
+        self.button = Some(button.plain());
         self
     }
 }
