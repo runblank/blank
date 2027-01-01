@@ -3,5 +3,9 @@
 pub mod chats;
 mod logo;
 pub mod parts;
+mod place;
 
 pub use logo::logo;
+pub use place::{
+    CampaignStart, InsightsPart, Kind, LinksPart, Say, Show, Tab, TemplateKey, TemplateStart,
+};
