@@ -22,6 +22,7 @@ pub(crate) mod look;
 mod shop;
 
 pub(crate) use hand_over::Handing;
+pub(in crate::whatsapp) use look::heard;
 pub(super) use shop::without_products;
 
 /// What is asked of Meta as the row of a campaign keeps it, with its end and what is wrong.

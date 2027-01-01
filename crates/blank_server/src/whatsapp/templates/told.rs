@@ -8,7 +8,10 @@ use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{Category, TemplateNews, TemplateSaid, TemplateStands, TemplateState};
 
 use super::{copy, row};
-use crate::{shared::Shared, whatsapp::news};
+use crate::{
+    shared::Shared,
+    whatsapp::{campaigns::chosen_by_meta, news},
+};
 
 /// How far Meta's clock and this one may be apart, in seconds.
 const APART: i64 = 60;
@@ -22,6 +25,9 @@ pub(in crate::whatsapp) async fn hear(
     let Some(db) = shared.database() else {
         anyhow::bail!("the workspace is not open");
     };
+    if chosen_by_meta::heard(shared, &db, &told).await? {
+        return Ok(());
+    }
     if told.said == TemplateSaid::Nothing {
         return Ok(());
     }

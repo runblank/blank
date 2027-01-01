@@ -10,7 +10,7 @@ use std::{
 
 use blank_db::{Database, WhatsAppAccount, WhatsAppBy, WhatsAppCampaign};
 use blank_protocol::whatsapp::Part;
-use blank_whatsapp::{Chooses, ChosenStands};
+use blank_whatsapp::{Chooses, ChosenStands, TemplateNews};
 use reqwest::Method;
 use serde_json::json;
 use tokio::sync::Notify;
@@ -45,6 +45,8 @@ const JUST: i64 = 10 * 60;
 pub(crate) struct Looking {
     woken: Notify,
     last: Mutex<HashMap<String, Instant>>,
+    /// What Meta said last why the template with this id stands as it does.
+    titles: Mutex<HashMap<String, String>>,
     /// Which list at Meta somebody was taken out of. Asking Meta twice does no harm.
     taken_out: Mutex<HashSet<(String, String)>>,
 }
@@ -68,6 +70,29 @@ impl Looking {
         }
         turn
     }
+}
+
+/// Meta tells something about a template. Gives whether it is the one of a campaign.
+pub(in crate::whatsapp) async fn heard(
+    shared: &Shared,
+    db: &Database,
+    told: &TemplateNews,
+) -> anyhow::Result<bool> {
+    let by = WhatsAppBy::Blank;
+    let campaign = db.whatsapp_row_of_meta::<WhatsAppCampaign>(by, &told.id);
+    let Some(campaign) = campaign.await? else {
+        return Ok(false);
+    };
+    let looking = &shared.whatsapp.at_meta;
+    if let Some(title) = told.title.clone() {
+        let mut titles = looking
+            .titles
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        titles.insert(told.id.clone(), title);
+    }
+    looking.wake(&campaign.name);
+    Ok(true)
 }
 
 pub(crate) async fn work(shared: Arc<Shared>) {
@@ -121,9 +146,15 @@ async fn look_at(
     };
     let meta = Meta::of(shared, &account.id).map_err(why)?;
     let with = json!({ "fields": format!("status,ad_adset_id,{}", Chooses::AT_META) });
+    let title = {
+        let titles = &shared.whatsapp.at_meta.titles;
+        let titles = titles.lock().unwrap_or_else(PoisonError::into_inner);
+        titles.get(&id).cloned()
+    };
     let (stands, place) = match meta.ask(Method::GET, &id, &with).await {
         Ok(said) => {
             let stands = ChosenStands::read(&said);
+            let stands = stands.map(|stands| stands.because(title.as_deref()));
             (stands, said["ad_adset_id"].as_str().map(str::to_string))
         }
         // Somebody deleted it at Meta.
