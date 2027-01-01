@@ -44,6 +44,8 @@ pub struct ByMeta {
     pub prices: Option<Prices>,
     /// Earlier campaigns with an offer, the last one first.
     pub earlier: Vec<CampaignLine>,
+    /// What the parts of the catalog at Meta are called, such as all shelves.
+    pub parts: Vec<String>,
     /// How the campaign stands at Meta, once it was submitted, and when it began.
     pub submitted: Option<(CampaignState, GoesOut)>,
     /// When it goes out to everyone, for when Meta doesn't choose any more.

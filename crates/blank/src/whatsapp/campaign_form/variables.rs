@@ -35,8 +35,8 @@ enum Fields {
     Time(Entity<PickList>),
     /// Products of the catalog, and the value that was put in last.
     Products(Entity<ProductsField>, String),
-    /// Products that Meta picks for each person.
-    Picked(Entity<PickList>),
+    /// Products that Meta picks for each person, and the parts of the catalog it can pick from.
+    Picked(Entity<PickList>, Vec<String>),
 }
 
 /// The fields of the variables, by their keys.
@@ -63,7 +63,7 @@ impl VariableFields {
                         return true;
                     }
                 }
-                Fields::Time(_) | Fields::Products(..) | Fields::Picked(_) => {}
+                Fields::Time(_) | Fields::Products(..) | Fields::Picked(..) => {}
             }
         }
         false
@@ -97,7 +97,7 @@ impl CampaignForm {
         let picked: Vec<&String> = picked.copied().collect();
         let fields = &mut self.variables.fields;
         fields.retain(|key, (known, fields, _)| {
-            let same = matches!(fields, Fields::Picked(_)) == picked.contains(&key);
+            let same = matches!(fields, Fields::Picked(..)) == picked.contains(&key);
             same && slots.iter().any(|slot| slot == known)
         });
         if slots.is_empty() {
@@ -136,7 +136,10 @@ impl CampaignForm {
         let from = from.unwrap_or_else(|| ValueFrom::Text(String::new()));
         if !self.variables.fields.contains_key(&key) {
             let (fields, heard) = match self.meta_picks(&key) {
-                true => (picked_field(window, cx), None),
+                true => {
+                    self.read_parts(cx);
+                    picked_field(key.clone(), window, cx)
+                }
                 false => make_fields(&slot, window, cx),
             };
             let known = (slot, fields, heard);
@@ -205,7 +208,22 @@ impl CampaignForm {
                 let cell = cell(label).mistakes(wrong).child(field.clone());
                 vec![cell.into_any_element()]
             }
-            Fields::Picked(list) => {
+            Fields::Picked(list, known) => {
+                let mut parts = self.by_meta.parts.clone();
+                // Also while Meta doesn't say, or when somebody removed it there.
+                if !text.is_empty() && !parts.iter().any(|part| part == text) {
+                    parts.push(text.to_string());
+                }
+                let chosen = if text.is_empty() { IN_STOCK } else { text };
+                list.update(cx, |list, cx| {
+                    if *known != parts {
+                        list.set_choices(picks_from(&parts), cx);
+                        *known = parts;
+                    }
+                    if list.chosen() != Some(chosen) {
+                        list.set_chosen(Some(chosen.to_string().into()), cx);
+                    }
+                });
                 let cell = cell("Products".into()).columns(2).child(list.clone());
                 vec![cell.into_any_element()]
             }
@@ -254,17 +272,42 @@ const LAST: &str = "23:59";
 /// The value with the day that a [`Takes::SameDay`] goes along with.
 const STARTS: &str = "starts";
 
-/// The field for products that Meta picks for each person.
-fn picked_field(window: &mut Window, cx: &mut Context<CampaignForm>) -> Fields {
-    const ALL: &str = "all";
-    let choice = PickChoice::new(ALL, "Meta picks for each person, from all in stock");
-    Fields::Picked(cx.new(|cx| {
+/// What Meta picks from unless somebody names a part of the catalog. Its value stays empty.
+const IN_STOCK: &str = "all in stock";
+
+/// The choices for what Meta picks from: everything in stock, or one of `parts`.
+fn picks_from(parts: &[String]) -> Vec<PickChoice> {
+    let names = [IN_STOCK]
+        .into_iter()
+        .chain(parts.iter().map(String::as_str));
+    let choice = |name: &str| {
+        let words = format!("Meta picks for each person, from {name}");
+        PickChoice::new(name.to_string(), words)
+    };
+    names.map(choice).collect()
+}
+
+/// The field for products that Meta picks for each person, in the value `key`.
+fn picked_field(
+    key: String,
+    window: &mut Window,
+    cx: &mut Context<CampaignForm>,
+) -> (Fields, Option<Subscription>) {
+    let list = cx.new(|cx| {
         PickList::new(window, cx)
-            .with_choices(vec![choice])
-            .with_chosen(ALL)
+            .with_choices(picks_from(&[]))
+            .with_chosen(IN_STOCK)
             .with_no_none()
             .with_size(PickListSize::Tall)
-    }))
+    });
+    let heard = cx.subscribe(&list, move |this, _, event, cx| {
+        if let PickListEvent::Picked(part) = event {
+            let part = part.as_ref().filter(|part| *part != IN_STOCK);
+            let part = part.map(ToString::to_string).unwrap_or_default();
+            this.set_value(&key, ValueFrom::Text(part), cx);
+        }
+    });
+    (Fields::Picked(list, Vec::new()), Some(heard))
 }
 
 fn make_fields(

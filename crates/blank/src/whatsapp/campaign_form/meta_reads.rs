@@ -26,6 +26,7 @@ pub struct Reads {
     offers: Option<Task<()>>,
     prices: Option<Task<()>>,
     earlier: Option<Task<()>>,
+    parts: Option<Task<()>>,
 }
 
 impl CampaignForm {
@@ -61,6 +62,15 @@ impl CampaignForm {
                 // A campaign where Meta chooses already stays one, or a click on its button would
                 // suddenly send it to everyone.
                 this.by_meta.chooses = offers.meta_chooses;
+                cx.notify();
+            });
+    }
+
+    /// Asks for the parts of the catalog that Meta can pick products from.
+    pub fn read_parts(&mut self, cx: &mut Context<Self>) {
+        self.by_meta.reads.parts =
+            ask::<call::WhatsAppCatalogParts, _>(&self.frame, Nothing {}, cx, |this, parts, cx| {
+                this.by_meta.parts = parts;
                 cx.notify();
             });
     }
