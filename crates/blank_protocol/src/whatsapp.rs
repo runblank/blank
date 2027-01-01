@@ -40,7 +40,7 @@ pub use doing::{DoOf, DoneOr};
 pub use files::{FileOf, FilePart, FilePut, FileTaken, MOST_PART_BYTES};
 pub use flows::{FlowAnswerLine, FlowAnswersOf, FlowFound, FlowLine, FlowState, SavedRow};
 pub use groups::{Group, GroupLine, GroupOf, GroupState, LinkPeopleOf, LinkPerson, Member};
-pub use insights::{Charged, Figures, FreeReplies, Insights, InsightsOf};
+pub use insights::{Charged, Figures, FiguresOf, FreeReplies, Insights, InsightsOf, Stretch};
 pub use links::{AdGreeting, LinkLine, Opens, SignupLink};
 pub use messages::{
     Line, Message, MessagePage, MessageState, MessagesOf, PaymentNow, Place, Quoted, Reason, WhyNot,
