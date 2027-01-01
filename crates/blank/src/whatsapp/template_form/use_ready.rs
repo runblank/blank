@@ -32,6 +32,7 @@ use super::{
 };
 use crate::whatsapp::{
     Frame, Place, PlaceView, TemplateKey,
+    frame::first_why,
     parts::{
         FormCell, FormFieldEvent, FormText, Mistakes, form_page, form_section, template_phone,
     },
@@ -55,6 +56,8 @@ pub struct UseReady {
     /// What stood in the way, when that belongs to no field.
     refused: Vec<Refusal>,
     making: Option<Task<()>>,
+    /// The first field that has to be put right is held with the next picture.
+    first_wanted: bool,
     fields: HashMap<String, (Entity<FormText>, Subscription)>,
     language: Option<(Entity<PickList>, Subscription)>,
 }
@@ -90,6 +93,7 @@ impl UseReady {
             mistakes: Mistakes::default(),
             refused: Vec::new(),
             making: None,
+            first_wanted: false,
             fields: HashMap::new(),
             language: None,
         };
@@ -173,7 +177,7 @@ impl UseReady {
         cx.notify();
     }
 
-    fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn create(&mut self, cx: &mut Context<Self>) {
         let store = self.frame.store().cloned();
         let Some((template, store)) = self.template.clone().zip(store) else {
             return;
@@ -184,7 +188,7 @@ impl UseReady {
         self.refused.clear();
         cx.notify();
         if self.mistakes.submit().is_some() {
-            self.show_first(window, cx);
+            self.first_wanted = true;
             return;
         }
         let key = key_of(&template);
@@ -193,15 +197,15 @@ impl UseReady {
             was: was.map(|was| (was.name, was.language)),
             ..SaveTemplate::from_form(template)
         };
-        self.making = Some(cx.spawn_in(window, async move |this, cx| {
+        self.making = Some(cx.spawn(async move |this, cx| {
             let made = save_and_submit(&store, save, cx).await;
-            this.update_in(cx, |this, window, cx| {
+            this.update(cx, |this, cx| {
                 this.making = None;
                 match made {
                     Ok(Submitted::Sent) => this.frame.open(Place::Template { template: key }, cx),
                     Ok(Submitted::Kept(saved, mut refused)) => {
                         refused.extend(saved.mistakes);
-                        this.sent_back(key, refused, window, cx);
+                        this.sent_back(key, refused);
                     }
                     Err(refused) => this.say(refused),
                 }
@@ -212,18 +216,12 @@ impl UseReady {
     }
 
     /// The workspace found something that could not be known here.
-    fn sent_back(
-        &mut self,
-        key: TemplateKey,
-        mut wrong: Vec<Refusal>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn sent_back(&mut self, key: TemplateKey, mut wrong: Vec<Refusal>) {
         self.kept = Some(key);
         self.taken = None;
         wrong.retain(|refusal| !refusal.warns);
         self.say(wrong);
-        self.show_first(window, cx);
+        self.first_wanted = true;
     }
 
     /// Says what stood in the way: under its field, or over the fields.
@@ -237,9 +235,11 @@ impl UseReady {
         self.refused = other;
     }
 
-    /// Holds the first field that has to be put right.
-    fn show_first(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let first = self.mistakes.first().and_then(|first| first.at.as_ref());
+    /// Holds the first field that has to be put right, when that is wanted.
+    fn follow_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let wanted = std::mem::take(&mut self.first_wanted);
+        let first = self.mistakes.first().filter(|_| wanted);
+        let first = first.and_then(|first| first.at.as_ref());
         if let Some((field, _)) = first.and_then(|at| self.fields.get(at)) {
             let focus = field.focus_handle(cx);
             window.focus(&focus, cx);
@@ -371,11 +371,14 @@ impl UseReady {
 
 impl PlaceView for UseReady {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let show = cx.listener(|this, _, window, cx| this.show_first(window, cx));
+        let show = cx.listener(|this, _, _, cx| {
+            this.first_wanted = true;
+            cx.notify();
+        });
         let to_fix = to_fix(self.mistakes.to_fix(), show, cx);
         let create = Button::new("create-template", "Create template")
             .working(self.making.is_some())
-            .on_click(cx.listener(|this, _, window, cx| this.create(window, cx)));
+            .on_click(cx.listener(|this, _, _, cx| this.create(cx)));
         to_fix
             .into_iter()
             .chain([create.into_any_element()])
@@ -390,11 +393,25 @@ impl PlaceView for UseReady {
             self.read_business(cx);
         }
     }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.making.as_ref().map(|_| &self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        let wrong = self.mistakes.first().map(|first| first.why.clone().into());
+        first_why(&self.refused).or(wrong)
+    }
+
+    fn has_words(&self) -> bool {
+        true
+    }
 }
 
 impl Render for UseReady {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sections = self.sections(window, cx);
+        self.follow_first(window, cx);
         div()
             .flex()
             .flex_1()

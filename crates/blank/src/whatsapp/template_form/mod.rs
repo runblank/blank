@@ -43,7 +43,7 @@ use blank_whatsapp::{
 };
 use gpui::{
     AnyElement, App, Context, Div, Entity, IntoElement, Pixels, Point, Render, ScrollHandle,
-    Subscription, Task, Window, div, prelude::*, px,
+    SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
 
 use self::{
@@ -56,6 +56,7 @@ use crate::whatsapp::{
     Frame, PlaceView, TemplateStart,
     chats::files::Files,
     flows::behind_button::FlowBehindButton,
+    frame::first_why,
     parts::{Menu, Mistakes, Notice, ValueFields, form_page, template_phone},
     write::upload::Uploads,
 };
@@ -93,6 +94,8 @@ pub struct TemplateForm {
     submitting: Option<Task<()>>,
     /// It is submitted as soon as its files are in the workspace.
     submit_due: bool,
+    /// The first field that has to be put right is brought into sight with the next picture.
+    first_wanted: bool,
     /// The person is choosing a file.
     choosing: Option<Task<()>>,
     /// Where the files lie on this computer that the workspace doesn't have yet.
@@ -146,6 +149,7 @@ impl TemplateForm {
             refused: Vec::new(),
             submitting: None,
             submit_due: false,
+            first_wanted: false,
             choosing: None,
             on_its_way: BTreeSet::new(),
             uploads: None,
@@ -269,14 +273,14 @@ fn notice(words: &str) -> Div {
 
 impl PlaceView for TemplateForm {
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let show = cx.listener(|this, _, window, cx| this.show_first(window, cx));
+        let show = cx.listener(|this, _, _, cx| this.show_first(cx));
         let to_fix = to_fix(self.mistakes.to_fix(), show, cx);
         let discard = Button::new("discard-template", "Discard")
             .quiet()
             .on_click(cx.listener(|this, _, _, cx| this.discard(cx)));
         let submit = Button::new("submit-template", "Submit for review")
             .working(self.submitting.is_some() || self.submit_due)
-            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)));
+            .on_click(cx.listener(|this, _, _, cx| this.submit(cx)));
         let rest = [discard.into_any_element(), submit.into_any_element()];
         to_fix.into_iter().chain(rest).collect()
     }
@@ -304,10 +308,20 @@ impl PlaceView for TemplateForm {
         }
         std::mem::take(&mut self.changes_open)
     }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        (self.submitting.is_some() || self.submit_due).then_some(&self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        let wrong = self.mistakes.first().map(|first| first.why.clone().into());
+        first_why(&self.refused).or(wrong)
+    }
 }
 
 impl Render for TemplateForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_first(window, cx);
         let about = self.about(window, cx);
         let has_buttons = keeps(&self.template.kind, self.template.category).buttons;
         let rest = match self.template.category {

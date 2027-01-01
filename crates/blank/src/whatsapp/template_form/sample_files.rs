@@ -4,7 +4,7 @@
 use std::{collections::BTreeSet, rc::Rc};
 
 use blank_whatsapp::{FileRef, Header, Template, TemplateKind, rules::files::FileRule};
-use gpui::{Context, Entity, SharedString, Window, prelude::*};
+use gpui::{Context, Entity, SharedString, prelude::*};
 
 use super::{TemplateForm, submit::did_not_work};
 use crate::whatsapp::{
@@ -67,28 +67,26 @@ impl TemplateForm {
             .find(|(known, _)| *known == at)
             .and_then(|(_, file)| Some(file.as_ref()?.name.clone()));
         let place = at.clone();
-        let choose = cx.listener(move |this, _, window, cx| {
-            this.choose_file(place.clone(), window, cx);
-        });
+        let choose = cx.listener(move |this, _, _, cx| this.choose_file(place.clone(), cx));
         let field = FileField::new(SharedString::from(format!("choose-{at}")), choose)
             .name(name)
             .bad(self.mistakes.is_bad(&at));
         self.cell(label, &at, cx).child(field)
     }
 
-    fn choose_file(&mut self, at: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn choose_file(&mut self, at: String, cx: &mut Context<Self>) {
         let asked = choose_file(cx);
-        self.choosing = Some(cx.spawn_in(window, async move |this, cx| {
+        self.choosing = Some(cx.spawn(async move |this, cx| {
             let Some(file) = asked.await.and_then(|path| local_file(&path)) else {
                 return;
             };
-            this.update_in(cx, |this, window, cx| this.take_file(&at, file, window, cx))
+            this.update(cx, |this, cx| this.take_file(&at, file, cx))
                 .ok();
         }));
     }
 
     /// Puts a file of this computer into the template, and hands it over when Meta takes it.
-    fn take_file(&mut self, at: &str, file: FileRef, window: &mut Window, cx: &mut Context<Self>) {
+    fn take_file(&mut self, at: &str, file: FileRef, cx: &mut Context<Self>) {
         let rule = rule(&self.template, at);
         let mut all = places(&mut self.template).into_iter();
         let place = all.find(|(known, _)| known == at);
@@ -106,24 +104,22 @@ impl TemplateForm {
         if rule.wrong(&file).is_some() {
             return;
         }
-        let uploads = self.uploads(window, cx);
+        let uploads = self.uploads(cx);
         uploads.update(cx, |uploads, cx| uploads.start(&file, cx));
     }
 
     /// What hands files over to the workspace.
-    fn uploads(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Uploads> {
+    fn uploads(&mut self, cx: &mut Context<Self>) -> Entity<Uploads> {
         let store = self.frame.store().cloned();
         let (uploads, _) = self.uploads.get_or_insert_with(|| {
             let uploads = cx.new(|_| Uploads::new(store));
-            let heard = cx.subscribe_in(&uploads, window, |this, _, event, window, cx| {
-                this.uploaded(event, window, cx);
-            });
+            let heard = cx.subscribe(&uploads, |this, _, event, cx| this.uploaded(event, cx));
             (uploads, heard)
         });
         uploads.clone()
     }
 
-    fn uploaded(&mut self, event: &UploadEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn uploaded(&mut self, event: &UploadEvent, cx: &mut Context<Self>) {
         let (local, file) = match event {
             UploadEvent::Arrived(local, file) => (local, Some(file.clone())),
             UploadEvent::Failed(local) => (local, None),
@@ -143,7 +139,7 @@ impl TemplateForm {
             self.refused = did_not_work();
         } else if self.submit_due && self.on_its_way.is_empty() {
             self.submit_due = false;
-            self.submit(window, cx);
+            self.submit(cx);
         }
     }
 

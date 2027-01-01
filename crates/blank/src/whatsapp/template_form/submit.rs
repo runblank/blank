@@ -85,13 +85,13 @@ pub async fn save_and_submit(
 
 impl TemplateForm {
     /// Sends the template to Meta, or shows what is wrong with it.
-    pub(super) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn submit(&mut self, cx: &mut Context<Self>) {
         if self.submitting.is_some() {
             return;
         }
         self.refused.clear();
         if self.mistakes.submit().is_some() {
-            self.show_first(window, cx);
+            self.show_first(cx);
             return;
         }
         if !self.on_its_way.is_empty() {
@@ -103,7 +103,7 @@ impl TemplateForm {
             return;
         };
         let keeping = self.draft.hold();
-        self.submitting = Some(cx.spawn_in(window, async move |this, cx| {
+        self.submitting = Some(cx.spawn(async move |this, cx| {
             if let Some(keeping) = keeping {
                 keeping.await;
             }
@@ -116,13 +116,13 @@ impl TemplateForm {
             };
             let key = key_of(&template);
             let submitted = save_and_submit(&store, save, cx).await;
-            this.update_in(cx, |this, window, cx| {
+            this.update(cx, |this, cx| {
                 this.submitting = None;
                 match submitted {
                     Ok(Submitted::Sent) => this.frame.open(Place::Template { template: key }, cx),
                     Ok(Submitted::Kept(saved, refused)) => {
                         this.say(refused);
-                        this.sent_back(template, *saved, window, cx);
+                        this.sent_back(template, *saved, cx);
                     }
                     Err(refused) => this.say(refused),
                 }
@@ -142,23 +142,23 @@ impl TemplateForm {
     }
 
     /// The workspace found something the form could not know.
-    fn sent_back(
-        &mut self,
-        sent: Template,
-        saved: SavedTemplate,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn sent_back(&mut self, sent: Template, saved: SavedTemplate, cx: &mut Context<Self>) {
         self.draft.saved(key_of(&sent), sent, saved.mistakes);
         self.take_over(saved.draft, cx);
-        self.show_first(window, cx);
+        self.show_first(cx);
     }
 
     /// Brings the first field that has to be put right into sight, and holds it.
-    pub(super) fn show_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let first = self.mistakes.first().and_then(|first| first.at.clone());
+    pub(super) fn show_first(&mut self, cx: &mut Context<Self>) {
+        self.first_wanted = true;
         cx.notify();
-        if let Some(at) = first {
+    }
+
+    /// Call it while the form is drawn.
+    pub(super) fn follow_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let wanted = std::mem::take(&mut self.first_wanted);
+        let first = self.mistakes.first().filter(|_| wanted);
+        if let Some(at) = first.and_then(|first| first.at.clone()) {
             self.open_card_of(&at);
             self.go_to(at, Self::scroll_to, window, cx);
         }
