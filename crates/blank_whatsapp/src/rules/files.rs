@@ -1,6 +1,6 @@
 //! Which files Meta takes, and how large they may be.
 
-use crate::{FileRef, Header};
+use crate::{FileRef, Header, Refusal};
 
 /// One kind of file at the top of a template or on a card.
 pub struct FileRule {
@@ -79,5 +79,64 @@ pub fn tenths(number: u64) -> String {
     match number % 10 {
         0 => (number / 10).to_string(),
         tenth => format!("{}.{tenth}", number / 10),
+    }
+}
+
+/// What can be added to an everyday message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Attached {
+    /// Blank makes a photo smaller by itself, so it is never too large.
+    Photo,
+    Video,
+    Document,
+    Sticker,
+}
+
+impl Attached {
+    /// The endings of a name that fit.
+    pub fn endings(self) -> &'static [&'static str] {
+        match self {
+            Attached::Photo => &["jpg", "jpeg", "png", "webp"],
+            Attached::Video => &["mp4", "3gp"],
+            Attached::Document => &["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt"],
+            Attached::Sticker => &["webp"],
+        }
+    }
+
+    /// What a file goes out as. A sticker looks like a photo, so somebody has to say it is one.
+    pub fn of(name: &str) -> Option<Attached> {
+        [Attached::Photo, Attached::Video, Attached::Document]
+            .into_iter()
+            .find(|attached| attached.fits(name))
+    }
+
+    fn fits(self, name: &str) -> bool {
+        name.rsplit_once('.').is_some_and(|(_, ending)| {
+            self.endings()
+                .contains(&ending.to_ascii_lowercase().as_str())
+        })
+    }
+
+    /// What is wrong with the chosen file.
+    pub fn wrong(self, at: &str, file: &FileRef) -> Option<Refusal> {
+        if !self.fits(&file.name) {
+            return Some(Refusal::at(at, format!("{} won't work here.", file.name)));
+        }
+        // Megabytes as a person reads them, with one digit after the point.
+        let size = file.size.saturating_add(50_000) / 100_000;
+        let mb = tenths(size);
+        let why = match self {
+            Attached::Video if size > 160 => {
+                format!("This video is {mb} MB. Meta's limit for videos is 16 MB.")
+            }
+            Attached::Document if size > 1000 => {
+                format!("This file is {mb} MB. Meta's limit for documents is 100 MB.")
+            }
+            Attached::Sticker if size > 5 => format!(
+                "This sticker is {mb} MB. Meta's limit is 100 KB, or 500 KB for a moving sticker."
+            ),
+            _ => return None,
+        };
+        Some(Refusal::at(at, why))
     }
 }
