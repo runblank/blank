@@ -150,6 +150,7 @@ impl RenderOnce for Dialog {
         let colors = cx.theme().colors;
         let whole = window.viewport_size();
         let lines = self.height.is_some();
+        let has_footer = lines || !self.footer.is_empty();
         let header = self.header(cx);
         let (by_press, by_key) = (self.close.clone(), self.close);
         let body = div()
@@ -202,7 +203,7 @@ impl RenderOnce for Dialog {
             .child(header)
             .children(self.bar)
             .child(body)
-            .child(footer);
+            .when(has_footer, |this| this.child(footer));
         over_window(frame, by_press, window, cx)
     }
 }
