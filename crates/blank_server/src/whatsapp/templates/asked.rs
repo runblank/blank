@@ -23,7 +23,7 @@ pub(super) struct Asked {
 }
 
 impl Asked {
-    /// Looks up what Meta needs beside the template, and uploads its sample file.
+    /// Looks up what Meta needs beside the template, and uploads its sample files.
     pub(super) async fn prepare(
         work: &Work,
         now: &Now,
@@ -35,20 +35,24 @@ impl Asked {
         let meta = Meta::of(&work.shared, &account.id).map_err(no)?;
         let new = row.meta_id.is_none();
         let ready = new && library::still(work, template).await?.is_some();
-        let file = match template.header.file().filter(|_| !ready) {
-            Some(file) => {
-                let gone = || vec![wont_work("header.file", &file.name)];
-                let path = file.path.as_deref();
-                let at = path.and_then(|path| path_in(&workspace(work), path));
-                let at = at.ok_or_else(gone)?;
-                let bytes = tokio::task::spawn_blocking(move || fs::read(at)).await;
-                let bytes = bytes.map_err(|error| broke(error.into()))?;
-                let bytes = bytes.map_err(|_| gone())?;
-                let handed = meta.hand_over(&file.name, &file.mime, bytes);
-                Some(handed.await.map_err(no)?)
+        let (mut file, mut cards) = (None, Vec::new());
+        let files = if ready { Vec::new() } else { template.files() };
+        for sample in files {
+            let named = sample.file;
+            let gone = || vec![wont_work(&sample.at, &named.name)];
+            let path = named.path.as_deref();
+            let at = path.and_then(|path| path_in(&workspace(work), path));
+            let at = at.ok_or_else(gone)?;
+            let bytes = tokio::task::spawn_blocking(move || fs::read(at)).await;
+            let bytes = bytes.map_err(|error| broke(error.into()))?;
+            let bytes = bytes.map_err(|_| gone())?;
+            let handed = meta.hand_over(&named.name, &named.mime, bytes);
+            let handed = handed.await.map_err(no)?;
+            match sample.is_at_top() {
+                true => file = Some(handed),
+                false => cards.push(handed),
             }
-            None => None,
-        };
+        }
         let opens = |button: &&TemplateButton| button.kind == ButtonKind::Flow;
         let flow = match template.buttons.iter().find(opens) {
             Some(button) => {
@@ -60,7 +64,7 @@ impl Asked {
         };
         let ids = TemplateIds {
             file: file.as_deref(),
-            cards: &[],
+            cards: &cards,
             flow: flow.as_deref(),
             country: now.country(),
         };
