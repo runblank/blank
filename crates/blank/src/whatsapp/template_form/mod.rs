@@ -11,7 +11,7 @@ mod buttons;
 pub mod by_meta;
 mod carousel;
 pub mod choice_box;
-mod draft;
+pub mod draft;
 pub mod fields;
 mod kind_words;
 pub mod library;

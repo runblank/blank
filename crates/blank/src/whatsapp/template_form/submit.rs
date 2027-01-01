@@ -119,7 +119,10 @@ impl TemplateForm {
             this.update(cx, |this, cx| {
                 this.submitting = None;
                 match submitted {
-                    Ok(Submitted::Sent) => this.frame.open(Place::Template { template: key }, cx),
+                    Ok(Submitted::Sent) => {
+                        this.draft.touched = false;
+                        this.frame.open(Place::Template { template: key }, cx);
+                    }
                     Ok(Submitted::Kept(saved, refused)) => {
                         this.say(refused);
                         this.sent_back(template, *saved, cx);
@@ -241,6 +244,7 @@ impl TemplateForm {
     /// Throws away what was written here.
     pub(super) fn discard(&mut self, cx: &mut Context<Self>) {
         self.frame.open(Place::Templates, cx);
+        self.draft.touched = false;
         let keeping = self.draft.hold();
         let Some(store) = self.frame.store().cloned() else {
             return;

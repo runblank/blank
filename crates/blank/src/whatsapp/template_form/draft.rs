@@ -8,11 +8,17 @@ use blank_protocol::{
     call,
     whatsapp::{ByName, ListOf, MOST_ROWS, TemplateFound, TemplateOf, TemplateState},
 };
-use blank_whatsapp::{ButtonKind, Category, Refusal, SaveTemplate, SavedTemplate, Template};
-use gpui::{App, Context, Task};
+use blank_whatsapp::{
+    ButtonKind, Category, Refusal, SaveTemplate, SavedTemplate, Template,
+    rules::template::LONGEST_NAME,
+};
+use gpui::{App, Context, Entity, Task};
 
 use super::{TemplateForm, asking::ask, kind_words::OF_KIND, merge::merge};
-use crate::whatsapp::{TemplateKey, TemplateStart};
+use crate::{
+    store::Store,
+    whatsapp::{TemplateKey, TemplateStart},
+};
 
 /// How long after the last change a draft is kept.
 const PAUSE: Duration = Duration::from_millis(700);
@@ -20,11 +26,18 @@ const PAUSE: Duration = Duration::from_millis(700);
 /// How long after it couldn't be kept it is tried again.
 const AGAIN: Duration = Duration::from_secs(5);
 
+/// What a template is called that nobody gave a name, by the rules for its name.
+pub const NO_NAME: &str = "no_name";
+/// How many numbers are tried behind a name that others have.
+const MOST_NUMBERS: u32 = 50;
+
 /// The template as the workspace has it.
 pub struct Draft {
     /// Its name and language there. `None` while it isn't there.
     pub key: Option<TemplateKey>,
     pub kept: Template,
+    /// Somebody changed something in the form, and it didn't go to Meta or away since.
+    pub touched: bool,
     /// The wait before it is kept.
     pause: Option<Task<()>>,
     /// Being kept. Gives the name it was kept under.
@@ -47,6 +60,7 @@ impl Draft {
         Self {
             key: None,
             kept,
+            touched: false,
             pause: None,
             keeping: None,
             again: false,
@@ -295,6 +309,7 @@ impl TemplateForm {
 
     /// Keeps the draft once nothing was changed for a moment.
     pub(super) fn keep_soon(&mut self, cx: &mut Context<Self>) {
+        self.draft.touched = true;
         self.keep_after(PAUSE, cx);
     }
 
@@ -320,9 +335,10 @@ impl TemplateForm {
             return;
         };
         let key = key_of(&template);
-        let Some(kept) = self.keep_as(&key, save, cx) else {
+        let Some(store) = self.frame.store().cloned() else {
             return;
         };
+        let kept = keep_as(store, save, cx);
         self.draft.keeping = Some(cx.spawn(async move |this, cx| {
             let kept = kept.await;
             let saved = matches!(kept, Kept::Saved(_)).then(|| key.clone());
@@ -330,37 +346,6 @@ impl TemplateForm {
                 .ok();
             saved
         }));
-    }
-
-    /// Saves the draft under `key`, unless another template is called that.
-    fn keep_as(&self, key: &TemplateKey, save: SaveTemplate, cx: &App) -> Option<Task<Kept>> {
-        let store = self.frame.store()?.clone();
-        let other = self.draft.key.as_ref() != Some(key);
-        let asked = template_of(key);
-        Some(cx.spawn(async move |cx| {
-            if other {
-                let found = cx.update(|cx| {
-                    let store = store.read(cx);
-                    store.whatsapp_ask::<call::WhatsAppTemplate>(asked, cx)
-                });
-                match found {
-                    Some(found) => match found.await {
-                        Ok(None) => {}
-                        Ok(Some(_)) => return Kept::Taken,
-                        Err(_) => return Kept::Failed,
-                    },
-                    None => return Kept::Failed,
-                }
-            }
-            let done = cx.update(|cx| store.read(cx).whatsapp_do::<SaveTemplate>(&save, cx));
-            let Some(done) = done else {
-                return Kept::Failed;
-            };
-            match done.await.ok().and_then(|done| done.gave) {
-                Some(saved) => Kept::Saved(Box::new(saved)),
-                None => Kept::Failed,
-            }
-        }))
     }
 
     /// What has to be kept, when something has to be and can be.
@@ -404,16 +389,81 @@ impl TemplateForm {
         }
     }
 
-    /// Nobody looks at the form any more: what was changed last is kept too.
+    /// Nobody looks at the form any more: what was changed last is kept too, also without a
+    /// name or with one that others have.
     pub(super) fn left(&mut self, cx: &mut App) {
-        if self.draft.pause.is_none() {
-            return;
-        }
-        let Some((template, save)) = self.to_keep() else {
+        let mut template = self.to_send();
+        let kept = template == self.draft.kept;
+        let Some(store) = self.frame.store().filter(|_| self.draft.touched && !kept) else {
             return;
         };
-        if let Some(kept) = self.keep_as(&key_of(&template), save, cx) {
-            kept.detach();
-        }
+        let store = store.clone();
+        let was = self.draft.key.clone();
+        let mut was = was.map(|was| (was.name, was.language));
+        let keeping = self.draft.hold();
+        cx.spawn(async move |cx| {
+            // What is being kept right now comes first, and may give it another name.
+            if let Some(keeping) = keeping
+                && let Some(key) = keeping.await
+            {
+                was = Some((key.name, key.language));
+            }
+            if template.name.is_empty() {
+                template.name = NO_NAME.to_string();
+            }
+            let name = template.name.clone();
+            for number in 2..=MOST_NUMBERS {
+                let save = SaveTemplate {
+                    was: was.clone(),
+                    ..SaveTemplate::from_form(template.clone())
+                };
+                let kept = cx.update(|cx| keep_as(store.clone(), save, cx));
+                if !matches!(kept.await, Kept::Taken) {
+                    return;
+                }
+                template.name = numbered(&name, number);
+            }
+        })
+        .detach();
     }
+}
+
+/// The name with a number behind it, as long as a name may be.
+fn numbered(name: &str, number: u32) -> String {
+    let behind = format!("_{number}");
+    let room = LONGEST_NAME - behind.len();
+    name.chars().take(room).chain(behind.chars()).collect()
+}
+
+/// Saves a draft in place of the one that `was` there, unless another template is called that.
+fn keep_as(store: Entity<Store>, save: SaveTemplate, cx: &App) -> Task<Kept> {
+    let asked = TemplateOf {
+        name: save.name.clone(),
+        language: save.language.clone(),
+    };
+    let same = save.was.as_ref() == Some(&(save.name.clone(), save.language.clone()));
+    cx.spawn(async move |cx| {
+        if !same {
+            let found = cx.update(|cx| {
+                let store = store.read(cx);
+                store.whatsapp_ask::<call::WhatsAppTemplate>(asked, cx)
+            });
+            match found {
+                Some(found) => match found.await {
+                    Ok(None) => {}
+                    Ok(Some(_)) => return Kept::Taken,
+                    Err(_) => return Kept::Failed,
+                },
+                None => return Kept::Failed,
+            }
+        }
+        let done = cx.update(|cx| store.read(cx).whatsapp_do::<SaveTemplate>(&save, cx));
+        let Some(done) = done else {
+            return Kept::Failed;
+        };
+        match done.await.ok().and_then(|done| done.gave) {
+            Some(saved) => Kept::Saved(Box::new(saved)),
+            None => Kept::Failed,
+        }
+    })
 }
