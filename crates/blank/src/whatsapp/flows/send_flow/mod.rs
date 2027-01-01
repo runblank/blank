@@ -10,8 +10,8 @@ use blank_protocol::whatsapp::{FlowLine, Part, WhatsAppNews};
 use blank_ui::TextInput;
 use blank_whatsapp::{Content, Flow, Refusal, SendMessage, rules::flow::LONGEST_LABEL};
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, ScrollHandle, Subscription, Task, Window,
-    prelude::*,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, Subscription, Task,
+    Window, prelude::*,
 };
 
 use crate::whatsapp::{
@@ -22,6 +22,7 @@ use crate::whatsapp::{
         Pictures,
     },
     write::{
+        say::Sent,
         send::run,
         to_whom::{ToWhom, once_known},
     },
@@ -46,6 +47,8 @@ pub struct SendFlow {
     list_focus: FocusHandle,
     chat: String,
     to: Option<ToWhom>,
+    /// The id of the message the flow answers.
+    answers: Option<String>,
     fields: Option<Fields>,
     pages: Entity<Pages>,
     rows: Vec<FlowLine>,
@@ -70,6 +73,8 @@ pub struct SendFlow {
     sending: Option<Task<()>>,
 }
 
+impl EventEmitter<Sent> for SendFlow {}
+
 impl SendFlow {
     pub fn new(chat: String, frame: Frame, cx: &mut Context<Self>) -> Self {
         let pages = cx.new(|_| Pages::narrow());
@@ -83,6 +88,7 @@ impl SendFlow {
             list_focus: cx.focus_handle(),
             chat,
             to: None,
+            answers: None,
             fields: None,
             pages,
             rows: Vec::new(),
@@ -104,6 +110,12 @@ impl SendFlow {
         this.known = once_known(this.frame.store().cloned(), &mut this, cx, Self::read_chat);
         this.read_page(cx);
         this
+    }
+
+    /// Answers the message with this id.
+    pub fn answering(mut self, message: Option<String>) -> Self {
+        self.answers = message;
+        self
     }
 
     fn make_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -223,6 +235,7 @@ impl SendFlow {
         let message = SendMessage {
             to: to.chat.id.clone(),
             from: Some(to.chat.number.clone()),
+            reply_to: self.answers.clone(),
             content: Some(Box::new(Content::Flow {
                 text: flow.text.clone(),
                 label: flow.label.clone(),
@@ -236,6 +249,7 @@ impl SendFlow {
             this.update(cx, |this, cx| {
                 this.sending = None;
                 if refused.is_empty() {
+                    cx.emit(Sent);
                     this.frame.close_dialog(cx);
                 }
                 this.refused = refused;

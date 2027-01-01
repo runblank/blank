@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use blank_whatsapp::{Content, FileRef, Refusal, SendMessage, rules::files::Attached};
-use gpui::{AppContext, Context, Entity, Task};
+use gpui::{AppContext, Context, Entity, EventEmitter, Task};
 
 use super::{
     attached::{Attachment, Kind},
@@ -15,7 +15,7 @@ use super::{
     upload::{UploadEvent, Uploads, choose_file, local_file},
     write_box::{Beside, WriteBox},
 };
-use crate::whatsapp::{Place, Say};
+use crate::whatsapp::{Place, PlaceView, Say, flows::send_flow::SendFlow};
 
 /// A message that left the box.
 #[derive(Clone)]
@@ -281,7 +281,7 @@ impl WriteBox {
             Add::Document => return self.choose(Some(Attached::Document), cx),
             Add::Sticker => return self.choose(Some(Attached::Sticker), cx),
             Add::Say(what) => return self.say(chat, what, cx),
-            Add::Flow => Place::SendFlow { chat },
+            Add::Flow => return self.send_flow(chat, cx),
             Add::Show(what) => return self.say(chat, Say::Show(what), cx),
             Add::Payment => Place::AskForPayment { chat, order: None },
         };
@@ -290,9 +290,31 @@ impl WriteBox {
 
     /// Opens the window for one kind of message. It answers what the box would answer.
     fn say(&mut self, chat: String, what: Say, cx: &mut Context<Self>) {
-        let answers = self.beside.answers.as_ref().map(|(id, _)| id.to_string());
-        let (frame, to) = (self.frame.clone(), chat.clone());
+        let (frame, to, answers) = (self.frame.clone(), chat.clone(), self.answers());
         let dialog = cx.new(|cx| SayDialog::new(to, what, frame, cx).answering(answers));
+        self.open_over(Place::Say { chat, what }, dialog, cx);
+    }
+
+    /// Opens the window that sends a flow. It answers what the box would answer.
+    fn send_flow(&mut self, chat: String, cx: &mut Context<Self>) {
+        let (frame, to, answers) = (self.frame.clone(), chat.clone(), self.answers());
+        let dialog = cx.new(|cx| SendFlow::new(to, frame, cx).answering(answers));
+        self.open_over(Place::SendFlow { chat }, dialog, cx);
+    }
+
+    /// The id of the message that the next one answers.
+    fn answers(&self) -> Option<String> {
+        let answers = self.beside.answers.as_ref();
+        answers.map(|(id, _)| id.to_string())
+    }
+
+    /// Opens a window that writes one message. Once it is sent, nothing is answered any more.
+    fn open_over<V: PlaceView + EventEmitter<Sent>>(
+        &mut self,
+        place: Place,
+        dialog: Entity<V>,
+        cx: &mut Context<Self>,
+    ) {
         let key = self.key();
         cx.subscribe(&dialog, move |this, _, _: &Sent, cx| {
             if let Some(key) = &key {
@@ -301,8 +323,7 @@ impl WriteBox {
             cx.notify();
         })
         .detach();
-        self.frame
-            .open_dialog(Place::Say { chat, what }, dialog, cx);
+        self.frame.open_dialog(place, dialog, cx);
     }
 }
 
