@@ -6,8 +6,8 @@ use gpui::{App, prelude::*};
 
 use super::frame::AnyPlace;
 use super::{
-    Frame, Place, campaign_form, campaigns, chats, empty::NoPlace, links, offers, settings,
-    template_form, template_kinds, templates, write,
+    Frame, Place, call, calls, campaign_form, campaigns, chats, empty::NoPlace, links, offers,
+    settings, template_form, template_kinds, templates, write,
 };
 
 /// Makes the view of a place.
@@ -106,6 +106,16 @@ pub(super) fn view_of(place: &Place, frame: Frame, cx: &mut App) -> Rc<dyn AnyPl
         }
         Place::Blocked { number } => {
             Rc::new(cx.new(|cx| settings::blocked::BlockedView::new(number.clone(), frame, cx)))
+        }
+        Place::Calls => Rc::new(cx.new(|cx| calls::CallsView::new(frame, cx))),
+        Place::CallSettings { number } => {
+            Rc::new(cx.new(|cx| calls::call_settings::CallSettings::new(number.clone(), frame, cx)))
+        }
+        Place::PhoneSystem { number } => {
+            Rc::new(cx.new(|cx| calls::phone_system::PhoneSystem::new(number.clone(), frame, cx)))
+        }
+        Place::AskToCall { chat } => {
+            Rc::new(cx.new(|cx| call::ask_to_call::AskToCall::new(chat.clone(), frame, cx)))
         }
         _ => Rc::new(cx.new(|_| NoPlace)),
     }
