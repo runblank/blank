@@ -9,7 +9,10 @@ use gpui::{
     Subscription, UniformListScrollHandle, Window, div, prelude::*, px, svg, uniform_list,
 };
 
-use super::row::{ChatRow, LastLine};
+use super::{
+    kept::Kept,
+    row::{ChatRow, LastLine},
+};
 use crate::{
     cloud_file::now_secs,
     whatsapp::parts::{
@@ -19,8 +22,6 @@ use crate::{
 
 /// How wide the list is.
 pub const LIST_WIDTH: f32 = 288.0;
-/// More chats are asked for when fewer rows than this are left below.
-const ROWS_AHEAD: usize = 12;
 /// The keys of the menu that are not a number. A number's key is its name after a `#`.
 const ALL_NUMBERS: &str = "all";
 const GROUPS: &str = "groups";
@@ -67,10 +68,10 @@ pub struct Missed {
 pub enum ListEvent {
     /// Somebody chose this chat.
     Open(SharedString),
-    /// Other chats are wanted now: read the first part again.
+    /// Other chats are wanted now, so what is still on its way is not.
     Changed,
-    /// The end of what is here comes near: read the next part.
-    More,
+    /// Read the part of the list from this row on.
+    Read(usize),
     /// Back to the campaign.
     Back,
     /// Send the campaign again to the people it did not reach.
@@ -83,15 +84,11 @@ pub struct ChatList {
     menu: Entity<Menu>,
     wanted: Wanted,
     missed: Option<Missed>,
-    rows: Vec<ChatLine>,
-    /// How many chats there are in all with what is wanted, once it has been read.
-    total: Option<u64>,
+    rows: Kept<ChatLine>,
     not_answered: u64,
     numbers: Vec<SharedString>,
     has_groups: bool,
     open: Option<SharedString>,
-    /// How many rows were here when more were asked for, so that it is asked once.
-    asked_at: Option<usize>,
     scroll: UniformListScrollHandle,
     _heard: [Subscription; 2],
 }
@@ -123,13 +120,11 @@ impl ChatList {
             menu,
             wanted: Wanted::default(),
             missed: None,
-            rows: Vec::new(),
-            total: None,
+            rows: Kept::default(),
             not_answered: 0,
             numbers: Vec::new(),
             has_groups: false,
             open: None,
-            asked_at: None,
             scroll: UniformListScrollHandle::new(),
             _heard: heard,
         }
@@ -140,10 +135,10 @@ impl ChatList {
     }
 
     pub fn rows(&self) -> &[ChatLine] {
-        &self.rows
+        self.rows.rows()
     }
 
-    /// Takes the chats from the row `from` on. What stood there and below goes away.
+    /// Takes the part of the list from the row `from` on.
     pub fn set_rows(
         &mut self,
         from: usize,
@@ -151,11 +146,28 @@ impl ChatList {
         total: u64,
         cx: &mut Context<Self>,
     ) {
-        self.rows.truncate(from);
-        self.rows.extend(rows);
-        self.total = Some(total);
-        self.asked_at = None;
+        self.rows.take(from, rows, total);
         cx.notify();
+    }
+
+    /// The part of the list from the row `from` on could not be read.
+    pub fn read_failed(&mut self, from: usize) {
+        self.rows.failed(from);
+    }
+
+    /// Chats changed: reads again what shows, and the rest when it shows.
+    pub fn read_again(&mut self, cx: &mut Context<Self>) {
+        self.rows.grow_old();
+        if self.rows().is_empty() {
+            self.read(0..0, cx);
+        }
+        cx.notify();
+    }
+
+    fn read(&mut self, shown: Range<usize>, cx: &mut Context<Self>) {
+        for from in self.rows.missing(shown) {
+            cx.emit(ListEvent::Read(from));
+        }
     }
 
     /// How many chats nobody has answered, the numbers, and whether there are groups.
@@ -199,7 +211,9 @@ impl ChatList {
         if self.wanted != wanted {
             self.wanted = wanted;
             self.scroll = UniformListScrollHandle::new();
+            self.rows.want_others();
             cx.emit(ListEvent::Changed);
+            self.read(0..0, cx);
             cx.notify();
         }
     }
@@ -217,7 +231,7 @@ impl ChatList {
                 );
             }
             FindEvent::Key(FindKey::Enter) => {
-                if let Some(first) = self.rows.first() {
+                if let Some(first) = self.rows().first() {
                     cx.emit(ListEvent::Open(first.id.clone()));
                 }
             }
@@ -229,11 +243,11 @@ impl ChatList {
     /// Opens the chat above or below the open one.
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
         let open = self
-            .rows
+            .rows()
             .iter()
             .position(|row| Some(&row.id) == self.open.as_ref());
         let next = open.map_or(Some(0), |at| at.checked_add_signed(by));
-        if let Some((at, row)) = next.and_then(|at| Some((at, self.rows.get(at)?))) {
+        if let Some((at, row)) = next.and_then(|at| Some((at, self.rows().get(at)?))) {
             self.scroll
                 .scroll_to_item(at, gpui::ScrollStrategy::Nearest);
             cx.emit(ListEvent::Open(row.id.clone()));
@@ -424,14 +438,9 @@ impl ChatList {
     }
 
     fn draw_rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<ChatRow> {
-        let here = self.rows.len();
-        let more = self.total.is_some_and(|total| total > here as u64);
-        if more && range.end + ROWS_AHEAD > here && self.asked_at != Some(here) {
-            self.asked_at = Some(here);
-            cx.emit(ListEvent::More);
-        }
+        self.read(range.clone(), cx);
         let now = When::at(now_secs() as i64);
-        self.rows[range]
+        self.rows()[range]
             .iter()
             .map(|line| {
                 let id = line.id.clone();
@@ -459,10 +468,10 @@ impl Render for ChatList {
         let colors = cx.theme().colors;
         let rows = uniform_list(
             "chats",
-            self.rows.len(),
+            self.rows().len(),
             cx.processor(|this, range, _, cx| this.draw_rows(range, cx)),
         );
-        let nothing = self.total == Some(0);
+        let nothing = self.rows.total() == Some(0);
         let missed = self.missed.clone();
         div()
             .flex()
