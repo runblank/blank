@@ -23,10 +23,14 @@ use crate::{
 };
 
 mod came;
+mod ends;
 mod make;
 mod step;
 
+use came::RINGS_AT_MOST;
+
 pub(super) use came::came;
+pub(crate) use ends::work;
 pub(super) use step::step;
 
 /// The states of a call, as its table has them.
@@ -42,8 +46,9 @@ pub(super) struct Calls {
     /// Held from asking Meta to call somebody until the call is in the list, so that what Meta
     /// tells about it can wait for that.
     making: tokio::sync::Mutex<()>,
-    /// Meta told something about a call.
+    /// Meta told something about a call, and one began that has to end sometime.
     pub(super) came: Notify,
+    began: Notify,
 }
 
 #[derive(Clone, Default)]

@@ -75,6 +75,7 @@ pub(super) async fn make(work: &Work, chat: &str, sound: String) -> Result<Strin
     match db.add_whatsapp_row(by, row.clone()).await {
         Ok(row) => {
             told(&work.shared, &row);
+            calls.began.notify_one();
             Ok(row.id)
         }
         Err(error) => {

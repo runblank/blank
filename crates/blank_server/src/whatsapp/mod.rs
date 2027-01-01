@@ -22,7 +22,7 @@ use crate::{
 
 mod account_news;
 mod ask_person;
-mod calls;
+pub(crate) mod calls;
 mod campaigns;
 mod connect;
 mod current;

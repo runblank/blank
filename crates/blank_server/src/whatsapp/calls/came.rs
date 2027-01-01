@@ -10,7 +10,7 @@ use super::{ENDED, RINGING, TALKING, moment, over, told};
 use crate::shared::Shared;
 
 /// How long a call can ring, in seconds. Meta gives up after a minute at most.
-const RINGS_AT_MOST: i64 = 90;
+pub(super) const RINGS_AT_MOST: i64 = 90;
 
 /// Takes in one thing Meta told about a call with `who`. Gives false when Blank doesn't know
 /// the call yet.
@@ -70,6 +70,7 @@ pub(in crate::whatsapp) async fn came(
     }
     if new {
         told(shared, &call);
+        calls.began.notify_one();
     }
     Ok(true)
 }
