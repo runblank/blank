@@ -20,7 +20,7 @@ mod numbers;
 pub use calls::{WhatsAppCall, WhatsAppCalls, WhatsAppWith};
 pub use find::{WhatsAppFind, WhatsAppList, WhatsAppListed, WhatsAppPart};
 pub use kept::{WhatsAppBy, WhatsAppRow};
-pub use messages::WhatsAppMessage;
+pub use messages::{WhatsAppLine, WhatsAppLines, WhatsAppMessage, WhatsAppPlace};
 pub use numbers::{WhatsAppAccount, WhatsAppNumber};
 
 /// Any JSON object, such as the settings of a number.
@@ -85,6 +85,15 @@ fn not_allowed(error: &anyhow::Error) -> bool {
             Some(sqlx::Error::Database(refused)) if refused.code().as_deref() == Some("42501")
         )
     })
+}
+
+/// Whether whoever asks may read this table. Asked where a read would do without it.
+async fn allowed(conn: &mut PgConnection, table: &str) -> anyhow::Result<bool> {
+    sqlx::query_scalar("SELECT has_table_privilege($1, 'SELECT')")
+        .bind(table)
+        .fetch_one(conn)
+        .await
+        .context("ask whether a WhatsApp table may be read")
 }
 
 /// A moment as seconds since 1970 (UTC). One without an end, such as a permission for
