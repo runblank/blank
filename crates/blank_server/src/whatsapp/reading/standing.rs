@@ -9,10 +9,13 @@ use blank_protocol::{
     Failure,
     whatsapp::{Counts, MOST_ROWS, Problem, Ringing, Standing},
 };
-use blank_whatsapp::WhyLeft;
+use blank_whatsapp::{Clock, WhyLeft};
 
 use super::{ahead, failed, numbers, whole};
-use crate::shared::Shared;
+use crate::{
+    shared::{Shared, unix_secs},
+    whatsapp::account::paying,
+};
 
 pub(in crate::whatsapp) async fn standing(
     shared: &Shared,
@@ -43,6 +46,11 @@ pub(in crate::whatsapp) async fn standing(
     }
     if let Some(account) = &account {
         of_account(account, &mut problems);
+        let (clock, now) = (Clock::of(Some(db.time_zone())), unix_secs() as i64);
+        problems.extend(paying::problems(account, &clock, now));
+        if account.verified_at.is_none() {
+            problems.push(Problem::NotVerified);
+        }
     }
     for number in &seen {
         of_number(number, &mut problems);
@@ -96,13 +104,6 @@ fn of_account(account: &WhatsAppAccount, problems: &mut Vec<Problem>) {
     }
     if let Some(until) = ahead(account.templates_stopped_until) {
         problems.push(Problem::TemplatesStopped { until });
-    }
-    let used_up = account.money_left.is_some_and(|left| left <= 0);
-    if account.pays_by.as_deref() == Some("money added") && used_up {
-        problems.push(Problem::MoneyUsedUp);
-    }
-    if account.verified_at.is_none() {
-        problems.push(Problem::NotVerified);
     }
 }
 
