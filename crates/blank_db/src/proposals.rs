@@ -882,7 +882,7 @@ impl Database {
             let person = db.person().to_string();
             let _guard = db.inner.org_writes.lock().await;
             let key: Option<(String, String, Option<i64>)> = sqlx::query_as(
-                "UPDATE blank_core.proposals SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'waiting' AND person = $3 RETURNING token::text, changes::text, migration_id",
+                "UPDATE blank_core.proposals SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'waiting' AND person = $3 AND function IS NULL RETURNING token::text, changes::text, migration_id",
             )
             .bind(id)
             .bind(&actor)
@@ -1009,7 +1009,7 @@ impl Database {
             let person = db.person().to_string();
             let _guard = db.inner.org_writes.lock().await;
             let key: Option<(String, String, Option<i64>)> = sqlx::query_as(
-                "UPDATE blank_core.proposals SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'approved' AND person = $3 RETURNING token::text, undo::text, migration_id",
+                "UPDATE blank_core.proposals SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'approved' AND person = $3 AND function IS NULL RETURNING token::text, undo::text, migration_id",
             )
             .bind(id)
             .bind(&actor)

@@ -73,6 +73,7 @@ pub use views::{
     BoardColumnAsk, BoardColumnMore, BoardNarrow, CalendarDayAsk, CalendarDayMore, CalendarNarrow,
     ListNarrow,
 };
+pub use whatsapp::today::{WhatsAppDecision, WhatsAppRefused, WhatsAppWaiting};
 pub use whatsapp::{
     Stored, StoredObject, WhatsAppAccount, WhatsAppBeside, WhatsAppBy, WhatsAppCall, WhatsAppCalls,
     WhatsAppCampaign, WhatsAppCampaignPerson, WhatsAppCampaigns, WhatsAppChat, WhatsAppChatLine,
