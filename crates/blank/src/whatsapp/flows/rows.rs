@@ -4,13 +4,10 @@ use blank_protocol::whatsapp::{FlowLine, FlowState};
 use blank_theme::ActiveTheme;
 use gpui::{AnyElement, App, Div, FontWeight, SharedString, div, prelude::*};
 
-use super::list::FlowList;
+use super::{find_place::EDITED, list::FlowList};
 use crate::whatsapp::parts::{
     ColumnWidth, FilterValue, StateMark, StateTone, TableColumn, When, amount::count, found,
 };
-
-/// The column the list is in the order of at first, the newest first.
-pub(super) const EDITED: &str = "edited_at";
 
 /// What stands in place of a list when the answers are saved in none.
 pub(super) const ONLY_IN_CHAT: &str = "Only in the chat";
@@ -24,15 +21,28 @@ const STATES: [FlowState; 5] = [
     FlowState::Deprecated,
 ];
 
-/// The columns.
-pub(super) fn columns() -> Vec<TableColumn> {
+/// The columns. With a side panel beside the list there is only room for some.
+pub(super) fn columns(beside: bool) -> Vec<TableColumn> {
     use ColumnWidth::{Fixed, Share};
+    let name = |share| TableColumn::new("name", "Flow name", Share(share));
+    let state = |width| TableColumn::new("state", "Status", Fixed(width));
+    let saved_in = |width| TableColumn::new("answers_go_to", "Answers saved in", width);
     let number = |key, title, width| TableColumn::new(key, title, Fixed(width)).number();
+    if beside {
+        return vec![
+            name(1.0),
+            state(96.0),
+            saved_in(Fixed(112.0)),
+            number("sent", "Sent", 56.0),
+            number("answered", "Answered", 66.0),
+            number(EDITED, "Last edited", 84.0),
+        ];
+    }
     vec![
-        TableColumn::new("name", "Flow name", Share(1.4)),
-        TableColumn::new("state", "Status", Fixed(104.0)),
+        name(1.4),
+        state(104.0),
         number("questions", "Questions", 72.0),
-        TableColumn::new("answers_go_to", "Answers saved in", Share(1.0)),
+        saved_in(Share(1.0)),
         number("sent", "Sent", 62.0),
         number("answered", "Answered", 72.0),
         number("rate", "Rate", 48.0),
@@ -112,11 +122,15 @@ impl FlowList {
         let answered = words(number(count(line.answered)));
         let edited = quiet(When::at(line.edited_at).date());
         let state = div().child(state_mark(line.state));
-        let questions = words(line.questions.to_string());
-        let rate = quiet(number(format!("{}%", rate(line))));
-        let cells = [
-            name, state, questions, saved_in, sent, answered, rate, edited,
-        ];
+        let cells = if self.beside.is_some() {
+            vec![name, state, saved_in, sent, answered, edited]
+        } else {
+            let questions = words(line.questions.to_string());
+            let rate = quiet(number(format!("{}%", rate(line))));
+            vec![
+                name, state, questions, saved_in, sent, answered, rate, edited,
+            ]
+        };
         cells.into_iter().map(Div::into_any_element).collect()
     }
 }

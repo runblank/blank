@@ -1,5 +1,6 @@
 //! The Flows tab: every form people fill in inside WhatsApp.
 
+mod find_place;
 pub mod flow_form;
 mod list;
 pub mod panel;
@@ -18,21 +19,27 @@ use list::FlowList;
 /// All flows.
 pub struct FlowsView {
     frame: Frame,
+    /// The flow whose panel stands beside the list.
+    beside: Option<String>,
     /// It needs a window, so it is made when it is first drawn.
     list: Option<Entity<FlowList>>,
 }
 
 impl FlowsView {
     pub fn new(frame: Frame, _cx: &mut Context<Self>) -> Self {
-        Self { frame, list: None }
+        Self {
+            frame,
+            beside: None,
+            list: None,
+        }
     }
 
     fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<FlowList> {
         if let Some(list) = &self.list {
             return list.clone();
         }
-        let frame = self.frame.clone();
-        let list = cx.new(|cx| FlowList::new(frame, window, cx));
+        let (frame, beside) = (self.frame.clone(), self.beside.clone());
+        let list = cx.new(|cx| FlowList::new(frame, beside, window, cx));
         // The keys go through the rows from the start.
         window.focus(&list.focus_handle(cx), cx);
         self.list = Some(list.clone());
@@ -45,6 +52,17 @@ impl PlaceView for FlowsView {
         let form = Place::FlowForm { flow: None };
         let create = self.frame.opens("create-flow", "Create flow", form);
         vec![create.icon(icons::PLUS).into_any_element()]
+    }
+
+    fn beside(&mut self, side: Option<&Place>, cx: &mut Context<Self>) {
+        self.beside = match side {
+            Some(Place::Flow { flow }) => Some(flow.clone()),
+            _ => None,
+        };
+        if let Some(list) = &self.list {
+            let beside = self.beside.clone();
+            list.update(cx, |list, cx| list.stand_beside(beside, cx));
+        }
     }
 
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {

@@ -6,7 +6,7 @@ use gpui::{
     prelude::*, px,
 };
 
-use super::rows::{EDITED, columns};
+use super::{find_place::EDITED, rows::columns};
 use crate::whatsapp::{
     Frame, Place,
     parts::{
@@ -15,8 +15,8 @@ use crate::whatsapp::{
     },
 };
 
-/// How wide the search field is.
-const FIND_WIDTH: f32 = 252.0;
+/// How wide the search field is, alone and with a side panel beside the list.
+const FIND_WIDTH: (f32, f32) = (252.0, 204.0);
 
 /// The list with its search field, filters and pages.
 pub(super) struct FlowList {
@@ -29,6 +29,8 @@ pub(super) struct FlowList {
     pub(super) rows: Vec<FlowLine>,
     /// How many the search and the filters leave. Missing until the first page was read.
     total: Option<u64>,
+    /// The flow whose panel stands beside the list.
+    pub(super) beside: Option<String>,
     /// The next page was reached with the keys: whether its first row is marked, or its last.
     pub(super) toward: Option<bool>,
     /// The page that is being read is shown from its top.
@@ -47,8 +49,13 @@ fn filters_offered() -> Vec<Filter> {
 }
 
 impl FlowList {
-    pub(super) fn new(frame: Frame, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let find = cx.new(|cx| FindField::new("Search flows", window, cx).width(FIND_WIDTH));
+    pub(super) fn new(
+        frame: Frame,
+        beside: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let find = cx.new(|cx| FindField::new("Search flows", window, cx));
         let filters = cx.new(|cx| FilterRow::new(filters_offered(), cx).wraps());
         let pages = cx.new(|cx| Pages::new(window, cx));
         let list = cx.weak_entity();
@@ -58,7 +65,7 @@ impl FlowList {
                 list.map(|list| list.read(cx).cells(row, cx))
                     .unwrap_or_default()
             };
-            Table::new(columns(), cells, cx).ordered_by(EDITED, true)
+            Table::new(columns(false), cells, cx).ordered_by(EDITED, true)
         });
         let heard = [
             cx.subscribe(&find, |this, _, event, cx| {
@@ -81,13 +88,17 @@ impl FlowList {
             table,
             rows: Vec::new(),
             total: None,
+            beside: None,
             toward: None,
             from_top: false,
             reading: None,
             values_read: None,
             _heard: heard,
         };
-        this.read(true, cx);
+        this.stand_beside(beside, cx);
+        if this.reading.is_none() {
+            this.read(true, cx);
+        }
         this
     }
 
@@ -96,6 +107,7 @@ impl FlowList {
         match event {
             TableEvent::Ordered(_) => self.search(cx),
             TableEvent::Picked(row) => self.open_row(*row, cx),
+            TableEvent::Unmarked => self.frame.close_side(cx),
             TableEvent::PastEnd(down) => {
                 let before = self.pages.read(cx).offset();
                 let down = *down;
@@ -104,7 +116,7 @@ impl FlowList {
                     self.toward = Some(down);
                 }
             }
-            TableEvent::Unmarked | TableEvent::Ticked(_) | TableEvent::AllTicked => {}
+            TableEvent::Ticked(_) | TableEvent::AllTicked => {}
         }
     }
 
@@ -114,6 +126,29 @@ impl FlowList {
             let flow = line.name.clone();
             self.frame.open(Place::Flow { flow }, cx);
         }
+    }
+
+    /// Takes which flow stands beside the list now: marks its row and makes room.
+    pub(super) fn stand_beside(&mut self, beside: Option<String>, cx: &mut Context<Self>) {
+        let open = beside.is_some();
+        self.beside = beside;
+        let width = if open { FIND_WIDTH.1 } else { FIND_WIDTH.0 };
+        self.find.update(cx, |find, cx| find.set_width(width, cx));
+        let marked = self.marked();
+        self.table.update(cx, |table, cx| {
+            table.set_columns(columns(open), cx);
+            table.mark(marked, cx);
+        });
+        if open && marked.is_none() {
+            self.find_place(cx);
+        }
+        cx.notify();
+    }
+
+    /// The row of the flow whose panel stands beside the list.
+    pub(super) fn marked(&self) -> Option<usize> {
+        let beside = self.beside.as_ref()?;
+        self.rows.iter().position(|line| line.name == *beside)
     }
 
     /// Takes the page that was read.
@@ -127,6 +162,7 @@ impl FlowList {
         }
         self.rows = rows;
         self.total = Some(total);
+        let marked = self.marked();
         let (rows, from_top) = (self.rows.len(), std::mem::take(&mut self.from_top));
         let empty = match all {
             0 => "No flows yet.",
@@ -134,7 +170,7 @@ impl FlowList {
         };
         self.table.update(cx, |table, cx| {
             table.say_when_empty(empty);
-            table.set_rows(rows, None, from_top, cx);
+            table.set_rows(rows, marked, from_top, cx);
         });
         if let Some(down) = self.toward.take()
             && let Some(last) = rows.checked_sub(1)
