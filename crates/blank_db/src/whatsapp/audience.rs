@@ -108,19 +108,19 @@ pub struct WhatsAppAudiencePerson {
 }
 
 /// An audience with the SQL that works it out.
-struct Ready {
+pub(super) struct Ready {
     of: WhatsAppAudienceOf,
     words: Vec<String>,
     /// The names of the list's columns, in the order of `cells`.
-    columns: Vec<String>,
+    pub(super) columns: Vec<String>,
     /// Everybody the filters leave as the table `people`. It takes the first 13 values.
-    people: String,
+    pub(super) people: String,
     view: String,
 }
 
 impl Ready {
     /// Nothing when there is no such list, or none with phone numbers.
-    async fn new(
+    pub(super) async fn new(
         conn: &mut PgConnection,
         of: WhatsAppAudienceOf,
         search: Option<&str>,
@@ -166,7 +166,7 @@ impl Ready {
     }
 
     /// Binds what the table `people` takes.
-    fn bind<'q>(
+    pub(super) fn bind<'q>(
         &'q self,
         query: Query<'q, Postgres, PgArguments>,
     ) -> Query<'q, Postgres, PgArguments> {

@@ -73,6 +73,7 @@ pub use views::{
     BoardColumnAsk, BoardColumnMore, BoardNarrow, CalendarDayAsk, CalendarDayMore, CalendarNarrow,
     ListNarrow,
 };
+pub use whatsapp::begins::WhatsAppBegins;
 pub use whatsapp::chat_readings::WhatsAppReadingEnd;
 pub use whatsapp::records::{WhatsAppRecord, WhatsAppRecordValue};
 pub use whatsapp::today::{WhatsAppDecision, WhatsAppRefused, WhatsAppWaiting};
