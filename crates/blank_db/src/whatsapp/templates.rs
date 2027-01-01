@@ -89,7 +89,11 @@ impl WhatsAppListed for WhatsAppTemplate {
             ),
             ("#sent", "t.sent"),
             ("#delivered", "t.delivered"),
-            ("#read", "t.read"),
+            // The list shows how many of the delivered ones were read, and nothing without any.
+            (
+                "#read",
+                "coalesce(t.read::numeric / nullif(t.delivered, 0), -1)",
+            ),
             ("@edited_at", "t.edited_at"),
             ("@used_at", "t.used_at"),
         ],
