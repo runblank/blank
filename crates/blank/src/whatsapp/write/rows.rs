@@ -65,7 +65,7 @@ impl SayDialog {
             .items_center()
             .gap(px(7.0))
             .h(px(CONTROL_HEIGHT))
-            .px(px(8.0))
+            .px(px(13.0))
             .rounded(px(CORNER_CONTROL))
             .text_button()
             .text_color(ink)
