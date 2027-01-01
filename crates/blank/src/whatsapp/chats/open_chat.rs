@@ -3,15 +3,14 @@
 
 use std::{rc::Rc, time::Duration};
 
-use blank_core::Json;
 use blank_protocol::{
     call,
-    whatsapp::{
-        Chat, ChatOf, DoOf, InChat, Line, MessagePage, MessagesOf, Part, Place, WhatsAppNews,
-    },
+    whatsapp::{Chat, ChatOf, InChat, Line, MessagePage, MessagesOf, Part, Place, WhatsAppNews},
 };
 use blank_ui::{Toast, ToastHolder, ToastTone};
-use blank_whatsapp::{FileRef, stops};
+use blank_whatsapp::{
+    ChangePerson, FileRef, Function, MarkAction, MarkMessage, PersonAction, SendAgain,
+};
 use gpui::{
     App, Context, Entity, EventEmitter, IntoElement, Render, SharedString, Subscription, Task,
     Window, div, prelude::*, px,
@@ -25,7 +24,10 @@ use super::{
 };
 use crate::{
     cloud_file::now_secs,
-    whatsapp::{self, Frame, Somebody, write::write_box::WriteBox},
+    whatsapp::{
+        self, Frame, Somebody,
+        write::{send, write_box::WriteBox},
+    },
 };
 
 /// How many messages are read at once, and the most that are read again after a change.
@@ -389,27 +391,36 @@ impl OpenChat {
                     self.frame.open(whatsapp::Place::AskToCall { chat }, cx);
                 }
             }
-            ChatEvent::Block => self.change_person("block", cx),
-            ChatEvent::Unblock => self.change_person("unblock", cx),
+            ChatEvent::Block => self.change_person(PersonAction::Block, cx),
+            ChatEvent::Unblock => self.change_person(PersonAction::Unblock, cx),
             ChatEvent::Unlock => {
                 let blocked = self
                     .chat
                     .as_ref()
                     .is_some_and(|chat| chat.blocked_at.is_some());
-                self.change_person(if blocked { "unblock" } else { "same person" }, cx);
+                let action = if blocked {
+                    PersonAction::Unblock
+                } else {
+                    PersonAction::SamePerson
+                };
+                self.change_person(action, cx);
             }
             ChatEvent::Again(message) => {
-                self.run("send_again", [("message", message.to_string())], cx);
+                let message = message.to_string();
+                self.run::<SendAgain>(&SendAgain { message }, cx);
             }
             ChatEvent::React(message, emoji) => {
-                let message = ("message", message.to_string());
-                if emoji.is_empty() {
-                    let take_off = ("do", "take reaction off".to_string());
-                    self.run("mark_message", [message, take_off], cx);
-                } else {
-                    let react = ("do", "react".to_string());
-                    self.run("mark_message", [message, react, ("emoji", emoji)], cx);
-                }
+                let mark = MarkMessage {
+                    message: message.to_string(),
+                    action: if emoji.is_empty() {
+                        MarkAction::TakeReactionOff
+                    } else {
+                        MarkAction::React
+                    },
+                    emoji: (!emoji.is_empty()).then_some(emoji),
+                    days: None,
+                };
+                self.run::<MarkMessage>(&mark, cx);
             }
             ChatEvent::Reply(message) => self.reply_to(&message, cx),
             ChatEvent::Open(file) | ChatEvent::Play(_, file) => {
@@ -426,10 +437,10 @@ impl OpenChat {
         }
     }
 
-    fn change_person(&mut self, what: &str, cx: &mut Context<Self>) {
+    fn change_person(&mut self, action: PersonAction, cx: &mut Context<Self>) {
         if let Some(chat) = &self.chat {
-            let with = [("chat", chat.id.clone()), ("do", what.to_string())];
-            self.run("change_person", with, cx);
+            let chat = chat.id.clone();
+            self.run::<ChangePerson>(&ChangePerson { chat, action }, cx);
         }
     }
 
@@ -453,31 +464,23 @@ impl OpenChat {
     }
 
     /// Runs one function of WhatsApp and says what stood in its way.
-    fn run<const N: usize>(
-        &mut self,
-        name: &str,
-        with: [(&str, String); N],
-        cx: &mut Context<Self>,
-    ) {
-        let asked = DoOf {
-            name: name.to_string(),
-            with: Json::from_iter(with),
-        };
-        let store = self.frame.store().map(|store| store.read(cx));
-        let Some(done) = store.and_then(|store| store.whatsapp_ask::<call::WhatsAppDo>(asked, cx))
-        else {
+    fn run<F: Function>(&mut self, with: &F::With, cx: &mut Context<Self>)
+    where
+        F::Gives: Send + 'static,
+    {
+        let Some(store) = self.frame.store() else {
             return;
         };
+        let refused = send::run::<F>(store, with, cx);
         cx.spawn(async move |this, cx| {
-            let done = done.await;
-            this.update(cx, |this, cx| match done {
-                Ok(done) if stops(&done.refused) => {
-                    for refusal in done.refused.into_iter().filter(|refusal| !refusal.warns) {
-                        this.say(refusal.why, ToastTone::Bad, cx);
-                    }
+            let refused = refused.await;
+            this.update(cx, |this, cx| {
+                if refused.is_empty() {
+                    this.read(cx);
                 }
-                Ok(_) => this.read(cx),
-                Err(_) => this.say("That didn't work. Try again.", ToastTone::Bad, cx),
+                for refusal in refused {
+                    this.say(refusal.why, ToastTone::Bad, cx);
+                }
             })
             .ok();
         })
