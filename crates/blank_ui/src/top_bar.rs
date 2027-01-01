@@ -50,6 +50,7 @@ struct SectionGeometryState {
     bar: Option<Bounds<Pixels>>,
     row: Option<Bounds<Pixels>>,
     marks: HashMap<ElementId, Bounds<Pixels>>,
+    whatsapp: Option<Bounds<Pixels>>,
     email: Option<Bounds<Pixels>>,
     settings: Option<Bounds<Pixels>>,
 }
@@ -67,6 +68,10 @@ impl SectionGeometry {
         self.inner.borrow_mut().marks.insert(key, bounds);
     }
 
+    fn set_whatsapp(&self, bounds: Bounds<Pixels>) {
+        self.inner.borrow_mut().whatsapp = Some(bounds);
+    }
+
     fn set_email(&self, bounds: Bounds<Pixels>) {
         self.inner.borrow_mut().email = Some(bounds);
     }
@@ -80,6 +85,7 @@ impl SectionGeometry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum LineTarget {
     Mark(ElementId),
+    WhatsApp,
     Email,
     Settings,
 }
@@ -172,6 +178,13 @@ fn line_metrics(target: &LineTarget, geometry: &SectionGeometryState) -> Option<
         LineTarget::Mark(key) => {
             let mark = geometry.marks.get(key)?;
             Some((f32::from(mark.left()), f32::from(mark.size.width)))
+        }
+        LineTarget::WhatsApp => {
+            let whatsapp = geometry.whatsapp?;
+            Some((
+                f32::from(whatsapp.left()) + 4.0,
+                (f32::from(whatsapp.size.width) - 8.0).max(0.0),
+            ))
         }
         LineTarget::Email => {
             let email = geometry.email?;
@@ -299,11 +312,11 @@ impl Element for SectionLine {
             }
             moving |= state.row.fade.moving(now);
 
-            // The line under Email and Settings at the far end.
+            // The line under WhatsApp, Email and Settings at the far end.
             let right_visible = state.right.fade.value(now);
             let right_wanted = matches!(
                 desired,
-                Some(LineTarget::Email) | Some(LineTarget::Settings)
+                Some(LineTarget::WhatsApp | LineTarget::Email | LineTarget::Settings)
             );
             if right_wanted {
                 if let Some((x, width)) = desired.and_then(|target| line_metrics(target, &geometry))
@@ -666,6 +679,8 @@ pub struct TopBar {
     steps: Vec<TopBarStep>,
     notice: Option<TopBarNotice>,
     aside: Option<SharedString>,
+    whatsapp: Option<(u64, bool)>,
+    on_whatsapp_click: Option<ClickHandler>,
     email: bool,
     email_unread: u64,
     email_active: bool,
@@ -718,6 +733,22 @@ impl TopBar {
     /// Puts a quiet line of context at the right end of the bar, before the Settings button.
     pub fn aside(mut self, aside: impl Into<SharedString>) -> Self {
         self.aside = Some(aside.into());
+        self
+    }
+
+    /// Shows the WhatsApp button before Email, marked as the current place while `active` is
+    /// true, with `waiting` beside its icon when chats wait for an answer.
+    pub fn whatsapp(mut self, waiting: u64, active: bool) -> Self {
+        self.whatsapp = Some((waiting, active));
+        self
+    }
+
+    /// Registers a click handler for the WhatsApp button.
+    pub fn on_whatsapp_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_whatsapp_click = Some(Box::new(handler));
         self
     }
 
@@ -787,6 +818,8 @@ impl RenderOnce for TopBar {
             steps,
             notice,
             aside,
+            whatsapp,
+            on_whatsapp_click,
             email,
             email_unread,
             email_active,
@@ -814,6 +847,8 @@ impl RenderOnce for TopBar {
             .map(|mark| mark.id.clone());
         let line_target = if let Some(id) = active_mark {
             Some(LineTarget::Mark(id))
+        } else if whatsapp.is_some_and(|(_, active)| active) {
+            Some(LineTarget::WhatsApp)
         } else if email_active {
             Some(LineTarget::Email)
         } else if settings_active {
@@ -965,6 +1000,40 @@ impl RenderOnce for TopBar {
                                 .map(|(index, step)| step.number(index + 1)),
                         ),
                 )
+            })
+            .when_some(whatsapp, |this, (waiting, _)| {
+                let button = Button::new("top-bar-whatsapp-button", "")
+                    .quiet()
+                    .icon_only(icons::MESSAGE_CIRCLE);
+                let whatsapp_geometry = geometry.clone();
+                let mut wrapper = div()
+                    .id("top-bar-whatsapp")
+                    .with_tooltip("WhatsApp")
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h_full()
+                    .ml(px(8.0))
+                    .cursor_pointer()
+                    .child(button)
+                    .when(waiting > 0, |this| {
+                        this.child(Badge::new(waiting).prepared())
+                    })
+                    .child(
+                        canvas(
+                            move |bounds, _, _| whatsapp_geometry.set_whatsapp(bounds),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    );
+                if let Some(handler) = on_whatsapp_click {
+                    wrapper = wrapper.on_click(move |event, window, cx| handler(event, window, cx));
+                }
+                this.child(wrapper)
             })
             .when(email, |this| {
                 let button = Button::new("top-bar-email-button", "")

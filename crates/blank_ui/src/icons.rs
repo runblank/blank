@@ -82,6 +82,8 @@ pub const LOADER_CIRCLE: &[u8] = include_bytes!("../assets/icons/loader-circle.s
 pub const MAIL: &[u8] = include_bytes!("../assets/icons/mail.svg");
 /// A pin on a map.
 pub const MAP_PIN: &[u8] = include_bytes!("../assets/icons/map-pin.svg");
+/// A speech bubble.
+pub const MESSAGE_CIRCLE: &[u8] = include_bytes!("../assets/icons/message-circle.svg");
 /// A microphone.
 pub const MIC: &[u8] = include_bytes!("../assets/icons/mic.svg");
 /// A minus.
@@ -274,6 +276,10 @@ pub const ALL: &[Icon] = &[
     Icon {
         name: "map-pin",
         svg: MAP_PIN,
+    },
+    Icon {
+        name: "message-circle",
+        svg: MESSAGE_CIRCLE,
     },
     Icon {
         name: "mic",
