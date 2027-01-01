@@ -9,22 +9,25 @@ pub mod sign_up;
 pub mod sign_up_fields;
 pub mod sign_up_form;
 pub mod sign_ups;
+mod website;
 
 use blank_protocol::{
-    Nothing, call,
-    whatsapp::{Offers, Part, WhatsAppNews},
+    Nothing,
+    call::{self, Method},
+    whatsapp::{Agreement, Offers, Part, WhatsAppNews},
 };
+use blank_theme::ActiveTheme;
 use blank_whatsapp::{MetaMay, OfferChanges, Refusal, SetOffers};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, IntoElement, Render, Subscription, Task,
-    Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, Render,
+    SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
 
 use self::example::Example;
 use crate::whatsapp::{
-    Frame, PlaceView,
+    Frame, Place, PlaceView,
     links::form::{Form, Progress},
-    parts::{FormCell, Switch, Switched, ask, form_page, form_section},
+    parts::{FormCell, Switch, Switched, When, ask, form_page, form_section},
     template_form::by_meta::CHANGES,
 };
 
@@ -37,7 +40,11 @@ pub struct OffersView {
     switches: Option<([Entity<Switch>; 6], Entity<Switch>)>,
     progress: Progress,
     example: Entity<Example>,
+    /// What to do before the results of the website can be counted is open.
+    connects: bool,
     reading: Option<Task<()>>,
+    /// Meta is asked how things stand, or told something.
+    asking: Option<Task<()>>,
     _switched: Vec<Subscription>,
 }
 
@@ -50,7 +57,9 @@ impl OffersView {
             switches: None,
             progress: Progress::default(),
             example,
+            connects: false,
             reading: None,
+            asking: None,
             _switched: Vec::new(),
         };
         this.read(cx);
@@ -60,6 +69,27 @@ impl OffersView {
     fn read(&mut self, cx: &mut Context<Self>) {
         let asked = ask::<call::WhatsAppOffers, _>(&self.frame, Nothing {}, cx, Self::take);
         self.reading = asked;
+    }
+
+    /// Asks Meta for something that changes how things stand, and takes that.
+    fn ask_meta<M: Method<Answer = Offers>>(&mut self, with: M::Params, cx: &mut Context<Self>) {
+        let store = self.frame.store().map(|store| store.read(cx));
+        let Some(asked) = store.and_then(|store| store.whatsapp_ask::<M>(with, cx)) else {
+            return;
+        };
+        self.asking = Some(cx.spawn(async move |this, cx| {
+            let offers = asked.await;
+            this.update(cx, |this, cx| {
+                this.asking = None;
+                match offers {
+                    Ok(offers) => this.take(offers, cx),
+                    Err(_) => tracing::warn!("{} did not work", M::NAME),
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
     }
 
     /// Takes how things stand now. A switch that a person has turned stays as it is.
@@ -167,6 +197,33 @@ impl PlaceView for OffersView {
             self.read(cx);
         }
     }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        cx.notify();
+        std::mem::take(&mut self.connects)
+    }
+}
+
+/// One line of the settings: what it is, how it stands, and what can be done about it.
+fn row(
+    title: &'static str,
+    stands: Option<SharedString>,
+    control: Option<AnyElement>,
+    cx: &App,
+) -> Div {
+    let stands = stands.map(|words| div().text_color(cx.theme().colors.soft).child(words));
+    let words = div().flex_1().min_w_0().line_height(px(20.0));
+    div()
+        .col_span(4)
+        .flex()
+        .items_center()
+        .min_h(px(30.0))
+        .child(
+            words
+                .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                .children(stands),
+        )
+        .children(control)
 }
 
 impl OffersView {
@@ -190,17 +247,61 @@ impl OffersView {
         );
         form_section(true, cx).child(changes)
     }
+
+    /// What else there is to offers, each with how it stands.
+    fn service(&self, offers: &Offers, shares: &Entity<Switch>, cx: &mut Context<Self>) -> Div {
+        let (signed, button) = match &offers.agreement {
+            Agreement::None => ("Needs an agreement with Meta".to_string(), Some("Sign")),
+            Agreement::Waiting { name, .. } => {
+                (format!("Waiting for {name} to sign"), Some("Open"))
+            }
+            Agreement::Signed { name, at } => {
+                let day = When::at(*at).full_date();
+                (format!("Agreement signed by {name} on {day}"), None)
+            }
+        };
+        let sign = button.map(|words| {
+            let button = self
+                .frame
+                .opens("offers-sign", words, Place::PriceAgreement);
+            button.plain().into_any_element()
+        });
+        let chooses = match offers.meta_chooses {
+            true => "On",
+            false => "Meta hasn't turned this on for your business yet.",
+        };
+        let shares = shares.clone().into_any_element();
+        let website = self.website(offers, cx);
+        form_section(false, cx)
+            .child(row(
+                "Share reads and taps with Meta",
+                None,
+                Some(shares),
+                cx,
+            ))
+            .child(website)
+            .child(row("Highest price", Some(signed.into()), sign, cx))
+            .child(row(
+                "Campaigns where Meta chooses the people",
+                Some(chooses.into()),
+                None,
+                cx,
+            ))
+    }
 }
 
 impl Render for OffersView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let row = div().flex().flex_1().min_w_0().min_h_0();
-        let (Some(offers), Some((switches, _))) = (self.offers.clone(), self.switches.clone())
+        let (Some(offers), Some((switches, shares))) = (self.offers.clone(), self.switches.clone())
         else {
             return row;
         };
         let sections = match offers.terms_accepted_at {
-            Some(_) => vec![self.by_meta(&switches, cx)],
+            Some(_) => vec![
+                self.by_meta(&switches, cx),
+                self.service(&offers, &shares, cx),
+            ],
             None => Vec::new(),
         };
         row.child(form_page().children(sections))
