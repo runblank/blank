@@ -5,11 +5,10 @@ use std::collections::BTreeMap;
 
 use blank_whatsapp::Refusal;
 use gpui::{
-    App, Context, Entity, EventEmitter, Focusable, Render, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    App, Context, EventEmitter, Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
 
-use super::{form_cell::FormCell, form_frame::FormFieldEvent, form_text::FormText};
+use super::{form_cell::FormCell, form_frame::FormFieldEvent, value_input::ValueInput};
 
 /// A place that takes a value.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -36,8 +35,8 @@ pub struct ValueEvent {
 /// The field of one slot.
 struct ValueField {
     slot: ValueSlot,
-    input: Entity<FormText>,
-    _heard: Subscription,
+    input: ValueInput,
+    _heard: Option<Subscription>,
 }
 
 /// The fields for the values of a template, four beside each other or one under the other.
@@ -110,23 +109,7 @@ impl ValueFields {
 
     fn field(&self, slot: ValueSlot, window: &mut Window, cx: &mut Context<Self>) -> ValueField {
         let value = self.kept.get(&slot.key).unwrap_or(&slot.sample).clone();
-        let max = slot.max;
-        let input = cx.new(|cx| {
-            let mut input = FormText::with_input(window, cx, |input| match max {
-                Some(max) => input.with_max_length(max),
-                None => input,
-            });
-            input.set_text(&value, cx);
-            input
-        });
-        let key = slot.key.clone();
-        let heard = cx.subscribe(&input, move |_, _, what: &FormFieldEvent, cx| {
-            cx.emit(ValueEvent {
-                key: key.clone(),
-                what: *what,
-            });
-            cx.notify();
-        });
+        let (input, heard) = ValueInput::new(&slot, &value, window, cx);
         ValueField {
             slot,
             input,
@@ -142,20 +125,16 @@ impl ValueFields {
     pub fn values(&self, cx: &App) -> BTreeMap<String, String> {
         let fields = self.fields.iter();
         fields
-            .map(|field| {
-                let value = field.input.read(cx).text(cx).to_string();
-                (field.slot.key.clone(), value)
-            })
+            .map(|field| (field.slot.key.clone(), field.input.value(cx)))
             .collect()
     }
 
     /// Puts `value` into the field of `key`.
     pub fn set_value(&mut self, key: &str, value: &str, cx: &mut Context<Self>) {
         self.kept.insert(key.to_string(), value.to_string());
-        if let Some(field) = self.fields.iter().find(|field| field.slot.key == key) {
-            field
-                .input
-                .update(cx, |input, cx| input.set_text(value, cx));
+        let mut fields = self.fields.iter_mut();
+        if let Some(field) = fields.find(|field| field.slot.key == key) {
+            field.input.set(value, cx);
         }
     }
 
@@ -163,18 +142,21 @@ impl ValueFields {
     pub fn set_mistakes(&mut self, mistakes: Vec<Refusal>, cx: &mut Context<Self>) {
         self.mistakes = mistakes;
         for field in &self.fields {
-            let bad = self.at(&field.slot.key).any(|mistake| !mistake.warns);
-            field.input.update(cx, |input, cx| input.set_bad(bad, cx));
+            field.input.set_bad(self.is_bad(&field.slot.key), cx);
         }
         cx.notify();
     }
 
     /// Holds the field of `key`.
     pub fn hold(&self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(field) = self.fields.iter().find(|field| field.slot.key == key) {
-            let focus = field.input.focus_handle(cx);
-            window.focus(&focus, cx);
+        let mut fields = self.fields.iter();
+        if let Some(field) = fields.find(|field| field.slot.key == key) {
+            field.input.hold(window, cx);
         }
+    }
+
+    fn is_bad(&self, key: &str) -> bool {
+        self.at(key).any(|mistake| !mistake.warns)
     }
 
     fn at<'a>(&'a self, key: &str) -> impl Iterator<Item = &'a Refusal> {
@@ -194,22 +176,21 @@ impl EventEmitter<ValueEvent> for ValueFields {}
 
 impl Render for ValueFields {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let cells = self.fields.iter().map(|field| {
-            let cell = FormCell::new(field.slot.label.clone())
-                .columns(1)
-                .mistakes(self.at(&field.slot.key));
-            let cell = match self.one_column {
-                true => cell.quiet(),
-                false => cell.small(),
-            };
-            let cell = if field.slot.optional {
-                cell.optional()
-            } else {
-                cell
-            };
-            cell.child(field.input.clone())
-        });
-        let cells: Vec<FormCell> = cells.collect();
+        let mut cells = Vec::new();
+        for field in &self.fields {
+            let slot = &field.slot;
+            for input in field.input.draw() {
+                let cell = FormCell::new(slot.label.clone())
+                    .columns(1)
+                    .mistakes(self.at(&slot.key))
+                    .child(input);
+                let cell = match self.one_column {
+                    true => cell.quiet(),
+                    false => cell.small(),
+                };
+                cells.push(if slot.optional { cell.optional() } else { cell });
+            }
+        }
         let line = div().w_full();
         let line = match self.one_column {
             true => line.flex().flex_col().gap(px(14.0)),

@@ -40,6 +40,7 @@ pub mod template_chooser;
 pub mod tick;
 pub mod trouble;
 pub mod value_fields;
+mod value_input;
 pub mod variables;
 pub mod when;
 pub mod why;
