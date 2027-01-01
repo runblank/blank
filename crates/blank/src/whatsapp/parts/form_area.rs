@@ -44,6 +44,8 @@ pub struct FormArea {
     max: usize,
     look: FieldLook,
     bar: Bar,
+    /// What the button that puts something in says.
+    adds: &'static str,
     pause: Option<Task<()>>,
     _heard: [Subscription; 3],
 }
@@ -97,6 +99,7 @@ impl FormArea {
             max,
             look: FieldLook::default(),
             bar: Bar::None,
+            adds: "Add variable",
             pause: None,
             _heard: [typed, left, picked],
         }
@@ -106,6 +109,12 @@ impl FormArea {
     pub fn with_variable(mut self) -> Self {
         self.bar = Bar::Variable;
         self
+    }
+
+    /// Has the same bar for a message with a promo code: its button says "Add code".
+    pub fn with_code(mut self) -> Self {
+        self.adds = "Add code";
+        self.with_variable()
     }
 
     /// Has the whole bar: counter, emoji, bold, italic, crossed out, code, "Add variable".
@@ -213,7 +222,7 @@ impl FormArea {
                     .size(px(14.0))
                     .text_color(colors.ink),
             )
-            .child("Add variable");
+            .child(self.adds);
         let count = form_count(self.text(cx), self.max, cx);
         div()
             .flex()
