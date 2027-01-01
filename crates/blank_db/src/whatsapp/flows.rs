@@ -46,6 +46,12 @@ kept! {
     }
 }
 
+/// How many parts of a flow ask something.
+const QUESTIONS: &str = "(SELECT count(*) \
+     FROM jsonb_array_elements(t.screens) screen, jsonb_array_elements(screen->'parts') part \
+     WHERE part->>'kind' NOT IN \
+           ('large heading', 'small heading', 'body', 'caption', 'image'))";
+
 /// Flows by their `edited_at`, the newest first. `rate` is how many of 100 answered.
 impl WhatsAppListed for WhatsAppFlow {
     type Of = ();
@@ -56,6 +62,7 @@ impl WhatsAppListed for WhatsAppFlow {
         columns: &[
             ("name", "t.name"),
             ("state", "t.state"),
+            ("#questions", QUESTIONS),
             ("answers_go_to", "t.answers_go_to"),
             ("#sent", "t.sent"),
             ("#answered", "t.answered"),
