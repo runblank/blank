@@ -6,8 +6,8 @@ use gpui::{App, prelude::*};
 
 use super::frame::AnyPlace;
 use super::{
-    Frame, Place, call, calls, campaign_form, campaigns, catalog, chats, empty::NoPlace, flows,
-    groups, links, offers, payments, settings, template_form, template_kinds, templates, write,
+    Frame, Place, account, call, calls, campaign_form, campaigns, catalog, chats, flows, groups,
+    insights, links, offers, payments, settings, template_form, template_kinds, templates, write,
 };
 
 /// Makes the view of a place.
@@ -157,6 +157,18 @@ pub(super) fn view_of(place: &Place, frame: Frame, cx: &mut App) -> Rc<dyn AnyPl
         Place::SendGroupLink { group } => {
             Rc::new(cx.new(|cx| groups::send_link::SendGroupLink::new(group.clone(), frame, cx)))
         }
-        _ => Rc::new(cx.new(|_| NoPlace)),
+        Place::AccountAtMeta => Rc::new(cx.new(|cx| account::AccountView::new(frame, cx))),
+        Place::BlueTick { number } => {
+            Rc::new(cx.new(|cx| account::blue_tick::BlueTick::new(number.clone(), frame, cx)))
+        }
+        Place::Username { number } => {
+            Rc::new(cx.new(|cx| account::username::UsernameView::new(number.clone(), frame, cx)))
+        }
+        Place::PinAndStorage { number } => Rc::new(
+            cx.new(|cx| account::pin_and_storage::PinAndStorage::new(number.clone(), frame, cx)),
+        ),
+        Place::Insights { part } => {
+            Rc::new(cx.new(|cx| insights::InsightsView::new(*part, frame, cx)))
+        }
     }
 }
