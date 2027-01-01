@@ -16,8 +16,9 @@ use gpui::{
 };
 
 use super::{
-    Bottom, ChatEvent, ChatMessage, ChatView, Head,
+    Bottom, ChatEvent, ChatMessage, ChatView, Head, Quoted,
     files::{FileEvent, Files},
+    in_short::in_short,
     shown,
 };
 use crate::{
@@ -403,10 +404,10 @@ impl OpenChat {
                     self.run("mark_message", [message, react, ("emoji", emoji)], cx);
                 }
             }
+            ChatEvent::Reply(message) => self.reply_to(&message, cx),
             ChatEvent::Open(file) | ChatEvent::Play(_, file) => {
                 self.files.update(cx, |files, cx| files.open(file, cx));
             }
-            ChatEvent::Reply(_) => {}
             ChatEvent::WriteTo(person) => {
                 let Some(chat) = &self.chat else { return };
                 cx.emit(OpenChatEvent::WriteTo(Somebody {
@@ -423,6 +424,25 @@ impl OpenChat {
             let with = [("chat", chat.id.clone()), ("do", what.to_string())];
             self.run("change_person", with, cx);
         }
+    }
+
+    /// Hands the message to the box for writing, to answer it.
+    fn reply_to(&mut self, id: &SharedString, cx: &mut Context<Self>) {
+        let messages = self.view.read(cx).messages();
+        let Some(message) = messages.iter().find(|message| message.id == *id) else {
+            return;
+        };
+        let who = match (&self.chat, message.mine) {
+            (Some(chat), false) => chat.person.clone().into(),
+            _ => "You".into(),
+        };
+        let quoted = Quoted {
+            who,
+            words: in_short(&message.content),
+            list: false,
+        };
+        self.write
+            .update(cx, |write, cx| write.answer(id.clone(), quoted, cx));
     }
 
     /// Runs one function of WhatsApp and says what stood in its way.
