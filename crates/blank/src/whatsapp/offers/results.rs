@@ -27,8 +27,8 @@ use crate::whatsapp::{
     links::one::read_shown_name,
     parts::{
         FormCell, Pictures,
-        amount::{count, money, price, rough_cost},
-        ask, form_page, form_section, phone_side,
+        amount::{cost, count, price},
+        ask, figure_tile, form_page, form_section, phone_side,
         taps::{has_link, tap_words},
         template_phone,
         when::written_day,
@@ -233,52 +233,12 @@ impl TemplateResults {
         under: Option<String>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let colors = cx.theme().colors;
-        let is_shown = self.shown == figure;
-        let small = || {
-            div()
-                .h(px(16.0))
-                .text_meta()
-                .line_height(px(16.0))
-                .text_color(colors.soft)
-                .truncate()
-        };
-        // The thicker line of the figure that is shown lies inside of its box.
-        let inner = div()
-            .absolute()
-            .inset_0()
-            .rounded(px(CORNER_CONTROL - 1.0))
-            .border_1()
-            .border_color(colors.main);
-        div()
-            .id(words)
-            .relative()
-            .min_w_0()
-            .pt(px(9.0))
-            .px(px(12.0))
-            .pb(px(8.0))
-            .rounded(px(CORNER_CONTROL))
-            .border_1()
-            .border_color(if is_shown { colors.main } else { colors.edge })
-            .bg(colors.field)
-            .cursor_pointer()
-            .when(!is_shown, |tile| {
-                tile.hover(|style| style.border_color(colors.mark))
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
+        figure_tile(words, value, under, self.shown == figure, cx).on_click(cx.listener(
+            move |this, _, _, cx| {
                 this.shown = figure;
                 cx.notify();
-            }))
-            .when(is_shown, |tile| tile.child(inner))
-            .child(small().child(words))
-            .child(
-                div()
-                    .text_size(px(17.0))
-                    .line_height(px(24.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(value),
-            )
-            .child(small().children(under))
+            },
+        ))
     }
 
     /// The figure that is shown, day by day.
@@ -386,14 +346,6 @@ impl TemplateResults {
                 .children(can)
                 .child(div().flex().mt(px(9.0)).child(edit.plain())),
         )
-    }
-}
-
-/// What messages cost, to the whole unit from ten on.
-fn cost(smallest: i64, currency: &str) -> String {
-    match smallest {
-        0 => money(0, currency).trim().to_string(),
-        smallest => rough_cost(smallest, currency),
     }
 }
 

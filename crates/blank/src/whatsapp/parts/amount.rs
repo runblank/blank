@@ -53,6 +53,14 @@ pub fn rough_cost(smallest: i64, code: &str) -> String {
     money(whole * smallest.signum(), code)
 }
 
+/// A cost as a figure of its own: as [`rough_cost`] writes it, and `₹0` for nothing.
+pub fn cost(smallest: i64, code: &str) -> String {
+    match smallest {
+        0 => money(0, code).trim().to_string(),
+        smallest => rough_cost(smallest, code),
+    }
+}
+
 /// The sign of a currency, for the field of an amount, or else its code.
 pub fn sign(code: &str) -> String {
     known(code).map_or_else(|| code.to_ascii_uppercase(), |known| known.sign.to_string())
