@@ -1,11 +1,15 @@
-//! A campaign where Meta chooses who of its people gets it, and when.
+//! A campaign where Meta chooses who of its people gets it, and when. Meta sends by itself and
+//! tells of each message only afterwards, and then it is written here.
+
+use std::collections::HashMap;
 
 use anyhow::Context;
 use sqlx::AssertSqlSafe;
 
 use super::campaigns::WhatsAppCampaign;
-use super::kept::select;
-use super::{StoredObject, WhatsAppBy, WhatsAppRow, read, write};
+use super::going_out::{WhatsAppTurn, chats_with, note_taken, turns_of};
+use super::kept::{add_many, select};
+use super::{StoredObject, WhatsAppBy, WhatsAppMessage, WhatsAppRow, read, write};
 use crate::Database;
 
 /// Somebody whom Meta may choose. It has no `Debug`, so that nobody's phone number is printed by
@@ -16,6 +20,16 @@ pub struct WhatsAppChoice {
     pub phone: String,
     /// What their message says, by the names of its variables.
     pub values: StoredObject,
+}
+
+/// A message that Meta sent by itself. It has no `Debug` either.
+#[derive(Clone)]
+pub struct WhatsAppSentByMeta {
+    /// Meta's id of it.
+    pub meta_id: String,
+    pub phone: String,
+    /// In seconds since 1970 (UTC).
+    pub at: i64,
 }
 
 /// Who of a campaign `p` doesn't want it any more, in a chat `c`.
@@ -133,6 +147,91 @@ impl Database {
                 let left_out = left_out.bind(&campaign).bind(&phones).execute(conn).await;
                 left_out.context("leave people out whom Meta may choose")?;
                 Ok(())
+            })
+            .await
+        })
+    }
+
+    /// The ones of these messages that aren't here yet.
+    pub fn whatsapp_not_written(
+        &self,
+        sent: Vec<WhatsAppSentByMeta>,
+    ) -> impl Future<Output = anyhow::Result<Vec<WhatsAppSentByMeta>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            read(&db, WhatsAppBy::Blank, async |conn| {
+                let ids: Vec<&str> = sent.iter().map(|sent| sent.meta_id.as_str()).collect();
+                let here: Vec<String> = sqlx::query_scalar(
+                    "SELECT meta_id FROM whatsapp.messages WHERE meta_id = ANY ($1)",
+                )
+                .bind(ids)
+                .fetch_all(conn)
+                .await
+                .context("find the messages that are here")?;
+                let new = |sent: &WhatsAppSentByMeta| !here.contains(&sent.meta_id);
+                Ok(sent.into_iter().filter(new).collect())
+            })
+            .await
+        })
+    }
+
+    /// Writes the messages that Meta sent to people of a campaign by itself. Those that are known
+    /// stay as they are. `write_one` writes the message of one person, or nothing when it can't be
+    /// filled in. Gives how many are new.
+    pub fn whatsapp_were_chosen(
+        &self,
+        campaign: &str,
+        number: &str,
+        sent: Vec<WhatsAppSentByMeta>,
+        mut write_one: impl FnMut(&WhatsAppTurn) -> Option<WhatsAppMessage> + Send + 'static,
+    ) -> impl Future<Output = anyhow::Result<usize>> + Send + 'static {
+        let db = self.clone();
+        let (campaign, number) = (campaign.to_string(), number.to_string());
+        self.run(async move {
+            write(&db, WhatsAppBy::Blank, async |conn| {
+                let sent: HashMap<&str, &WhatsAppSentByMeta> = sent
+                    .iter()
+                    .map(|sent| (sent.phone.as_str(), sent))
+                    .collect();
+                let phones: Vec<&str> = sent.keys().copied().collect();
+                let mut people = Vec::new();
+                for turn in turns_of(&mut *conn, &campaign, &phones).await? {
+                    let Some(sent) = sent.get(turn.phone.as_str()) else {
+                        continue;
+                    };
+                    if let Some(message) = write_one(&turn) {
+                        let message = WhatsAppMessage {
+                            meta_id: Some(sent.meta_id.clone()),
+                            at: sent.at,
+                            ..message
+                        };
+                        people.push((turn, message));
+                    }
+                }
+                let chats = chats_with(&mut *conn, &number, &people).await?;
+                let (mut places, mut messages) = (Vec::new(), Vec::new());
+                for (turn, mut message) in people {
+                    if let Some(chat) = chats.get(&turn.phone) {
+                        message.chat.clone_from(chat);
+                        places.push(turn.place);
+                        messages.push(message);
+                    }
+                }
+                let added = add_many(&mut *conn, &messages, false).await?;
+                let taken: Vec<_> = places
+                    .into_iter()
+                    .zip(added)
+                    .map(|(place, message)| (place, message.chat, message.id))
+                    .collect();
+                note_taken(&mut *conn, &campaign, &taken).await?;
+                // Only what moves is counted, and nothing here is left to be sent.
+                let messages: Vec<&str> = taken.iter().map(|(.., id)| id.as_str()).collect();
+                sqlx::query("UPDATE whatsapp.messages SET state = 'accepted' WHERE id = ANY ($1)")
+                    .bind(messages)
+                    .execute(conn)
+                    .await
+                    .context("say that Meta sent the messages of a campaign")?;
+                Ok(taken.len())
             })
             .await
         })

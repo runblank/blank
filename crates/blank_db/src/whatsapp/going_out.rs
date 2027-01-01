@@ -106,6 +106,26 @@ async fn next_people(
     Ok(turns.collect())
 }
 
+/// The ones with these phone numbers who have no message of the campaign yet.
+pub(super) async fn turns_of(
+    conn: &mut PgConnection,
+    campaign: &str,
+    phones: &[&str],
+) -> anyhow::Result<Vec<WhatsAppTurn>> {
+    let turns: Vec<Turn> = sqlx::query_as(
+        "SELECT place, person, phone, values, message, false, false, false \
+           FROM whatsapp.campaign_people \
+          WHERE campaign = $1 AND phone = ANY ($2) AND message IS NULL \
+          ORDER BY place FOR UPDATE",
+    )
+    .bind(campaign)
+    .bind(phones)
+    .fetch_all(conn)
+    .await
+    .context("find the people of a campaign by their phone numbers")?;
+    Ok(turns.into_iter().map(WhatsAppTurn::from).collect())
+}
+
 async fn leave_out(
     conn: &mut PgConnection,
     campaign: &str,
@@ -138,7 +158,7 @@ pub(super) async fn hold(conn: &mut PgConnection, campaign: &str) -> anyhow::Res
 }
 
 /// The chats with these people on a number, by their phone numbers. Missing ones are made.
-async fn chats_with(
+pub(super) async fn chats_with(
     conn: &mut PgConnection,
     number: &str,
     people: &[(WhatsAppTurn, WhatsAppMessage)],
@@ -247,7 +267,7 @@ async fn take(
     })
 }
 
-async fn note_taken(
+pub(super) async fn note_taken(
     conn: &mut PgConnection,
     campaign: &str,
     taken: &[(i32, String, String)],
