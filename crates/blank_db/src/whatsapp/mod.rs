@@ -15,7 +15,7 @@ mod kept;
 mod numbers;
 
 pub use kept::{WhatsAppBy, WhatsAppRow};
-pub use numbers::WhatsAppNumber;
+pub use numbers::{WhatsAppAccount, WhatsAppNumber};
 
 /// Any JSON object, such as the settings of a number.
 pub type StoredObject = Stored<serde_json::Map<String, serde_json::Value>>;
@@ -55,4 +55,30 @@ fn seconds(column: &str) -> String {
               ELSE floor(extract(epoch FROM {column}))::bigint END",
         i64::MAX
     )
+}
+
+impl Database {
+    /// Whether the person asking has this right on one of WhatsApp's tables, such as
+    /// `("whatsapp.messages", "INSERT")`, and sees at least one number.
+    pub fn whatsapp_allows(
+        &self,
+        table: &str,
+        right: &str,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
+        let (db, table, right) = (self.clone(), table.to_string(), right.to_string());
+        self.run(async move {
+            read(&db, WhatsAppBy::Person, async |conn| {
+                sqlx::query_scalar(
+                    "SELECT has_table_privilege($1, $2) \
+                            AND EXISTS (SELECT 1 FROM whatsapp.numbers)",
+                )
+                .bind(&table)
+                .bind(&right)
+                .fetch_one(&mut *conn)
+                .await
+                .context("ask whether the person has a right on WhatsApp")
+            })
+            .await
+        })
+    }
 }

@@ -27,6 +27,7 @@ pub trait WhatsAppRow:
     const COLUMNS: &'static str;
     /// Which row is meant, with `{}` where each part of the key goes.
     const KEY: &'static str;
+    /// Binds what it holds for a column.
     #[doc(hidden)]
     fn push(&self, column: &str, sql: &mut QueryBuilder<Postgres>);
     /// Whether another row holds the same for a column.

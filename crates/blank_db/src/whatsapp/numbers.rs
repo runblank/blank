@@ -1,7 +1,11 @@
-//! The connected numbers.
+//! The connected numbers and the account at Meta that they share.
 
-use super::StoredObject;
-use super::kept::kept;
+use anyhow::Context;
+use sqlx::AssertSqlSafe;
+
+use super::kept::{kept, select};
+use super::{StoredObject, WhatsAppBy, WhatsAppRow, read};
+use crate::Database;
 
 kept! {
     "whatsapp.numbers",
@@ -57,5 +61,88 @@ kept! {
         pub blue_tick_asked_at: Option<i64>,
         pub pin_set_at: Option<i64>,
         pub storage: Option<String>,
+    }
+}
+
+kept! {
+    "whatsapp.accounts",
+    "id = {}",
+    "id business_id business !connected_at @verified_at currency country \
+     @templates_stopped_until templates_stopped_why @stopped_until stopped_why @locked_at \
+     templates_most @templates_copied_at templates_copying pays_by money_left @money_at \
+     @offer_terms_at offers catalog details",
+    /// The business's account at Meta. It has no `Debug`, because of the business's details.
+    pub struct WhatsAppAccount {
+        /// Meta's own ids of the account and of the business.
+        pub id: String,
+        pub business_id: Option<String>,
+        pub business: String,
+        pub connected_at: i64,
+        pub verified_at: Option<i64>,
+        pub currency: Option<String>,
+        pub country: Option<String>,
+        /// While Meta holds back only templates, or everything.
+        pub templates_stopped_until: Option<i64>,
+        pub templates_stopped_why: Option<String>,
+        pub stopped_until: Option<i64>,
+        pub stopped_why: Option<String>,
+        pub locked_at: Option<i64>,
+        pub templates_most: Option<i32>,
+        /// When Blank's copy of the templates was last whole, and how many have come in
+        /// while it is made.
+        pub templates_copied_at: Option<i64>,
+        pub templates_copying: Option<i32>,
+        /// `card`, `money added` or `credit`, and the money left in its smallest unit.
+        pub pays_by: Option<String>,
+        pub money_left: Option<i64>,
+        pub money_at: Option<i64>,
+        pub offer_terms_at: Option<i64>,
+        pub offers: StoredObject,
+        pub catalog: Option<StoredObject>,
+        pub details: Option<StoredObject>,
+    }
+}
+
+impl Database {
+    /// The connected numbers that are seen, the first connected first.
+    pub fn whatsapp_numbers(
+        &self,
+        by: WhatsAppBy,
+    ) -> impl Future<Output = anyhow::Result<Vec<WhatsAppNumber>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            read(&db, by, async |conn| {
+                let sql = format!(
+                    "SELECT {} FROM whatsapp.numbers t ORDER BY t.connected_at, t.name",
+                    select("t", WhatsAppNumber::COLUMNS)
+                );
+                sqlx::query_as(AssertSqlSafe(sql))
+                    .fetch_all(&mut *conn)
+                    .await
+                    .context("read the WhatsApp numbers")
+            })
+            .await
+        })
+    }
+
+    /// The account at Meta, once one is connected.
+    pub fn whatsapp_account(
+        &self,
+        by: WhatsAppBy,
+    ) -> impl Future<Output = anyhow::Result<Option<WhatsAppAccount>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            read(&db, by, async |conn| {
+                let sql = format!(
+                    "SELECT {} FROM whatsapp.accounts t ORDER BY t.connected_at LIMIT 1",
+                    select("t", WhatsAppAccount::COLUMNS)
+                );
+                sqlx::query_as(AssertSqlSafe(sql))
+                    .fetch_optional(&mut *conn)
+                    .await
+                    .context("read the WhatsApp account")
+            })
+            .await
+        })
     }
 }
