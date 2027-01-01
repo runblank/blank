@@ -7,7 +7,7 @@ use gpui::{AnyElement, App, Div, FontWeight, SharedString, div, prelude::*, px};
 
 use super::list::TemplateList;
 use crate::whatsapp::parts::{
-    ColumnWidth, StateMark, StateTone, TableColumn, When, amount::count, found,
+    ColumnWidth, StateMark, StateTone, TableColumn, Tick, When, amount::count, found, tick_box,
 };
 
 /// The columns. With a side panel beside the list there is only room for some.
@@ -88,11 +88,23 @@ impl TemplateList {
         let search = self.find.read(cx).words(cx);
         let soft = cx.theme().colors.soft;
         let quiet = move |words: String| div().text_color(soft).child(words);
-        let name = div().truncate().font_weight(FontWeight(550.0)).child(found(
-            line.name.clone(),
-            search,
-            cx,
-        ));
+        let tick = self.picking.as_ref().map(|_| match self.tick(row) {
+            // A template that can't be picked looks like the others.
+            Tick::Off => tick_box(Tick::Empty, cx),
+            tick => tick_box(tick, cx),
+        });
+        let name = div()
+            .flex()
+            .items_center()
+            .gap(px(9.0))
+            .font_weight(FontWeight(550.0))
+            .children(tick.map(|tick| tick.mt(px(3.0))))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(found(line.name.clone(), search, cx)),
+            );
         let edited = quiet(When::at(line.edited_at).date());
         let category = div().child(line.category.name());
         let language = div().child(SharedString::from(line.language.clone()));

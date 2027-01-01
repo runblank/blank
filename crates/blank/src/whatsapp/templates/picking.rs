@@ -1,0 +1,138 @@
+//! Picking several templates, to archive or delete them at once.
+
+use std::{collections::HashSet, rc::Rc};
+
+use blank_protocol::whatsapp::{TemplateLine, TemplateState};
+use blank_theme::ActiveTheme;
+use blank_ui::{Button, TextStyles, sizes::CORNER_CONTROL};
+use gpui::{Context, Div, FontWeight, div, prelude::*, px};
+
+use super::list::{TemplateList, key_of};
+use crate::whatsapp::{
+    TemplateKey,
+    parts::{RowTick, Tick},
+};
+
+/// How many templates Meta takes at once.
+const MOST: usize = 100;
+
+/// The templates that are picked, on any page.
+#[derive(Default)]
+pub(super) struct Picking {
+    pub(super) picked: HashSet<TemplateKey>,
+}
+
+/// Whether a template can be archived or deleted.
+fn can_pick(line: &TemplateLine) -> bool {
+    !matches!(
+        line.state,
+        TemplateState::Archived | TemplateState::Disabled
+    )
+}
+
+impl TemplateList {
+    /// Begins to pick.
+    pub(super) fn pick_several(&mut self, cx: &mut Context<Self>) {
+        self.frame.close_side(cx);
+        self.picking = Some(Picking::default());
+        let list = cx.weak_entity();
+        let tick: RowTick = Rc::new(move |row, cx| {
+            let list = list.upgrade();
+            list.map_or(Tick::Off, |list| list.read(cx).tick(row))
+        });
+        self.table
+            .update(cx, |table, cx| table.set_picks(Some(tick), cx));
+        cx.notify();
+    }
+
+    /// Ends picking. Nothing is done with what was picked.
+    pub(super) fn stop_picking(&mut self, cx: &mut Context<Self>) {
+        if self.picking.take().is_some() {
+            self.table.update(cx, |table, cx| table.set_picks(None, cx));
+            cx.notify();
+        }
+    }
+
+    /// How the tick box of a row stands.
+    pub(super) fn tick(&self, row: usize) -> Tick {
+        let line = self.rows.get(row);
+        let (Some(picking), Some(line)) = (&self.picking, line) else {
+            return Tick::Off;
+        };
+        match picking.picked.contains(&key_of(line)) {
+            true => Tick::Ticked,
+            false if can_pick(line) => Tick::Empty,
+            false => Tick::Off,
+        }
+    }
+
+    pub(super) fn tick_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        let (Some(picking), Some(line)) = (&mut self.picking, self.rows.get(row)) else {
+            return;
+        };
+        let key = key_of(line);
+        if !picking.picked.remove(&key) {
+            picking.picked.insert(key);
+        }
+        cx.notify();
+    }
+
+    /// Adds every template of the page to what is picked.
+    fn tick_page(&mut self, cx: &mut Context<Self>) {
+        if let Some(picking) = &mut self.picking {
+            let rows = self.rows.iter().filter(|line| can_pick(line));
+            picking.picked.extend(rows.map(key_of));
+            cx.notify();
+        }
+    }
+
+    /// The box over the rows while templates are picked.
+    pub(super) fn picking_box(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let colors = cx.theme().colors;
+        let picking = self.picking.as_ref()?;
+        let count = picking.picked.len();
+        let words = match count {
+            0 => "Pick templates".to_string(),
+            count => format!("{count} picked"),
+        };
+        let too_many = (count > MOST).then(|| {
+            let words = format!("Meta takes {MOST} at a time.");
+            div().text_color(colors.bad).child(words)
+        });
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.0))
+                .h(px(44.0))
+                .ml(px(26.0))
+                .mr(px(20.0))
+                .mb(px(10.0))
+                .pl(px(14.0))
+                .pr(px(8.0))
+                .border_1()
+                .border_color(colors.edge)
+                .rounded(px(CORNER_CONTROL))
+                .bg(colors.band)
+                .text_body()
+                .child(
+                    div()
+                        .flex_1()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(words),
+                )
+                .children(too_many)
+                .child(
+                    Button::new("pick-page", "Pick all on this page")
+                        .quiet()
+                        .on_click(cx.listener(|this, _, _, cx| this.tick_page(cx))),
+                )
+                .child(
+                    Button::new("pick-done", "Done")
+                        .plain()
+                        .on_click(cx.listener(|this, _, _, cx| this.stop_picking(cx))),
+                ),
+        )
+    }
+}

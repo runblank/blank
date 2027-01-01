@@ -12,6 +12,7 @@ use crate::whatsapp::{
 
 const LIBRARY: &str = "library";
 const GROUPS: &str = "groups";
+const PICK: &str = "pick";
 
 pub(super) fn menu(window: &mut Window, cx: &mut App) -> Entity<Menu> {
     cx.new(|cx| Menu::new(CONTROL_HEIGHT, window, cx))
@@ -37,6 +38,7 @@ impl TemplateList {
                 let lines = vec![
                     MenuChoice::new(LIBRARY, "Library").disabled(off).into(),
                     MenuChoice::new(GROUPS, "Groups").into(),
+                    MenuChoice::new(PICK, "Pick several").into(),
                 ];
                 let menu = &this.menu;
                 menu.update(cx, |menu, cx| menu.toggle(lines, click, window, cx));
@@ -58,7 +60,8 @@ impl TemplateList {
     pub(super) fn taken(&mut self, key: &str, cx: &mut Context<Self>) {
         match key {
             LIBRARY => self.frame.open(Place::TemplateLibrary, cx),
-            _ => self.frame.open(Place::TemplateGroups, cx),
+            GROUPS => self.frame.open(Place::TemplateGroups, cx),
+            _ => self.pick_several(cx),
         }
     }
 }

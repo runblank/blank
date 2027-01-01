@@ -6,7 +6,9 @@ use gpui::{
     div, prelude::*, px,
 };
 
-use super::{bar::filters_offered, find_place::EDITED, more::menu, rows::columns};
+use super::{
+    bar::filters_offered, find_place::EDITED, more::menu, picking::Picking, rows::columns,
+};
 use crate::whatsapp::{
     Frame, Place, TemplateKey,
     parts::{
@@ -49,6 +51,8 @@ pub(super) struct TemplateList {
     pub(super) from_top: bool,
     /// The menu under the dots of the title row.
     pub(super) menu: Entity<Menu>,
+    /// Several templates are being picked.
+    pub(super) picking: Option<Picking>,
     /// Blank tries to reach Meta again.
     pub(super) trying: Option<Task<()>>,
     pub(super) reading: Option<Task<()>>,
@@ -104,6 +108,7 @@ impl TemplateList {
             toward: None,
             from_top: false,
             menu,
+            picking: None,
             trying: None,
             reading: None,
             values_read: None,
@@ -130,7 +135,8 @@ impl TemplateList {
                     self.toward = Some(down);
                 }
             }
-            TableEvent::Ticked(_) | TableEvent::AllTicked => {}
+            TableEvent::Ticked(row) => self.tick_row(*row, cx),
+            TableEvent::AllTicked => {}
         }
     }
 
@@ -145,6 +151,9 @@ impl TemplateList {
     /// Takes which template stands beside the list now: marks its row and makes room.
     pub(super) fn stand_beside(&mut self, beside: Option<TemplateKey>, cx: &mut Context<Self>) {
         let open = beside.is_some();
+        if open {
+            self.stop_picking(cx);
+        }
         self.beside = beside;
         let width = if open { FIND_WIDTH.1 } else { FIND_WIDTH.0 };
         self.find.update(cx, |find, cx| find.set_width(width, cx));
@@ -165,13 +174,15 @@ impl TemplateList {
         self.rows.iter().position(|line| key_of(line) == *beside)
     }
 
-    /// Closes the menu under the dots. Returns whether it was open.
+    /// Closes what is open over the list, or ends picking. Returns whether there was anything.
     pub(super) fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
         if self.menu.read(cx).is_open() {
             self.menu.update(cx, |menu, cx| menu.close(cx));
             return true;
         }
-        false
+        let picking = self.picking.is_some();
+        self.stop_picking(cx);
+        picking
     }
 }
 
@@ -199,6 +210,7 @@ impl Render for TemplateList {
             .min_h(px(0.0))
             .children(self.notice(cx))
             .child(self.bar(cx))
+            .children(self.picking_box(cx))
             .child(self.table.clone())
             .child(self.pages.clone())
     }

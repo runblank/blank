@@ -6,6 +6,7 @@ mod list;
 mod more;
 mod notices;
 pub mod panel;
+mod picking;
 mod reading;
 mod rows;
 
@@ -69,6 +70,12 @@ impl PlaceView for TemplatesView {
             && let Some(list) = &self.list
         {
             list.update(cx, |list, cx| list.read(false, cx));
+        }
+    }
+
+    fn go(&mut self, _place: &Place, cx: &mut Context<Self>) {
+        if let Some(list) = &self.list {
+            list.update(cx, |list, cx| list.stop_picking(cx));
         }
     }
 
