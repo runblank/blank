@@ -17,6 +17,9 @@ pub struct FormText {
     look: FieldLook,
     variable: Option<bool>,
     before: Option<SharedString>,
+    in_dialog: bool,
+    /// The counter shows only while somebody types in the field.
+    quiet_count: bool,
     pause: Option<Task<()>>,
     _heard: [Subscription; 2],
 }
@@ -55,6 +58,8 @@ impl FormText {
             look: FieldLook::default(),
             variable: None,
             before: None,
+            in_dialog: false,
+            quiet_count: false,
             pause: None,
             _heard: [typed, left],
         }
@@ -63,6 +68,18 @@ impl FormText {
     /// Shows the count against this many characters.
     pub fn count_to(mut self, max: usize) -> Self {
         self.max = Some(max);
+        self
+    }
+
+    /// Writes the counter as the dialogs do, a little larger.
+    pub fn in_dialog(mut self) -> Self {
+        self.in_dialog = true;
+        self
+    }
+
+    /// Shows the counter only while somebody types in the field.
+    pub fn with_quiet_count(mut self) -> Self {
+        self.quiet_count = true;
         self
     }
 
@@ -140,7 +157,14 @@ impl Render for FormText {
         let colors = cx.theme().colors;
         let held = self.input.focus_handle(cx).is_focused(window);
         let text = self.text(cx).to_string();
-        let count = self.max.map(|max| form_count(&text, max, cx).pl(px(8.0)));
+        let counted = self.max.filter(|_| held || !self.quiet_count);
+        let count = counted.map(|max| {
+            form_count(&text, max, cx)
+                .pl(px(8.0))
+                .when(self.in_dialog, |this| {
+                    this.text_size(px(12.0)).text_color(colors.soft)
+                })
+        });
         let tag = self.before.clone().map(|tag| {
             div()
                 .flex_none()

@@ -53,6 +53,7 @@ pub struct FormCell {
     optional: bool,
     small: bool,
     soft: bool,
+    close: bool,
     columns: u16,
     mistakes: Vec<Refusal>,
     grave: bool,
@@ -68,6 +69,7 @@ impl FormCell {
             optional: false,
             small: false,
             soft: false,
+            close: false,
             columns: 2,
             mistakes: Vec::new(),
             grave: false,
@@ -91,6 +93,12 @@ impl FormCell {
     /// Writes the label quietly in the size of the text, for the values in a dialog.
     pub fn quiet(mut self) -> Self {
         self.soft = true;
+        self
+    }
+
+    /// Puts the label a little closer to the field, for the fields of a dialog.
+    pub fn close(mut self) -> Self {
+        self.close = true;
         self
     }
 
@@ -125,7 +133,10 @@ impl FormCell {
         let line = match (self.small, self.soft) {
             (true, _) => line.mb(px(4.0)).text_meta().text_color(colors.soft),
             (false, true) => line.mb(px(4.0)).text_body().text_color(colors.soft),
-            (false, false) => line.mb(px(6.0)).text_button().text_color(colors.ink),
+            (false, false) => {
+                let room = if self.close { 5.0 } else { 6.0 };
+                line.mb(px(room)).text_button().text_color(colors.ink)
+            }
         };
         line.child(self.label.clone()).when(self.optional, |this| {
             let optional = div().font_weight(FontWeight::NORMAL);

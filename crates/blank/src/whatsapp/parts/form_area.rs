@@ -20,8 +20,9 @@ const SIGNS: [(&str, &str, &[u8]); 4] = [
     ("~", "Strikethrough", icons::STRIKETHROUGH),
     ("```", "Monospace", icons::CODE),
 ];
-/// The room around the text.
+/// The room around the text, and above and below it in a dialog.
 const PAD: f32 = 10.0;
+const DIALOG_PAD: f32 = 8.0;
 const LINE: f32 = 18.0;
 
 /// What stands in the bar under the text.
@@ -39,6 +40,7 @@ pub struct FormArea {
     input: Entity<LongTextInput>,
     emoji: Entity<EmojiMenu>,
     height: f32,
+    pad: f32,
     max: usize,
     look: FieldLook,
     bar: Bar,
@@ -49,7 +51,22 @@ pub struct FormArea {
 impl FormArea {
     /// A field `height` high, without the bar, that holds at most `max` characters.
     pub fn new(height: f32, max: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let inside = height - 2.0 * PAD;
+        Self::with_pad(height, PAD, max, window, cx)
+    }
+
+    /// The same for a dialog, with less room above and below the text.
+    pub fn in_dialog(height: f32, max: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_pad(height, DIALOG_PAD, max, window, cx)
+    }
+
+    fn with_pad(
+        height: f32,
+        pad: f32,
+        max: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let inside = height - 2.0 * pad;
         let input = cx.new(|cx| {
             LongTextInput::new(window, cx)
                 .unboxed(px(inside))
@@ -76,6 +93,7 @@ impl FormArea {
             input,
             emoji,
             height,
+            pad,
             max,
             look: FieldLook::default(),
             bar: Bar::None,
@@ -231,7 +249,8 @@ impl Render for FormArea {
         let text = div()
             .w_full()
             .h(px(self.height))
-            .p(px(PAD))
+            .px(px(PAD))
+            .py(px(self.pad))
             .child(self.input.clone());
         form_frame(self.look, held, cx)
             .flex_col()
