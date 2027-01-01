@@ -2,23 +2,37 @@
 
 mod choices;
 
-use gpui::{Context, Entity, IntoElement, Render, Subscription, Window, div, prelude::*};
+use blank_protocol::{
+    call,
+    whatsapp::{Insights, InsightsOf, Part, WhatsAppNews},
+};
+use gpui::{Context, Entity, IntoElement, Render, Subscription, Task, Window, div, prelude::*};
 
 use choices::{Choices, ChoicesEvent};
 
-use crate::whatsapp::{Frame, InsightsPart, Place, PlaceView};
+use crate::whatsapp::{
+    Frame, InsightsPart, Place, PlaceView,
+    parts::{ask, day_read},
+};
 
 /// The figures of all numbers.
 pub struct InsightsView {
+    frame: Frame,
     part: InsightsPart,
     choices: Option<(Entity<Choices>, Subscription)>,
+    /// What was asked for, and the figures that came.
+    found: Option<(InsightsOf, Insights)>,
+    reading: Option<Task<()>>,
 }
 
 impl InsightsView {
-    pub fn new(part: InsightsPart, _frame: Frame, _cx: &mut Context<Self>) -> Self {
+    pub fn new(part: InsightsPart, frame: Frame, _cx: &mut Context<Self>) -> Self {
         Self {
+            frame,
             part,
             choices: None,
+            found: None,
+            reading: None,
         }
     }
 
@@ -32,9 +46,42 @@ impl InsightsView {
                 this.part = *part;
                 cx.notify();
             }
+            ChoicesEvent::Changed => this.read(cx),
         });
         self.choices = Some((choices.clone(), heard));
+        self.read(cx);
         choices
+    }
+
+    /// What the choices ask for.
+    fn asked(&self, cx: &Context<Self>) -> Option<InsightsOf> {
+        let (choices, _) = self.choices.as_ref()?;
+        let first_day = self.found.as_ref().map(|(_, found)| &found.first_day);
+        let first_day = first_day.and_then(|day| day_read(day));
+        Some(choices.read(cx).asked(first_day, cx))
+    }
+
+    fn read(&mut self, cx: &mut Context<Self>) {
+        let Some(asked) = self.asked(cx) else {
+            return;
+        };
+        let of = asked.clone();
+        self.reading =
+            ask::<call::WhatsAppInsights, _>(&self.frame, asked, cx, |this, came, cx| {
+                this.take(of, came, cx);
+            });
+    }
+
+    fn take(&mut self, asked: InsightsOf, came: Insights, cx: &mut Context<Self>) {
+        let begins = |of: &Insights| of.first_day.clone();
+        let other_begin = self.found.as_ref().map(|(_, old)| begins(old)) != Some(begins(&came));
+        self.found = Some((asked, came));
+        // Only now it is known how far back the figures go.
+        let is_same = self.found.as_ref().map(|(asked, _)| asked) == self.asked(cx).as_ref();
+        if other_begin && !is_same {
+            self.read(cx);
+        }
+        cx.notify();
     }
 }
 
@@ -48,7 +95,14 @@ impl PlaceView for InsightsView {
         if let Some((choices, _)) = &self.choices {
             choices.update(cx, |choices, cx| choices.reset(*part, cx));
         }
+        self.read(cx);
         cx.notify();
+    }
+
+    fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
+        if news.parts.contains(&Part::Insights) {
+            self.read(cx);
+        }
     }
 }
 
