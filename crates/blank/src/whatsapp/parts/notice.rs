@@ -31,6 +31,7 @@ pub struct Notice {
     icon: Option<&'static [u8]>,
     calm: bool,
     narrow: bool,
+    small: bool,
     button: Option<Button>,
 }
 
@@ -43,6 +44,7 @@ impl Notice {
             icon: None,
             calm: false,
             narrow: false,
+            small: false,
             button: None,
         }
     }
@@ -74,6 +76,12 @@ impl Notice {
     /// Keeps the sign beside the first line, for a side panel where the words take several.
     pub fn narrow(mut self) -> Self {
         self.narrow = true;
+        self
+    }
+
+    /// Writes it in the small letters that notices have in the box for writing.
+    pub fn small(mut self) -> Self {
+        self.small = true;
         self
     }
 
@@ -137,6 +145,9 @@ impl RenderOnce for Notice {
             .border_color(line)
             .bg(fill)
             .text_body()
+            .when(self.small, |this| {
+                this.text_size(px(12.0)).line_height(px(18.0))
+            })
             .text_color(colors.ink)
             .child(sign)
             .child(div().flex_1().min_w_0().child(words))
