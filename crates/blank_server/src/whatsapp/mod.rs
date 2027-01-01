@@ -19,7 +19,7 @@ mod meta;
 mod news;
 mod reading;
 
-use reading::{calls, chats, selling, standing, templates};
+use reading::{calls, chats, flows, selling, standing, templates};
 
 /// What the server keeps for WhatsApp while it runs.
 pub(crate) struct WhatsApp {
@@ -84,6 +84,15 @@ pub(crate) async fn answer(
         }
         call::WhatsAppTemplateGroups::NAME => {
             reply::<call::WhatsAppTemplateGroups, _>(params, |_| templates::groups(db)).await
+        }
+        call::WhatsAppFlows::NAME => {
+            reply::<call::WhatsAppFlows, _>(params, |asked| flows::list(db, asked)).await
+        }
+        call::WhatsAppFlow::NAME => {
+            reply::<call::WhatsAppFlow, _>(params, |asked| flows::one(db, asked.name)).await
+        }
+        call::WhatsAppFlowAnswers::NAME => {
+            reply::<call::WhatsAppFlowAnswers, _>(params, |asked| flows::answers(db, asked)).await
         }
         call::WhatsAppCatalog::NAME => {
             reply::<call::WhatsAppCatalog, _>(params, |asked| selling::products(db, asked)).await
