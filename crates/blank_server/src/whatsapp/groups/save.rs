@@ -289,7 +289,10 @@ pub(super) async fn hand_over_photo(
     group: &WhatsAppGroup,
 ) -> anyhow::Result<()> {
     let (by, id) = (WhatsAppBy::Blank, group.id.clone());
-    let waits = |row: &mut WhatsAppGroup| row.request = Some(WHATSAPP_ASKED.to_string());
+    let photo = group.new_photo.clone();
+    let waits = move |row: &mut WhatsAppGroup| {
+        (row.request, row.new_photo) = (Some(WHATSAPP_ASKED.to_string()), photo);
+    };
     db.change_whatsapp_row(by, &[&id], waits).await?;
     let number = db.whatsapp_row::<WhatsAppNumber>(by, &[&group.number]);
     let account = number.await?.and_then(|number| number.account_id);

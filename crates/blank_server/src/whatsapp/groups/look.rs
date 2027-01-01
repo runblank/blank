@@ -1,4 +1,5 @@
-//! Bringing Blank's groups in step with Meta: those it doesn't know are taken in.
+//! Bringing Blank's groups in step with Meta: those it doesn't know are taken in, and about the
+//! ones that still wait for something Meta is asked how they stand.
 
 use std::{collections::HashSet, sync::Arc};
 
@@ -12,18 +13,26 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use super::{
+    UNKNOWN,
     came::{member, take_in},
     can_have,
     members::{ASKED, IN},
+    save::hand_over_photo,
 };
 use crate::{
     shared::{Shared, unix_secs},
-    whatsapp::{meta::Meta, templates::copy::why},
+    whatsapp::{
+        meta::{Meta, MetaError},
+        templates::copy::why,
+    },
 };
 
 /// How many groups or wishes to join are read at once, and the most parts that are read.
 const AT_ONCE: u32 = 200;
 const MOST_PARTS: usize = 100;
+
+/// How long Meta may take for what it was asked, in seconds.
+const LATE: i64 = 60 * 60;
 
 /// Looks at the groups of a number, when it can have some.
 pub(in crate::whatsapp) async fn look(shared: &Arc<Shared>, number: &WhatsAppNumber) {
@@ -64,6 +73,7 @@ async fn read(shared: &Arc<Shared>, number: &WhatsAppNumber) -> anyhow::Result<(
         .filter_map(|one| one["id"].as_str())
         .collect();
     let here = look.db.whatsapp_groups_of(look.number, false).await?;
+    let waiting = look.db.whatsapp_groups_of(look.number, true).await?;
     let known: HashSet<&str> = here
         .iter()
         .filter_map(|row| row.meta_id.as_deref())
@@ -77,6 +87,16 @@ async fn read(shared: &Arc<Shared>, number: &WhatsAppNumber) -> anyhow::Result<(
     };
     for id in at_meta.difference(&known) {
         note(look.unknown(id, &here).await);
+    }
+    for row in &here {
+        match &row.meta_id {
+            Some(id) if at_meta.contains(id.as_str()) => {
+                if waiting.iter().any(|waits| waits.id == row.id) {
+                    note(look.waits(id, row).await);
+                }
+            }
+            _ => note(look.missing(row).await),
+        }
     }
     Ok(())
 }
@@ -158,6 +178,58 @@ impl Look<'_> {
         self.everybody(id, &found).await
     }
 
+    /// A group for which Meta hasn't told yet how something went.
+    async fn waits(&self, id: &str, row: &WhatsAppGroup) -> anyhow::Result<()> {
+        let request = row.request.clone();
+        if row.state == "deleting" {
+            if row.state_at < self.at - LATE {
+                let why = no_answer();
+                let what = Said::NotDeleted { why };
+                self.found(id, request, self.at, what).await?;
+            }
+            return Ok(());
+        }
+        let found = self.group(id).await?;
+        let what = Said::Changed {
+            name: Some(found.name.clone()),
+            about: Some(found.about.clone()),
+            photo: false,
+            why: None,
+        };
+        self.found(id, request, self.at, what).await?;
+        if found.closed != (row.state == "closed") {
+            let what = if found.closed {
+                Said::Closed
+            } else {
+                Said::OpenAgain
+            };
+            self.found(id, None, self.at, what).await?;
+        }
+        self.everybody(id, &found).await?;
+        if row.new_photo.is_some() {
+            hand_over_photo(self.shared, &self.db, row).await?;
+        }
+        Ok(())
+    }
+
+    /// A group that isn't in Meta's list.
+    async fn missing(&self, row: &WhatsAppGroup) -> anyhow::Result<()> {
+        let Some(id) = &row.meta_id else {
+            if row.state_at < self.at - LATE {
+                let (name, why) = (row.name.clone(), no_answer());
+                let what = Said::NotMade { name, why };
+                self.found("", row.request.clone(), self.at, what).await?;
+            }
+            return Ok(());
+        };
+        // It is asked for by itself once more, because deleting one can't be taken back.
+        let said = self.meta.ask(Method::GET, id, &Value::Null).await;
+        if matches!(said, Err(MetaError::No(no)) if no.number == UNKNOWN) {
+            self.found(id, None, self.at, Said::Deleted).await?;
+        }
+        Ok(())
+    }
+
     async fn everybody(&self, id: &str, found: &GroupAtMeta) -> anyhow::Result<()> {
         let mut all = Vec::new();
         for who in &found.people {
@@ -182,4 +254,9 @@ impl Look<'_> {
         let what = Said::Everybody(all);
         self.found(id, None, self.at, what).await.map(drop)
     }
+}
+
+/// What stands with something Meta never answered.
+fn no_answer() -> String {
+    MetaError::NoAnswer.refusal().why
 }
