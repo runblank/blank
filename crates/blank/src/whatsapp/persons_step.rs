@@ -8,7 +8,7 @@ use gpui::App;
 use super::{Frame, Place, parts::Help};
 
 /// Where the terms for offers are accepted.
-const MANAGER_PAGE: &str = "https://business.facebook.com/wa/manage/home/";
+pub const MANAGER_PAGE: &str = "https://business.facebook.com/wa/manage/home/";
 
 /// What the button of the row says. `None` for a step that isn't known here.
 pub fn step_button(asked: &PersonsStep) -> Option<&'static str> {

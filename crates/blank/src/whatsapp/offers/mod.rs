@@ -9,6 +9,7 @@ pub mod sign_up;
 pub mod sign_up_fields;
 pub mod sign_up_form;
 pub mod sign_ups;
+mod terms;
 mod website;
 
 use blank_protocol::{
@@ -302,7 +303,7 @@ impl Render for OffersView {
                 self.by_meta(&switches, cx),
                 self.service(&offers, &shares, cx),
             ],
-            None => Vec::new(),
+            None => vec![self.terms(cx)],
         };
         row.child(form_page().children(sections))
             .child(self.example.clone())
