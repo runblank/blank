@@ -111,6 +111,9 @@ fn png(code: &QrCode) -> anyhow::Result<Vec<u8>> {
     Ok(png.into_inner())
 }
 
+/// The most letters of a link's name that the name of its file has.
+const MOST_LETTERS: usize = 60;
+
 /// The name of a link as the name of a file on any computer.
 fn file_name(name: &str, ending: &str) -> String {
     let fits = |letter: char| match letter {
@@ -118,7 +121,7 @@ fn file_name(name: &str, ending: &str) -> String {
         letter if letter.is_control() => '-',
         letter => letter,
     };
-    let name: String = name.chars().map(fits).collect();
+    let name: String = name.chars().take(MOST_LETTERS).map(fits).collect();
     let name = name.trim_matches(['.', ' ']);
     format!("{}.{ending}", if name.is_empty() { "link" } else { name })
 }
