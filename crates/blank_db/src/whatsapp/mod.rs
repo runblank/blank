@@ -29,6 +29,7 @@ mod chats;
 pub(crate) mod choices;
 mod days;
 mod events;
+mod figures;
 mod files;
 mod find;
 mod first;
@@ -73,6 +74,7 @@ pub use days::{
     WhatsAppCallDay, WhatsAppCostDay, WhatsAppCounted, WhatsAppDays, WhatsAppMessageDay,
 };
 pub use events::WhatsAppEvent;
+pub use figures::{WhatsAppFigure, WhatsAppFigures, WhatsAppFiguresOf};
 pub use files::{WhatsAppFile, WhatsAppFileOf};
 pub use find::{WhatsAppFind, WhatsAppList, WhatsAppListed, WhatsAppPart};
 pub use first::WhatsAppFirst;
