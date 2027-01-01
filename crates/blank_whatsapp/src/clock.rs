@@ -1,6 +1,10 @@
 //! Dates and times as a sentence says them, such as `January 1, 2027 at 11:30 am`.
 
-use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
+use jiff::{
+    Timestamp,
+    civil::{Date, DateTime, Time},
+    tz::TimeZone,
+};
 
 /// The clock that dates are written and read by: the one of the workspace or of a number.
 #[derive(Clone, Debug)]
@@ -48,9 +52,16 @@ impl Clock {
         (day.unsigned_abs().into(), minutes.unsigned_abs())
     }
 
-    /// Reads a moment written like `2027-01-31 20:00`, or a day like `2027-01-31`.
+    /// Reads a moment written like `2027-01-31 20:00`, a day like `2027-01-31`, or either of
+    /// them as a sentence says it.
     pub fn read(&self, written: &str) -> Option<i64> {
-        let moment: DateTime = written.trim().parse().ok()?;
+        let written = written.trim();
+        let day = |day: Date| day.to_datetime(Time::midnight());
+        let moment: DateTime = written
+            .parse()
+            .or_else(|_| DateTime::strptime("%B %d, %Y at %I:%M %p", written))
+            .or_else(|_| Date::strptime("%B %d, %Y", written).map(day))
+            .ok()?;
         Some(
             moment
                 .to_zoned(self.0.clone())
@@ -79,6 +90,10 @@ mod tests {
         assert_eq!(clock.date(at), "January 1, 2027");
         assert_eq!(clock.stamp(at), "2027-01-01T11:30:00+05:30");
         assert_eq!(clock.read("2027-01-01"), Some(at - 11 * 3_600 - 1_800));
+        for written in [clock.date_and_time(at), clock.stamp(at)[..16].to_string()] {
+            assert_eq!(clock.read(&written), Some(at), "{written}");
+        }
+        assert_eq!(clock.read(&clock.date(at)), clock.read("2027-01-01"));
         assert_eq!(clock.read("next week"), None);
         assert_eq!(clock.day(at), "2027-01-01");
         assert_eq!(clock.in_week(at), (4, 11 * 60 + 30));
