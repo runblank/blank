@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 use blank_db::Database;
 use blank_protocol::{
     Failure, Method, Nothing, Notice, call, code,
-    whatsapp::{DoOf, DoneOr, Part},
+    whatsapp::{DoOf, DoneOr, ListName, Part},
 };
 use serde_json::Value;
 
@@ -135,7 +135,11 @@ pub(crate) async fn answer(
             reply::<call::WhatsAppStanding, _>(params, |_| standing::standing(shared, db)).await
         }
         call::WhatsAppValues::NAME => {
-            reply::<call::WhatsAppValues, _>(params, |asked| reading::values(db, asked)).await
+            reply::<call::WhatsAppValues, _>(params, async |asked| match asked.list {
+                ListName::ReadyTemplates => templates::library::values(shared, db, asked).await,
+                _ => reading::values(db, asked).await,
+            })
+            .await
         }
         call::WhatsAppChats::NAME => {
             reply::<call::WhatsAppChats, _>(params, |asked| chats::list(db, asked)).await
@@ -170,6 +174,12 @@ pub(crate) async fn answer(
         call::WhatsAppTemplateGroups::NAME => {
             reply::<call::WhatsAppTemplateGroups, _>(params, |_| reading::templates::groups(db))
                 .await
+        }
+        call::WhatsAppReadyTemplates::NAME => {
+            reply::<call::WhatsAppReadyTemplates, _>(params, |asked| {
+                templates::library::list(shared, db, asked)
+            })
+            .await
         }
         call::WhatsAppFlows::NAME => {
             reply::<call::WhatsAppFlows, _>(params, |asked| flows::list(db, asked)).await
