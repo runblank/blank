@@ -1,8 +1,8 @@
 //! The field that gives a number its name.
 
-use blank_core::Json;
 use blank_theme::ActiveTheme;
 use blank_ui::{TextInput, TextInputEvent, TextStyles};
+use blank_whatsapp::SaveNumber;
 use gpui::{
     Context, Entity, EventEmitter, FocusHandle, Focusable, Render, SharedString, Subscription,
     Window, div, prelude::*, px,
@@ -14,8 +14,8 @@ use crate::whatsapp::{
     parts::{FieldLook, form_frame},
 };
 
-/// The number has the name that stands in the field.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// The number has this name now.
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Named;
 
 /// The name of one number, to be changed.
@@ -75,8 +75,12 @@ impl NumberName {
             cx.emit(Named);
         } else {
             self.saving = true;
-            let with = Json::from_iter([("number", self.number.clone()), ("new_name", name)]);
-            run(&self.frame, "save_number", with, cx, |this, refused, cx| {
+            let with = SaveNumber {
+                number: self.number.clone(),
+                new_name: Some(name),
+                ..SaveNumber::default()
+            };
+            run::<SaveNumber, _>(&self.frame, &with, cx, |this, refused, cx| {
                 this.saving = false;
                 match refused.into_iter().next() {
                     Some(refusal) => this.failure = Some(refusal.why.into()),
