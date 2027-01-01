@@ -6,7 +6,7 @@ use sqlx::{AssertSqlSafe, QueryBuilder};
 
 use super::find::{WhatsAppList, WhatsAppListed};
 use super::kept::{kept, select};
-use super::{StoredObject, WhatsAppBy, WhatsAppRow, read};
+use super::{StoredObject, WhatsAppBy, WhatsAppRow, read, write};
 use crate::Database;
 
 kept! {
@@ -123,6 +123,56 @@ impl Database {
             .await
             .context("count the links of a WhatsApp number")?;
             Ok(count.unsigned_abs())
+        })
+    }
+
+    /// Notes which link somebody came through when what they wrote begins with its first
+    /// message, and counts the people of that link. Of two links with the same message it is
+    /// the older one.
+    pub fn whatsapp_through_link(
+        &self,
+        message: &str,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
+        let (db, message) = (self.clone(), message.to_string());
+        self.run(async move {
+            write(&db, WhatsAppBy::Blank, async |conn| {
+                let link: Option<i64> = sqlx::query_scalar(
+                    "SELECT l.place FROM whatsapp.messages m \
+                       JOIN whatsapp.chats c ON c.id = m.chat AND NOT c.is_group \
+                       JOIN whatsapp.links l ON l.number = m.number AND l.kind = 'chat' \
+                        AND l.text <> '' AND starts_with(ltrim(m.text), l.text) \
+                      WHERE m.id = $1 AND m.from_customer AND m.link IS NULL \
+                      ORDER BY length(l.text) DESC, l.place LIMIT 1",
+                )
+                .bind(&message)
+                .fetch_optional(&mut *conn)
+                .await
+                .context("look for the link somebody came through")?;
+                let Some(link) = link else { return Ok(()) };
+                // Links are counted one after the other, or two people at once are one.
+                sqlx::query("SELECT FROM whatsapp.links WHERE place = $1 FOR UPDATE")
+                    .bind(link)
+                    .execute(&mut *conn)
+                    .await
+                    .context("hold a link while its people are counted")?;
+                sqlx::query("UPDATE whatsapp.messages SET link = $1 WHERE id = $2")
+                    .bind(link)
+                    .bind(&message)
+                    .execute(&mut *conn)
+                    .await
+                    .context("note the link of a message")?;
+                sqlx::query(
+                    "UPDATE whatsapp.links SET opened = \
+                            (SELECT count(DISTINCT chat) FROM whatsapp.messages WHERE link = $1) \
+                      WHERE place = $1",
+                )
+                .bind(link)
+                .execute(&mut *conn)
+                .await
+                .context("count the people who came through a link")?;
+                Ok(())
+            })
+            .await
         })
     }
 }
