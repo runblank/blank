@@ -4,12 +4,13 @@
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, PickChoice, PickList, PickListEvent, icons};
 use gpui::{
-    App, BoxShadow, Context, Div, Entity, EventEmitter, FontWeight, IntoElement, Render,
-    ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
+    App, BoxShadow, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    IntoElement, Render, ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
 };
 
-use crate::whatsapp::parts::{
-    FindEvent, FindField, FindKey, Pages, PagesEvent, amount::count, found,
+use crate::whatsapp::{
+    Somebody,
+    parts::{FindEvent, FindField, FindKey, Pages, PagesEvent, amount::count, found},
 };
 
 /// Somebody with a phone number.
@@ -26,11 +27,7 @@ pub struct Person {
 pub enum PeopleEvent {
     /// Other people are wanted: read the page again.
     Changed,
-    /// A chat with this phone number on this number of the business.
-    Chosen {
-        phone: String,
-        number: String,
-    },
+    Chosen(Somebody),
     NewGroup,
     Close,
 }
@@ -134,18 +131,22 @@ impl People {
             FindEvent::Key(FindKey::Enter) => {
                 let typed = self.words(cx);
                 if let Some(first) = self.rows.first() {
-                    self.choose(first.phone.to_string(), cx);
+                    self.choose(first.name.to_string(), first.phone.to_string(), cx);
                 } else if self.total == Some(0) && is_whole_number(&typed) {
-                    self.choose(typed, cx);
+                    self.choose(String::new(), typed, cx);
                 }
             }
             FindEvent::Key(_) => {}
         }
     }
 
-    fn choose(&self, phone: String, cx: &mut Context<Self>) {
+    fn choose(&self, name: String, phone: String, cx: &mut Context<Self>) {
         let number = self.from.read(cx).chosen().unwrap_or_default().to_string();
-        cx.emit(PeopleEvent::Chosen { phone, number });
+        cx.emit(PeopleEvent::Chosen(Somebody {
+            name,
+            phone,
+            number,
+        }));
     }
 
     /// One row: the name with the lists at the right, and the phone number under it.
@@ -153,7 +154,7 @@ impl People {
         &self,
         id: usize,
         (name, lists, under): (SharedString, SharedString, SharedString),
-        phone: String,
+        (named, phone): (String, String),
         words: &str,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -170,7 +171,9 @@ impl People {
             .border_color(colors.line)
             .cursor_pointer()
             .hover(|style| style.bg(colors.hover))
-            .on_click(cx.listener(move |this, _, _, cx| this.choose(phone.clone(), cx)))
+            .on_click(
+                cx.listener(move |this, _, _, cx| this.choose(named.clone(), phone.clone(), cx)),
+            )
             .child(
                 div()
                     .flex()
@@ -212,8 +215,8 @@ impl People {
                     person.lists.join(", ").into(),
                     person.phone.clone(),
                 );
-                self.row(index, said, person.phone.to_string(), &words, cx)
-                    .into_any_element()
+                let to = (person.name.to_string(), person.phone.to_string());
+                self.row(index, said, to, &words, cx).into_any_element()
             }));
         }
         let nothing = |said: &'static str, cx: &App| {
@@ -224,7 +227,7 @@ impl People {
         };
         if is_whole_number(&words) {
             let said = (words.clone().into(), "".into(), "Not in your lists".into());
-            list.child(self.row(0, said, words, "", cx))
+            list.child(self.row(0, said, (String::new(), words), "", cx))
         } else if looks_like_number(&words) {
             list.child(nothing(
                 "Enter the number with its country code, like +91 90000 12345.",
@@ -255,6 +258,12 @@ fn looks_like_number(words: &str) -> bool {
 fn is_whole_number(words: &str) -> bool {
     let digits = words.chars().filter(char::is_ascii_digit).count();
     looks_like_number(words) && words.starts_with('+') && (8..=15).contains(&digits)
+}
+
+impl Focusable for People {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.find.focus_handle(cx)
+    }
 }
 
 impl Render for People {
