@@ -51,7 +51,7 @@ pub fn open_step(asked: &PersonsStep, frame: &Frame, cx: &mut App) {
         (PersonStep::VerifyBusiness, _) => open_from_settings(Place::AccountAtMeta, frame, cx),
         (PersonStep::AddCard, _) => Help::AddCard.open(frame, cx),
         (PersonStep::AddMoney, _) => Help::AddMoney.open(frame, cx),
-        (PersonStep::AskForReview, _) => Help::Review.open(frame, cx),
+        (PersonStep::AskForReview, _) => Help::ReviewAccount.open(frame, cx),
         (PersonStep::AcceptOfferTerms, _) => cx.open_url(MANAGER_PAGE),
         (PersonStep::SignPriceAgreement, _) => {
             open_from_settings(Place::Offers, frame, cx);

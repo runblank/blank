@@ -68,10 +68,14 @@ impl CampaignPanel {
         let trouble = standing.and_then(|standing| Trouble::of_chat(standing, number, false));
         let rest = self.send_rest(trouble.is_none(), cx);
         match trouble {
-            Some(Trouble { words, help }) => panel
-                .notice(Notice::new(words))
-                .first_action(help.button(&self.frame))
-                .action(rest),
+            Some(Trouble { words, help }) => {
+                let panel = panel.notice(Notice::new(words));
+                match help {
+                    Some(help) => panel.first_action(help.button(&self.frame)),
+                    None => panel,
+                }
+                .action(rest)
+            }
             None => panel.action(rest).action(self.duplicate(campaign)),
         }
     }

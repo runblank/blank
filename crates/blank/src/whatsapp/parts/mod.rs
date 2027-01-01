@@ -96,7 +96,7 @@ pub use template_chooser::{
     TemplateSource, greet, greeted_slots, template_slots, template_with, wrong_values,
 };
 pub use tick::{Tick, popup_line, tick_box, tick_mark};
-pub use trouble::{Help, Trouble};
+pub use trouble::{Help, Trouble, ask_for_review};
 pub use value_fields::{ValueEvent, ValueFields, ValueSlot};
 pub use value_input::ValueKind;
 pub use variables::{next_variable, variable_name};

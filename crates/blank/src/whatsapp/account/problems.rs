@@ -37,7 +37,7 @@ fn said(problem: &Problem) -> Option<Said> {
     Some(match problem {
         Problem::NoCard | Problem::MoneyUsedUp | Problem::CardFailed { .. } => {
             let trouble = Trouble::unpaid(problem)?;
-            (trouble.words, alert, Some(trouble.help))
+            (trouble.words, alert, trouble.help)
         }
         Problem::Currency { now, needs, from } => {
             // Meta's day begins everywhere at the same moment, so it is named as Meta names it.

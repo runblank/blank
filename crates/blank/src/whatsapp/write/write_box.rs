@@ -2,7 +2,7 @@
 //! chat until it is sent.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     time::{Duration, Instant},
 };
 
@@ -62,9 +62,6 @@ pub struct WriteBox {
     pub(super) beside: Beside,
     /// The same for the other chats.
     others: HashMap<String, Beside>,
-    /// The messages Meta read as an offer and was asked to review: each with its chat, and when
-    /// that was.
-    pub(super) in_review: HashSet<(String, i64)>,
     pub(super) recording: Option<Entity<Recording>>,
     pub(super) uploads: Entity<Uploads>,
     pub(super) emoji: Entity<EmojiMenu>,
@@ -101,7 +98,6 @@ impl WriteBox {
             words: None,
             beside: Beside::default(),
             others: HashMap::new(),
-            in_review: HashSet::new(),
             recording: None,
             uploads,
             emoji,

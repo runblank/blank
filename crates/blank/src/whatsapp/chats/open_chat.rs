@@ -711,7 +711,9 @@ impl OpenChat {
             ChatEvent::Unblock => self.change_person(PersonAction::Unblock, cx),
             ChatEvent::Unlock => {
                 if let Some(trouble) = &self.trouble {
-                    trouble.help.open(&self.frame, cx);
+                    if let Some(help) = &trouble.help {
+                        help.open(&self.frame, cx);
+                    }
                     return;
                 }
                 let blocked = self

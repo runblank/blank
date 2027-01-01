@@ -1,7 +1,10 @@
 //! What is wrong with the account at Meta or with a number, in words, and the one thing that
 //! helps.
 
-use blank_protocol::whatsapp::{Problem, Standing};
+use blank_protocol::{
+    call,
+    whatsapp::{Problem, ReviewAsked, Standing},
+};
 use blank_ui::Button;
 use gpui::App;
 
@@ -25,6 +28,8 @@ const NUMBERS_PAGE: &str = "https://business.facebook.com/wa/manage/phone-number
 #[derive(Clone, PartialEq, Eq)]
 pub enum Help {
     Review,
+    /// The same for what Meta holds back from the account.
+    ReviewAccount,
     /// Connect the number with this name again.
     ConnectAgain(String),
     AddCard,
@@ -40,7 +45,7 @@ impl Help {
     /// What its button says.
     pub fn name(&self) -> &'static str {
         match self {
-            Self::Review => "Ask Meta for a review",
+            Self::Review | Self::ReviewAccount => "Ask Meta for a review",
             Self::ConnectAgain(_) => "Connect again",
             Self::AddCard => "Add a card at Meta",
             Self::AddMoney => "Add money at Meta",
@@ -60,6 +65,7 @@ impl Help {
     pub fn open(&self, frame: &Frame, cx: &mut App) {
         match self {
             Self::Review => cx.open_url(REVIEW_PAGE),
+            Self::ReviewAccount => ask_for_review(None, frame, cx),
             Self::AddCard | Self::AddMoney | Self::Pay => cx.open_url(BILLING_PAGE),
             Self::Verify => cx.open_url(SECURITY_PAGE),
             Self::Names => cx.open_url(NUMBERS_PAGE),
@@ -73,18 +79,32 @@ impl Help {
     }
 }
 
+/// Opens the page where Meta is asked for a review, and keeps that somebody did: of the message
+/// in `chat` that Meta read as an offer, or of what it holds back from the account.
+pub fn ask_for_review(chat: Option<String>, frame: &Frame, cx: &mut App) {
+    cx.open_url(REVIEW_PAGE);
+    let store = frame.store().map(|store| store.read(cx));
+    let asked = ReviewAsked { chat };
+    if let Some(told) =
+        store.and_then(|store| store.whatsapp_ask::<call::WhatsAppReviewAsked>(asked, cx))
+    {
+        told.detach();
+    }
+}
+
 /// Something that keeps messages from going out. It has no `Debug`, because of the names in it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Trouble {
     pub words: String,
-    pub help: Help,
+    /// Missing once nobody here can do more about it.
+    pub help: Option<Help>,
 }
 
 impl Trouble {
     fn new(words: impl Into<String>, help: Help) -> Self {
         Self {
             words: words.into(),
-            help,
+            help: Some(help),
         }
     }
 
@@ -111,7 +131,11 @@ impl Trouble {
                 _ => return None,
             })
         })?;
-        Some(Self::new(words, Help::Review))
+        let asked = standing.review_asked_at.is_some();
+        Some(Self {
+            words,
+            help: (!asked).then_some(Help::ReviewAccount),
+        })
     }
 
     /// What keeps a chat of `number` from being written in. `open` says that the person wrote
@@ -203,6 +227,10 @@ impl Trouble {
 
     /// The notice that says it, with the button that helps.
     pub fn notice(self, frame: &Frame) -> Notice {
-        Notice::new(self.words).button(self.help.button(frame))
+        let notice = Notice::new(self.words);
+        match self.help {
+            Some(help) => notice.button(help.button(frame)),
+            None => notice,
+        }
     }
 }

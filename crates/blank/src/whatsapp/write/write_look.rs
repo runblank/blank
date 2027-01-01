@@ -25,7 +25,7 @@ use crate::{
     voice_pill::SETTINGS_LABEL,
     whatsapp::{
         Place,
-        parts::{Help, Notice, NoticeSign, When, amount::count},
+        parts::{Notice, NoticeSign, When, amount::count, ask_for_review},
     },
 };
 
@@ -151,8 +151,7 @@ impl WriteBox {
     fn notice(&self, cx: &mut Context<Self>) -> Option<Div> {
         let chat = self.chat.as_ref()?;
         if self.without_template() {
-            let read = chat.read_as_offer_at.map(|at| (chat.id.clone(), at));
-            let Some(read) = read.filter(|read| !self.in_review.contains(read)) else {
+            let Some(read) = chat.read_as_offer_at else {
                 let words = "No message from them in the last 24 hours. You can still write \
                              about an order, a payment or a visit. An offer needs a template.";
                 let notice = Notice::new(words).sign(NoticeSign::Clock).calm();
@@ -162,14 +161,13 @@ impl WriteBox {
             let words = format!(
                 "Meta read your message from {} as an offer. If it happens again, you'll need a \
                  template every time.",
-                When::at(read.1).full_date()
+                When::at(read).full_date()
             );
             let review = Button::new("ask-review", "Ask Meta for a review");
-            let review = review.on_click(cx.listener(move |this, _, _, cx| {
-                Help::Review.open(&this.frame, cx);
-                this.in_review.insert(read.clone());
-                cx.notify();
-            }));
+            let (chat, frame) = (chat.id.clone(), self.frame.clone());
+            let review = review.on_click(move |_, _, cx| {
+                ask_for_review(Some(chat.clone()), &frame, cx);
+            });
             return Some(over(Notice::new(words).button(review)));
         }
         let until = chat.ad.as_ref().filter(|_| chat.free_until.is_none())?.at + DAY;

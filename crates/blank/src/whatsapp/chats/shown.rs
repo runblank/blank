@@ -239,7 +239,7 @@ pub fn trouble_lock(trouble: &Trouble) -> Lock {
     Lock {
         words: trouble.words.clone().into(),
         sign: NoticeSign::Alert,
-        button: Some(trouble.help.name().into()),
+        button: trouble.help.as_ref().map(|help| help.name().into()),
     }
 }
 
