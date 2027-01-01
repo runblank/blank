@@ -7,6 +7,7 @@
 pub mod address;
 pub mod emoji;
 pub mod files;
+pub mod flow;
 pub mod message;
 pub mod place;
 pub mod template;
