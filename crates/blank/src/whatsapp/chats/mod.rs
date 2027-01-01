@@ -6,7 +6,9 @@ pub mod long_list;
 pub mod missed;
 pub mod new_chat;
 mod news;
+mod pieces;
 mod row;
+mod said;
 
 use gpui::{Context, Empty, IntoElement, Render, Window};
 
@@ -16,6 +18,7 @@ pub use bubble::{Bubble, Tick};
 pub use lines::{DayLine, NewsLine};
 pub use news::news_line;
 pub use row::{ChatRow, LastLine, ROW_HEIGHT};
+pub use said::{Around, Quoted, said};
 
 /// All chats and the open one.
 pub struct ChatsView;
