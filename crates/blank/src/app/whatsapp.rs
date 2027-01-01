@@ -306,6 +306,9 @@ impl BlankWindow {
     /// The row of a call above the bar, with what the bar stands on then.
     pub(super) fn call_row(&self, bar_showing: bool, cx: &mut Context<Self>) -> Option<Div> {
         let call = self.whatsapp.call.clone();
+        let open = self.whatsapp.is_open();
+        let open_chat = open.then(|| self.whatsapp.view.read(cx).open_chat(cx));
+        call.update(cx, |call, _| call.set_open_chat(open_chat.flatten()));
         let shows = call.read(cx).shows();
         let ground = if self.whatsapp_keeps_bar(cx) {
             BarGround::Dialog
