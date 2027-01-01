@@ -7,7 +7,7 @@ use super::{
     bubble::{Bubble, button, words},
     cards::{button_icon, card, cards},
     colors,
-    order::{order_sheet, payment},
+    order::{order_sheet, order_status, payment},
     permission::{permission, permission_sheet},
     phone::icon,
     said::top,
@@ -96,7 +96,10 @@ pub(super) fn template(sent: &SentTemplate, brush: &Brush, cx: &mut App) -> Vec<
             });
             vec![bubble.draw()]
         }
-        _ => plain(sent, brush, cx),
+        Some(SentSpecial::OrderStatus(status)) => {
+            vec![order_status(status, &sent.body, &sent.footer, brush)]
+        }
+        None => plain(sent, brush, cx),
     }
 }
 

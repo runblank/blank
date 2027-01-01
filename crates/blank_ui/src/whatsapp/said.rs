@@ -7,7 +7,7 @@ use super::{
     bubble::{Bubble, button},
     cards::{card, cards},
     list::{address_sheet, list_sheet},
-    order::{order_sheet, payment},
+    order::{order_sheet, order_status, payment},
     permission::{permission, permission_sheet},
     place::{contact, place, place_words},
     shop::{
@@ -188,6 +188,9 @@ fn message(content: &Content, brush: &Brush, cx: &mut App) -> Vec<AnyElement> {
         Content::Payment(order) => {
             let (text, footer) = (&order.text, &order.footer);
             return vec![payment(order, &Header::None, text, footer, brush)];
+        }
+        Content::OrderStatus(status) => {
+            return vec![order_status(status, &status.text, &status.footer, brush)];
         }
         Content::Template(sent) => return template(sent, brush, cx),
         _ => return Vec::new(),

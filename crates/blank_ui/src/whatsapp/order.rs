@@ -1,5 +1,5 @@
-use blank_whatsapp::{Header, PayButton, Payment};
-use gpui::{AnyElement, FontWeight, div, prelude::*};
+use blank_whatsapp::{Header, OrderState, OrderStatus, PayButton, Payment};
+use gpui::{AnyElement, Div, FontWeight, SharedString, div, prelude::*};
 
 use super::{
     Formatted,
@@ -120,4 +120,48 @@ pub(super) fn order_sheet(payment: &Payment, brush: &Brush) -> AnyElement {
     }
     .button("Continue", 12.0)
     .draw()
+}
+
+/// News about an order.
+pub(super) fn order_status(
+    status: &OrderStatus,
+    text: &str,
+    footer: &str,
+    brush: &Brush,
+) -> AnyElement {
+    Bubble::new(brush.zoom)
+        .lower(5.0)
+        .part(state(status, brush))
+        .text(&Formatted::new(text))
+        .footer(footer)
+        .draw()
+}
+
+/// The box with an order and how far it is.
+fn state(status: &OrderStatus, brush: &Brush) -> Div {
+    let zoom = brush.zoom;
+    let state = match status.state {
+        OrderState::Processing => "Processing",
+        OrderState::PartiallyShipped => "Partially shipped",
+        OrderState::Shipped => "Shipped",
+        OrderState::Completed => "Completed",
+        OrderState::Canceled => "Canceled",
+    };
+    div()
+        .mx(zoom.px(5.0))
+        .mb(zoom.px(6.0))
+        .py(zoom.px(7.0))
+        .px(zoom.px(9.0))
+        .border_l(zoom.px(3.0))
+        .border_color(colors::green())
+        .rounded(zoom.px(6.0))
+        .bg(colors::box_fill())
+        .text_size(zoom.px(12.5))
+        .line_height(zoom.px(16.0))
+        .child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(SharedString::from(format!("Order {}", status.order))),
+        )
+        .child(div().text_color(colors::soft()).child(state))
 }
