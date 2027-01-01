@@ -3,9 +3,9 @@
 use blank_db::{Database, StoredObject, WhatsAppFind, WhatsAppPart};
 use blank_protocol::{
     Failure, code,
-    whatsapp::{ListOf, Listed, Quality},
+    whatsapp::{ListOf, Listed, Quality, Reason, WhyNot},
 };
-use blank_whatsapp::FileRef;
+use blank_whatsapp::{FileRef, Money};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -68,6 +68,21 @@ fn file_at(path: &str) -> FileRef {
     }
 }
 
+/// A cost, which is kept in ten-thousandths of its currency, in the currency's own smallest
+/// unit.
+fn cost(ten_thousandths: i64, currency: &str) -> Money {
+    let smallest_in_one = match currency {
+        "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX"
+        | "UYI" | "VND" | "VUV" | "XAF" | "XOF" | "XPF" => 10_000,
+        "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 10,
+        _ => 100,
+    };
+    Money {
+        amount: (ten_thousandths + smallest_in_one / 2).div_euclid(smallest_in_one),
+        currency: currency.to_string(),
+    }
+}
+
 /// The owner's list with this name or id, as its id and its name.
 async fn list_called(db: &Database, called: &str) -> Result<(String, String), Failure> {
     let lists = db.lists().await.map_err(failed)?;
@@ -79,4 +94,17 @@ async fn list_called(db: &Database, called: &str) -> Result<(String, String), Fa
         Some(list) => (list.id, list.name),
         None => (called.to_string(), called.to_string()),
     })
+}
+
+/// Reasons added up, the most frequent first.
+fn added_up(counted: impl IntoIterator<Item = (WhyNot, u64)>) -> Vec<Reason> {
+    let mut reasons: Vec<Reason> = Vec::new();
+    for (why, count) in counted {
+        match reasons.iter_mut().find(|known| known.why == why) {
+            Some(known) => known.count += count,
+            None => reasons.push(Reason { why, count }),
+        }
+    }
+    reasons.sort_by_key(|reason| std::cmp::Reverse(reason.count));
+    reasons
 }

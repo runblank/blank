@@ -20,6 +20,7 @@ blank_protocol = { workspace = true }
 blank_whatsapp = { workspace = true }
 ed25519-dalek = { workspace = true }
 futures-util = { workspace = true }
+jiff = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }

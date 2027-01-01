@@ -78,6 +78,13 @@ pub(crate) async fn answer(
         call::WhatsAppTemplate::NAME => {
             reply::<call::WhatsAppTemplate, _>(params, |asked| templates::one(db, asked)).await
         }
+        call::WhatsAppTemplateResults::NAME => {
+            reply::<call::WhatsAppTemplateResults, _>(params, |asked| templates::results(db, asked))
+                .await
+        }
+        call::WhatsAppTemplateGroups::NAME => {
+            reply::<call::WhatsAppTemplateGroups, _>(params, |_| templates::groups(db)).await
+        }
         call::WhatsAppCatalog::NAME => {
             reply::<call::WhatsAppCatalog, _>(params, |asked| selling::products(db, asked)).await
         }

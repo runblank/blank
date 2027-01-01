@@ -1,16 +1,19 @@
 //! The templates, their results and their groups.
 
-use blank_db::{Database, WhatsAppBy, WhatsAppTemplate};
+use blank_db::{Database, WhatsAppBy, WhatsAppTemplate, WhatsAppTemplateDay};
 use blank_protocol::{
     Failure,
     whatsapp::{
-        EditLock, ListOf, Moves, TemplateFound, TemplateLine, TemplateOf, TemplatePage,
-        TemplateState,
+        Compared, EditLock, ListOf, Moves, TemplateDay, TemplateFound, TemplateGroup, TemplateLine,
+        TemplateOf, TemplatePage, TemplateResults, TemplateResultsOf, TemplateState, WhyNot,
     },
 };
 use blank_whatsapp::{Category, Template};
+use jiff::{ToSpan, civil::Date};
+use serde::Deserialize;
+use serde_json::Value;
 
-use super::{ahead, failed, filled, find, listed, quality, whole};
+use super::{added_up, ahead, cost, failed, filled, find, listed, quality, whole};
 
 /// The seconds of a day.
 const DAY: i64 = 24 * 60 * 60;
@@ -114,4 +117,93 @@ fn found_one(found: WhatsAppTemplate) -> TemplateFound {
         tapped: whole(found.tapped),
         group: found.group_name,
     }
+}
+
+/// What became of the messages of one template in the last days.
+pub(in crate::whatsapp) async fn results(
+    db: &Database,
+    asked: TemplateResultsOf,
+) -> Result<TemplateResults, Failure> {
+    let TemplateOf { name, language } = asked.template;
+    let back = i64::from(asked.days.clamp(1, 366)) - 1;
+    let now = db.now().await.map_err(failed)?;
+    let last = Date::new(now.year as i16, now.month as i8, now.day as i8);
+    let last = last.map_err(|error| failed(error.into()))?;
+    let first = last.saturating_sub(back.days());
+    let (since, until) = (first.to_string(), last.to_string());
+    let by = WhatsAppBy::Person;
+    let found = db.whatsapp_row::<WhatsAppTemplate>(by, &[&name, &language]);
+    let found = found.await.map_err(failed)?;
+    let known = db.whatsapp_template_days(&name, &language, (&since, &until));
+    let known = known.await.map_err(failed)?;
+    let failures = db.whatsapp_template_failures(&name, &language, &since);
+    let currency = known.iter().rev().find_map(|day| day.currency.clone());
+    // A day without messages is one too.
+    let days = first.series(1.day()).take_while(|day| *day <= last);
+    let days = days.map(|day| {
+        let day = day.to_string();
+        match known.iter().find(|known| known.day == day) {
+            Some(known) => one_day(known),
+            None => TemplateDay {
+                day,
+                ..TemplateDay::default()
+            },
+        }
+    });
+    Ok(TemplateResults {
+        days: days.collect(),
+        currency: currency.unwrap_or_default(),
+        compared: found
+            .and_then(|found| Compared::deserialize(Value::Object(found.compared?.0)).ok()),
+        not_delivered: added_up(
+            (failures.await.map_err(failed)?.into_iter())
+                .map(|(number, count)| (why_not(number), whole(count))),
+        ),
+    })
+}
+
+fn one_day(day: &WhatsAppTemplateDay) -> TemplateDay {
+    TemplateDay {
+        cost: cost(day.cost, day.currency.as_deref().unwrap_or_default()).amount,
+        day: day.day.clone(),
+        sent: whole(day.sent),
+        delivered: whole(day.delivered),
+        read: whole(day.read),
+        tapped: whole(day.tapped),
+    }
+}
+
+/// Meta's number for why a message failed, as one of the few reasons a person is told.
+fn why_not(number: Option<i32>) -> WhyNot {
+    match number {
+        Some(131026) => WhyNot::NotOnWhatsApp,
+        Some(131049) => WhyNot::HeldBack,
+        Some(131050) => WhyNot::OffersStopped,
+        _ => WhyNot::Other,
+    }
+}
+
+/// Every group of templates.
+pub(in crate::whatsapp) async fn groups(db: &Database) -> Result<Vec<TemplateGroup>, Failure> {
+    let groups = db.whatsapp_template_groups().await.map_err(failed)?;
+    let groups = groups.into_iter().map(|(group, templates)| TemplateGroup {
+        name: group.name,
+        about: group.note,
+        edited_at: group.edited_at,
+        sent: templates.iter().map(|template| whole(template.sent)).sum(),
+        delivered: templates
+            .iter()
+            .map(|template| whole(template.delivered))
+            .sum(),
+        read: templates.iter().map(|template| whole(template.read)).sum(),
+        templates: templates
+            .into_iter()
+            .map(|template| {
+                let delivered = whole(template.delivered);
+                let (name, language) = (template.name, template.language);
+                (TemplateOf { name, language }, delivered)
+            })
+            .collect(),
+    });
+    Ok(groups.collect())
 }
