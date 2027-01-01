@@ -9,6 +9,13 @@ use crate::{
     whatsapp::reading::cost,
 };
 
+/// The country of somebody by their phone number, or by Meta's id, which begins with it:
+/// `IN.1234`. Some of the first characters are enough.
+pub(in crate::whatsapp) fn country(who: &str) -> Option<&str> {
+    let at_meta = who.split_once('.').map(|(country, _)| country);
+    at_meta.or_else(|| country_of_phone(who))
+}
+
 /// Meta's prices of today for the account.
 pub(in crate::whatsapp) struct PriceList {
     /// The currency the account pays in.
@@ -61,11 +68,8 @@ impl PriceList {
     ) -> Option<Money> {
         let mut sum = 0_i64;
         for (who, count) in people {
-            // Meta's ids begin with the country: IN.1234. It has a price for every country, also
-            // for those it doesn't name.
-            let country = who.split_once('.').map(|(country, _)| country);
-            let country = country.or_else(|| country_of_phone(who));
-            let each = self.each(charge, country.unwrap_or_default())?;
+            // Meta has a price for every country, also for those it doesn't name.
+            let each = self.each(charge, country(who).unwrap_or_default())?;
             sum = sum.saturating_add(each.saturating_mul((*count).try_into().ok()?));
         }
         Some(cost(sum, &self.currency))
