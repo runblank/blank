@@ -10,13 +10,13 @@ use blank_protocol::{
     whatsapp::{Account, ListOf, Part, TemplateFound, TemplateOf, WhatsAppNews},
 };
 use blank_whatsapp::{Template, TemplateKind};
-use gpui::{App, Context, SharedString, Subscription, Task, Window, div, prelude::*, px};
+use gpui::{App, Context, Entity, SharedString, Subscription, Task, Window, div, prelude::*, px};
 
 use super::rows::{quality_name, state_mark};
 use crate::whatsapp::{
     Frame, Place, PlaceView, TemplateKey,
     chats::files::Files,
-    parts::{Pictures, SidePanel, TemplateSource, template_phone},
+    parts::{Menu, Notice, Pictures, SidePanel, TemplateSource, template_phone},
 };
 
 /// The side panel of one template.
@@ -31,8 +31,14 @@ pub struct TemplatePanel {
     pictures: Pictures,
     /// Meta takes no more templates.
     is_full: bool,
+    /// The menu under the dots.
+    menu: Option<Entity<Menu>>,
+    /// What was asked last was not done, and why.
+    refused: Option<SharedString>,
     reading: Option<Task<()>>,
     around: Vec<Task<()>>,
+    doing: Option<Task<()>>,
+    _heard: Option<Subscription>,
     _pictured: Subscription,
 }
 
@@ -47,8 +53,12 @@ impl TemplatePanel {
             business: SharedString::default(),
             pictures: Rc::new(move |file, cx| Files::picture(&files, file, cx)),
             is_full: false,
+            menu: None,
+            refused: None,
             reading: None,
             around: Vec::new(),
+            doing: None,
+            _heard: None,
             _pictured: pictured,
         };
         this.read(cx);
@@ -136,12 +146,22 @@ fn special_kind(template: &Template) -> Option<&'static str> {
 }
 
 impl PlaceView for TemplatePanel {
+    fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.menu.as_ref().filter(|menu| menu.read(cx).is_open());
+        let Some(menu) = open.cloned() else {
+            return false;
+        };
+        menu.update(cx, |menu, cx| menu.close(cx));
+        true
+    }
+
     fn turn(&mut self, place: &Place, cx: &mut Context<Self>) -> bool {
         let Place::Template { template } = place else {
             return false;
         };
         if self.template != *template {
             self.template = template.clone();
+            self.refused = None;
             self.read(cx);
         }
         true
@@ -159,7 +179,8 @@ impl PlaceView for TemplatePanel {
 }
 
 impl Render for TemplatePanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let menu = self.menu(window, cx);
         let frame = self.frame.clone();
         let close = move |_: &mut Window, cx: &mut App| frame.close_side(cx);
         let Some(found) = &self.found else {
@@ -174,7 +195,10 @@ impl Render for TemplatePanel {
             panel = panel.more(kind);
         }
         panel = self.stands(found, panel, cx);
-        panel = self.actions(found, panel, cx);
+        if let Some(why) = &self.refused {
+            panel = panel.notice(Notice::new(why.clone()));
+        }
+        panel = self.actions(found, panel, menu, cx);
         panel.child(
             div()
                 .flex()
