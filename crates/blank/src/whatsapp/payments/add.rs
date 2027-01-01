@@ -126,12 +126,16 @@ impl AddPayments {
 
     fn told(&mut self, at: &'static str, event: FormFieldEvent, cx: &mut Context<Self>) {
         match event {
-            FormFieldEvent::Changed => self.mistakes.typed(at),
+            FormFieldEvent::Changed => {
+                self.mistakes.typed(at);
+                return self.check(cx);
+            }
             FormFieldEvent::Paused => self.mistakes.paused(),
             FormFieldEvent::Left => self.mistakes.left(at, !self.text(at, cx).is_empty()),
             FormFieldEvent::Removed | FormFieldEvent::VariableWanted => {}
         }
-        self.check(cx);
+        // What the server said stays until something changes.
+        self.mark(cx);
     }
 
     /// Looks for mistakes, and marks the fields that have some.
