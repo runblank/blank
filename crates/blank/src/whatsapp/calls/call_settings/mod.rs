@@ -5,6 +5,7 @@ mod choices;
 mod countries;
 mod draft;
 mod saving;
+mod week;
 
 use std::collections::HashMap;
 
@@ -279,6 +280,7 @@ impl Render for CallSettings {
         });
         let mut rows: Vec<AnyElement> = Vec::new();
         if on {
+            rows.extend(self.week(&draft, window, cx));
             rows.extend(self.button(&draft, window, cx));
             rows.extend(self.voicemail(&draft, window, cx));
             let back = "Ask callers if you can call them back";

@@ -1,16 +1,17 @@
 //! The settings for calls as they stand on the page, with what a choice hides, such as the
 //! times of a day that is closed now.
 
-use blank_protocol::whatsapp::{ButtonFor, CallSettings, Greeting, Recording, Voicemail};
+use blank_protocol::whatsapp::{ButtonFor, CallSettings, Greeting, Hours, Recording, Voicemail};
 use blank_whatsapp::{
-    CALL_LANGUAGES, FileRef, GREETINGS, RecordedAs, SetCalls, SetRecording, SetVoicemail,
-    country_name,
+    CALL_LANGUAGES, FileRef, GREETINGS, RecordedAs, SetCalls, SetRecording, SetVoicemail, Times,
+    Weekday, country_name,
 };
 
 /// What is saved at once. Everything else stays as it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Part {
     On,
+    Hours,
     Button,
     Voicemail,
     CallBack,
@@ -18,8 +19,9 @@ pub(super) enum Part {
 }
 
 impl Part {
-    pub const ALL: [Part; 5] = [
+    pub const ALL: [Part; 6] = [
         Part::On,
+        Part::Hours,
         Part::Button,
         Part::Voicemail,
         Part::CallBack,
@@ -30,6 +32,7 @@ impl Part {
     pub fn same(self, one: &CallSettings, other: &CallSettings) -> bool {
         match self {
             Part::On => one.on == other.on,
+            Part::Hours => one.hours == other.hours,
             Part::Button => one.button_for == other.button_for,
             Part::Voicemail => one.voicemail == other.voicemail,
             Part::CallBack => one.offer_call_back == other.offer_call_back,
@@ -41,6 +44,7 @@ impl Part {
     pub fn put(self, from: &CallSettings, into: &mut CallSettings) {
         match self {
             Part::On => into.on = from.on,
+            Part::Hours => into.hours = from.hours.clone(),
             Part::Button => into.button_for = from.button_for.clone(),
             Part::Voicemail => into.voicemail = from.voicemail.clone(),
             Part::CallBack => into.offer_call_back = from.offer_call_back,
@@ -56,6 +60,10 @@ impl Part {
         };
         match self {
             Part::On => set.on = Some(settings.on),
+            Part::Hours => {
+                let hours = settings.hours.iter().flatten().cloned();
+                set.hours = Some(Weekday::ALL.into_iter().zip(hours).collect());
+            }
             Part::Button => set.button_for = Some(button_named(&settings.button_for)),
             Part::Voicemail => set.voicemail = Some(voicemail_set(settings.voicemail.as_ref())),
             Part::CallBack => set.offer_call_back = Some(settings.offer_call_back),
@@ -119,6 +127,37 @@ fn recorded_as(record: &Recording) -> RecordedAs {
     }
 }
 
+/// The times of one day. It keeps them while the day is closed.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Day {
+    pub open: bool,
+    /// Never empty, and at most two that a person can set.
+    pub times: Vec<Times>,
+}
+
+impl Day {
+    fn of(hours: &Hours, closed: (&str, &str)) -> Self {
+        let closed = || vec![(closed.0.to_string(), closed.1.to_string())];
+        Self {
+            open: !hours.is_empty(),
+            times: match hours.is_empty() {
+                true => closed(),
+                false => hours.clone(),
+            },
+        }
+    }
+
+    fn hours(&self) -> Hours {
+        match self.open {
+            true => self.times.clone(),
+            false => Vec::new(),
+        }
+    }
+}
+
+/// The times of a week nobody has set yet.
+const USUAL: (&str, &str) = ("09:00", "18:00");
+
 /// Who sees the button, as it is chosen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Button {
@@ -131,6 +170,8 @@ pub(super) enum Button {
 #[derive(Clone)]
 pub(super) struct Draft {
     pub on: bool,
+    pub any_time: bool,
+    pub week: [Day; 7],
     pub button: Button,
     /// The codes of the countries.
     pub countries: Vec<String>,
@@ -150,8 +191,14 @@ pub(super) struct Draft {
 impl Draft {
     pub fn of(settings: &CallSettings) -> Self {
         let english = || CALL_LANGUAGES[0].0.to_string();
+        let weekday = |place| Day {
+            open: place < 5,
+            ..Day::of(&Vec::new(), USUAL)
+        };
         let mut draft = Self {
             on: false,
+            any_time: true,
+            week: std::array::from_fn(weekday),
             button: Button::Everyone,
             countries: Vec::new(),
             voicemail: false,
@@ -175,6 +222,15 @@ impl Draft {
     pub fn take(&mut self, part: Part, from: &CallSettings) {
         match part {
             Part::On => self.on = from.on,
+            Part::Hours => {
+                self.any_time = from.hours.is_none();
+                for (day, hours) in self.week.iter_mut().zip(from.hours.iter().flatten()) {
+                    match hours.is_empty() {
+                        true => day.open = false,
+                        false => *day = Day::of(hours, USUAL),
+                    }
+                }
+            }
             Part::Button => match &from.button_for {
                 ButtonFor::Everyone => self.button = Button::Everyone,
                 ButtonFor::Nobody => self.button = Button::Nobody,
@@ -216,6 +272,7 @@ impl Draft {
     pub fn settings(&self) -> CallSettings {
         CallSettings {
             on: self.on,
+            hours: (!self.any_time).then(|| self.week.iter().map(Day::hours).collect()),
             button_for: match self.button {
                 Button::Everyone => ButtonFor::Everyone,
                 Button::Some if !self.countries.is_empty() => {
@@ -268,6 +325,23 @@ impl Draft {
         }
     }
 
+    /// Opens a day of the week or closes it. A day that was never open gets the times of the
+    /// nearest day that is.
+    pub fn turn_day(&mut self, place: usize) {
+        let nearest = (0..self.week.len())
+            .filter(|other| self.week[*other].open)
+            .min_by_key(|other| other.abs_diff(place));
+        let times = nearest.map(|other| self.week[other].times[..1].to_vec());
+        let Some(day) = self.week.get_mut(place) else {
+            return;
+        };
+        day.open = !day.open;
+        let unset = day.times == Day::of(&Vec::new(), USUAL).times;
+        if let Some(times) = times.filter(|_| day.open && unset) {
+            day.times = times;
+        }
+    }
+
     /// Ticks a country or takes its tick away.
     pub fn turn_country(&mut self, code: &str) {
         match self.countries.iter().position(|known| known == code) {
@@ -277,5 +351,43 @@ impl Draft {
             None => self.countries.push(code.to_string()),
         }
         self.countries.sort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_hours(from: &str, to: &str) -> CallSettings {
+        let mut week = vec![vec![(from.to_string(), to.to_string())]; 6];
+        week.push(Vec::new());
+        CallSettings {
+            hours: Some(week),
+            ..CallSettings::default()
+        }
+    }
+
+    #[test]
+    fn what_a_person_changed_stays_when_somebody_else_changes_it_too() {
+        let before = with_hours("09:30", "19:00");
+        let mut draft = Draft::of(&before);
+        draft.turn_day(0);
+        let mut now = with_hours("10:00", "18:00");
+        now.offer_call_back = true;
+        draft.follow(&before, &now);
+        assert!(!draft.week[0].open && draft.week[1].times[0].0 == "09:30");
+        assert!(draft.call_back);
+    }
+
+    #[test]
+    fn a_closed_day_opens_with_the_times_of_the_nearest_open_one() {
+        let mut draft = Draft::of(&with_hours("09:30", "19:00"));
+        draft.turn_day(6);
+        assert_eq!(draft.week[6].times, draft.week[5].times);
+        // Its own times come back when it was open before.
+        draft.week[6].times[0].0 = "12:00".to_string();
+        draft.turn_day(6);
+        draft.turn_day(6);
+        assert_eq!(draft.week[6].times[0].0, "12:00");
     }
 }

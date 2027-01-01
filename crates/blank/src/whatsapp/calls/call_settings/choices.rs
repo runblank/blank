@@ -14,6 +14,7 @@ use super::{
 /// One of the fields.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Pick {
+    Hours,
     Button,
     Voicemail,
     Greeting,
@@ -23,6 +24,7 @@ pub(super) enum Pick {
     RecordLanguage,
 }
 
+const HOURS: [&str; 2] = ["Any time", "Set hours"];
 const BUTTON: [(&str, Button); 3] = [
     ("Everyone", Button::Everyone),
     ("Some countries", Button::Some),
@@ -55,6 +57,10 @@ impl Pick {
     fn offers(&self, draft: &Draft) -> (Vec<PickChoice>, String) {
         let languages = || plain(CALL_LANGUAGES.map(|(name, _)| name));
         match self {
+            Pick::Hours => {
+                let chosen = HOURS[usize::from(!draft.any_time)];
+                (plain(HOURS), chosen.to_string())
+            }
             Pick::Button => {
                 let names = BUTTON.map(|(name, _)| name);
                 (plain(names), named(&BUTTON, &draft.button))
@@ -91,6 +97,7 @@ impl Pick {
     /// The part of the settings it belongs to.
     fn part(&self) -> Part {
         match self {
+            Pick::Hours => Part::Hours,
             Pick::Button => Part::Button,
             Pick::Voicemail | Pick::Greeting | Pick::GreetingLanguage | Pick::StartsAfter => {
                 Part::Voicemail
@@ -102,6 +109,9 @@ impl Pick {
     /// Puts what was chosen into `draft`.
     fn choose(&self, chosen: &str, draft: &mut Draft) {
         match self {
+            Pick::Hours => {
+                draft.any_time = chosen == HOURS[0];
+            }
             Pick::Button => {
                 let mut known = BUTTON.iter().filter(|(name, _)| *name == chosen);
                 if let Some((_, button)) = known.next() {
