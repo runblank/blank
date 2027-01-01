@@ -20,6 +20,7 @@ use super::{
     by_meta::{first_begin, written_by},
     chosen::{Chosen, Narrowed, Ticks},
     columns::Columns,
+    send::not_sent,
     when::GoesOut,
     written::Written,
 };
@@ -312,6 +313,9 @@ impl CampaignForm {
             written.from.clone_from(&self.written.from);
         }
         if is.is_some() {
+            if let Some(store) = self.frame.store().cloned() {
+                self.refused = not_sent(&store, &written.name, cx);
+            }
             self.draft.is_kept(written.save(None));
         }
         let submitted = is.filter(|is| {

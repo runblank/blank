@@ -207,6 +207,11 @@ impl Frame {
         self.store.as_ref()
     }
 
+    /// Whether its place was closed.
+    pub fn is_gone(&self) -> bool {
+        self.gone.get()
+    }
+
     /// Opens a place. A tab takes the place of what shows, a page lies over it, a side panel
     /// stands beside its tab or page, and a dialog lies over the window.
     pub fn open(&self, place: Place, cx: &mut App) {

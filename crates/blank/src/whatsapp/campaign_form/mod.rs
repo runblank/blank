@@ -28,8 +28,8 @@ use blank_protocol::{
 };
 use blank_whatsapp::{Refusal, ValueFrom};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, IntoElement, Render, ScrollHandle, Subscription, Task,
-    Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, IntoElement, Render, ScrollHandle, SharedString,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 
 use self::{
@@ -44,6 +44,7 @@ use self::{
 use crate::whatsapp::{
     CampaignStart, Frame, PlaceView,
     chats::files::Files,
+    frame::first_why,
     parts::{FormCell, Notice, Pictures, ask, form_page, form_section},
     template_form::beside::business_name,
 };
@@ -252,6 +253,14 @@ impl PlaceView for CampaignForm {
             return true;
         }
         self.variables.dismiss(cx)
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.finishing.as_ref().map(|_| &self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        first_why(&self.refused)
     }
 }
 

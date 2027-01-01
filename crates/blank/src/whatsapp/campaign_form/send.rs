@@ -1,10 +1,12 @@
 //! What the two buttons of the form do: keep the campaign as a draft, or send it, now or on a
 //! day.
 
+use std::collections::BTreeMap;
+
 use blank_protocol::whatsapp::CampaignTab;
 use blank_ui::Button;
 use blank_whatsapp::{CampaignAction, ChangeCampaign, Refusal, SaveCampaign, StartCampaign};
-use gpui::{AnyElement, App, AsyncApp, Context, Entity, Point, prelude::*};
+use gpui::{AnyElement, App, AsyncApp, Context, Entity, Global, Point, prelude::*};
 
 use super::{
     CampaignForm,
@@ -25,6 +27,21 @@ struct Finish {
     scheduled: bool,
     /// It goes out, at this time or right away. `None` keeps it as a draft.
     start: Option<Option<String>>,
+}
+
+/// Why campaigns were not sent whose form was closed before that was known, by whose they are
+/// and by their names. The form says it once it is opened again.
+#[derive(Default)]
+pub struct NotSent(BTreeMap<(String, String), Vec<Refusal>>);
+
+impl Global for NotSent {}
+
+/// Why the campaign of this name was not sent, when nobody has seen that yet.
+pub fn not_sent(store: &Entity<Store>, name: &str, cx: &mut App) -> Vec<Refusal> {
+    let key = (store.read(cx).whose(), name.to_string());
+    let all = cx.has_global::<NotSent>();
+    let found = all.then(|| cx.global_mut::<NotSent>().0.remove(&key));
+    found.flatten().unwrap_or_default()
 }
 
 /// What came of it.
@@ -198,6 +215,14 @@ impl CampaignForm {
         if !self.done {
             // What is wrong stands at the top.
             self.scroll.set_offset(Point::default());
+        }
+        if self.frame.is_gone()
+            && let (false, Some(name), Some(store)) =
+                (self.done, &self.draft.name, self.frame.store())
+        {
+            let key = (store.read(cx).whose(), name.clone());
+            let all = &mut cx.default_global::<NotSent>().0;
+            all.insert(key, refused.clone());
         }
         // What is wrong with the name stands under it.
         let others = refused.into_iter().filter(|why| !is_about_name(why));
