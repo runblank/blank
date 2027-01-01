@@ -2,10 +2,11 @@
 
 use blank_protocol::whatsapp::{self as server, CallKind, MessageState};
 use blank_ui::icons;
+use blank_whatsapp::Content;
 use gpui::SharedString;
 
-use super::{ChatLine, LastLine, in_short::in_short};
-use crate::whatsapp::parts::when::length;
+use super::{ChatLine, ChatMessage, LastLine, Quoted, Way, Wrong, in_short::in_short};
+use crate::whatsapp::parts::{When, when::length};
 
 /// How somebody can be reached: their phone number, or their username when they show that
 /// instead.
@@ -75,4 +76,79 @@ fn last_line(last: &server::LastLine) -> LastLine {
 
 fn call(seconds: u32) -> SharedString {
     format!("Call, {}", length(u64::from(seconds))).into()
+}
+
+/// One message for the chat with `person`, as it stands `now`.
+pub fn message(found: server::Message, person: &str, now: i64) -> ChatMessage {
+    let mine = !found.from_customer;
+    let wrong = wrong(&found, now);
+    let by = match (mine, found.campaign, &found.by) {
+        (false, _, _) => SharedString::default(),
+        (true, Some(campaign), _) => campaign.into(),
+        (true, None, by) => by.clone().unwrap_or_default().into(),
+    };
+    let quoted = found.answers.map(|answered| {
+        let who = match (answered.from_customer, answered.by) {
+            (false, _) => "You".into(),
+            (true, by) => by.unwrap_or_else(|| person.to_string()).into(),
+        };
+        let content = answered.content.as_deref();
+        Quoted {
+            who,
+            words: content.map(in_short).unwrap_or_default(),
+            list: matches!(content, Some(Content::List { .. })),
+        }
+    });
+    let came = |state| {
+        found
+            .state
+            .is_some_and(|now| now >= state && now <= MessageState::Read)
+    };
+    let way = Way {
+        sent: came(MessageState::Accepted).then_some(found.at),
+        delivered: came(MessageState::Delivered).then(|| found.delivered_at.unwrap_or(found.at)),
+        read: came(MessageState::Read).then(|| found.read_at.unwrap_or(found.at)),
+        played: found.played_at,
+        wrong,
+    };
+    ChatMessage {
+        id: found.id.into(),
+        mine,
+        by,
+        at: found.at,
+        edited: found.edited_at.is_some(),
+        content: found.content,
+        quoted,
+        reactions: found.reactions,
+        way,
+    }
+}
+
+/// Why a message did not arrive, and whether it can be sent once more.
+fn wrong(found: &server::Message, now: i64) -> Option<Wrong> {
+    if !matches!(found.state, Some(MessageState::Failed | MessageState::Held)) {
+        return None;
+    }
+    let Some(why) = &found.why else {
+        return Some(Wrong {
+            words: "Not sent".into(),
+            again: Some("Try again".into()),
+            later: None,
+            never_left: true,
+        });
+    };
+    let too_early = found.try_again_at.filter(|from| *from > now);
+    let can_again = found.try_again_at.is_some() && too_early.is_none();
+    Some(Wrong {
+        words: why.clone().into(),
+        again: can_again.then(|| "Send again".into()),
+        later: too_early.map(try_again),
+        never_left: false,
+    })
+}
+
+/// Since when an offer that Meta held back can be sent again.
+pub fn try_again(from: i64) -> SharedString {
+    let from = When::at(from).full_date_and_time();
+    format!("Meta asks for 24 hours between tries. You can send again on {from}.").into()
 }
