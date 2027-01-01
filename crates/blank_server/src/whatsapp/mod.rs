@@ -3,7 +3,8 @@
 
 use std::sync::{Arc, OnceLock};
 
-use blank_protocol::{Failure, Method, Notice, call, code};
+use blank_db::Database;
+use blank_protocol::{Failure, Method, Nothing, Notice, call, code, whatsapp::Part};
 use serde_json::Value;
 
 use crate::{
@@ -21,6 +22,7 @@ mod meta;
 mod news;
 mod profile;
 mod reading;
+mod send;
 mod service;
 mod set_up;
 
@@ -82,6 +84,9 @@ pub(crate) async fn answer(
     };
     let db = &db;
     match method {
+        call::WhatsAppSeen::NAME => {
+            reply::<call::WhatsAppSeen, _>(params, |asked| seen(shared, db, asked.chat)).await
+        }
         call::WhatsAppStanding::NAME => {
             reply::<call::WhatsAppStanding, _>(params, |_| standing::standing(shared, db)).await
         }
@@ -213,6 +218,17 @@ pub(crate) async fn answer(
 /// What a window is told when it missed some notices.
 pub(crate) async fn missed(person: Option<&Person>) -> Option<Notice> {
     news::everything(person?).await
+}
+
+/// Somebody looked at a chat. The customer sees that, as on a phone.
+async fn seen(shared: &Arc<Shared>, db: &Database, chat: String) -> Result<Nothing, Failure> {
+    let newest = db.whatsapp_seen(&chat).await.map_err(reading::failed)?;
+    if let Some(newest) = newest {
+        news::changed(shared, &[Part::Chats], Some(&chat));
+        let (shared, db) = (shared.clone(), db.clone());
+        tokio::spawn(async move { send::read(&shared, &db, &chat, &newest).await });
+    }
+    Ok(Nothing {})
 }
 
 /// Reads what a call was asked with, runs it and writes down what it answers.
