@@ -1,22 +1,100 @@
 //! Marks the words that were searched for inside a text, and finds rows by them.
 
+use std::{ops::Range, panic::Location};
+
 use blank_theme::ActiveTheme;
-use gpui::{App, HighlightStyle, SharedString, StyledText};
-use std::ops::Range;
+use gpui::{
+    App, BorderStyle, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId,
+    LayoutId, Pixels, SharedString, StyledText, Window, point, px, quad, size,
+};
 
 /// `text` with every word of `search` in it marked.
-pub fn found(text: impl Into<SharedString>, search: &str, cx: &App) -> StyledText {
+pub fn found(text: impl Into<SharedString>, search: &str, cx: &App) -> Found {
     let text = text.into();
-    let pick = cx.theme().colors.pick;
-    let marks = found_ranges(&text, search).into_iter().map(|range| {
-        let style = HighlightStyle {
-            background_color: Some(pick),
-            ..Default::default()
-        };
-        (range, style)
-    });
-    let marks: Vec<_> = marks.collect();
-    StyledText::new(text).with_highlights(marks)
+    let colors = cx.theme().colors;
+    Found {
+        marks: found_ranges(&text, search),
+        text: StyledText::new(text),
+        fill: colors.pick,
+        line: colors.pick_line,
+    }
+}
+
+/// A text with a small box behind each word that was found.
+pub struct Found {
+    text: StyledText,
+    marks: Vec<Range<usize>>,
+    fill: Hsla,
+    line: Hsla,
+}
+
+impl Found {
+    /// The box behind the word at `mark`, or `None` when the text was cut off before it.
+    fn mark(&self, mark: &Range<usize>) -> Option<Bounds<Pixels>> {
+        let layout = self.text.layout();
+        let line = layout.line_layout_for_index(mark.start)?;
+        let from = layout.position_for_index(mark.start)?;
+        let to = layout.position_for_index(mark.end);
+        let to = to.or_else(|| layout.position_for_index(line.len()))?;
+        let high = line.ascent().round() + line.descent().round();
+        let top = (layout.line_height() - high) / 2.0;
+        let wide = to.x - from.x;
+        let word = Bounds::new(from + point(px(0.0), top), size(wide, high));
+        (wide > px(0.0)).then(|| word.dilate(px(1.0)))
+    }
+}
+
+impl Element for Found {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspected: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        self.text.request_layout(id, inspected, window, cx)
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspected: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        state: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.text.prepaint(id, inspected, bounds, state, window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspected: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        state: &mut (),
+        painted: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        for mark in self.marks.iter().filter_map(|mark| self.mark(mark)) {
+            let (fill, line) = (self.fill, self.line);
+            window.paint_quad(quad(mark, px(3.0), fill, px(1.0), line, BorderStyle::Solid));
+        }
+        self.text
+            .paint(id, inspected, bounds, state, painted, window, cx);
+    }
 }
 
 /// Where the words of `search` stand in `text`. Capitals don't matter, an underscore in
