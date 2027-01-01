@@ -221,14 +221,18 @@ impl Database {
         self.run(async move {
             read(&db, WhatsAppBy::Person, async |conn| {
                 let kept = sqlx::query_as(
-                    "WITH kept AS (SELECT day, country FROM whatsapp.message_days
-                                   UNION SELECT day, country FROM whatsapp.costs
-                                   UNION SELECT day, country FROM whatsapp.call_days)
-                     SELECT least((SELECT min(day) FROM kept),
+                    "SELECT least((SELECT min(day) FROM whatsapp.message_days),
+                                  (SELECT min(day) FROM whatsapp.costs),
+                                  (SELECT min(day) FROM whatsapp.call_days),
                                   (SELECT min(connected_at)::date FROM whatsapp.numbers))::text
                                 AS first_day,
-                            ARRAY(SELECT DISTINCT country FROM kept WHERE country <> '')
-                                AS countries,
+                            ARRAY(SELECT country FROM whatsapp.message_days
+                                   WHERE country <> '' GROUP BY country
+                                   UNION SELECT country FROM whatsapp.costs
+                                   WHERE country <> '' GROUP BY country
+                                   UNION SELECT country FROM whatsapp.call_days
+                                   WHERE country <> '' GROUP BY country
+                                   ORDER BY country) AS countries,
                             coalesce((SELECT currency IS NULL FROM whatsapp.costs
                                        WHERE NOT free ORDER BY day DESC LIMIT 1), false) AS untold",
                 );
