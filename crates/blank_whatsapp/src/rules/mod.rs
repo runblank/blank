@@ -11,6 +11,7 @@ pub mod flow;
 pub mod groups;
 pub mod links;
 pub mod message;
+pub mod numbers;
 pub mod place;
 pub mod template;
 pub mod text;
