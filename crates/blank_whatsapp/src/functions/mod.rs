@@ -8,6 +8,7 @@ mod campaigns;
 mod chats;
 mod draft;
 mod flows;
+mod groups;
 mod links;
 mod templates;
 
@@ -17,6 +18,7 @@ pub use calls::*;
 pub use campaigns::*;
 pub use chats::*;
 pub use flows::*;
+pub use groups::*;
 pub use links::*;
 pub use templates::*;
 
