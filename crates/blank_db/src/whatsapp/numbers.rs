@@ -14,7 +14,8 @@ kept! {
      username people_a_day people_left_today catalog_link problem meta_id account_id \
      shown_name quality !connected_at history_percent @calls_stopped_until \
      calls_stopped_why @calls_in_stopped_until @voicemail_forced_at show_catalog show_cart profile calls new_chat \
-     phone_system hold_on_new_code @blue_tick_asked_at @pin_set_at storage fast",
+     phone_system hold_on_new_code @blue_tick_asked_at @blue_tick_at @blue_tick_refused_at \
+     username_reserved @username_changed_at @username_locked_until @pin_set_at storage fast",
     /// One connected number. It has no `Debug`, so that its phone number is never printed
     /// by accident. Moments are seconds since 1970 (UTC).
     pub struct WhatsAppNumber {
@@ -61,6 +62,14 @@ kept! {
         pub phone_system: Option<StoredObject>,
         pub hold_on_new_code: bool,
         pub blue_tick_asked_at: Option<i64>,
+        pub blue_tick_at: Option<i64>,
+        /// When Meta last said no to it.
+        pub blue_tick_refused_at: Option<i64>,
+        /// Usernames Meta keeps free for it.
+        pub username_reserved: Vec<String>,
+        /// The last change of the username that counted, and until when Meta takes no other.
+        pub username_changed_at: Option<i64>,
+        pub username_locked_until: Option<i64>,
         pub pin_set_at: Option<i64>,
         pub storage: Option<String>,
         /// Meta lets it send 1,000 messages a second.
@@ -74,6 +83,8 @@ kept! {
     "id business_id business !connected_at @verified_at currency country \
      @templates_stopped_until templates_stopped_why @stopped_until stopped_why @locked_at \
      templates_most @templates_copied_at templates_copying pays_by money_left @money_at \
+     @no_card_at @card_failed_at problem @without_template_told_at \
+     @without_template_warned_at @without_template_stopped_until \
      @offer_terms_at offers catalog details",
     /// The business's account at Meta. It has no `Debug`, because of the business's details.
     pub struct WhatsAppAccount {
@@ -100,6 +111,16 @@ kept! {
         pub pays_by: Option<String>,
         pub money_left: Option<i64>,
         pub money_at: Option<i64>,
+        /// Since when Meta has nothing to charge, or couldn't charge what it has.
+        pub no_card_at: Option<i64>,
+        pub card_failed_at: Option<i64>,
+        /// What Meta says is wrong, in its own words.
+        pub problem: Option<String>,
+        /// When Meta last said something about writing without a template, when it warned, and
+        /// until when it doesn't allow it. The largest number when it never will again.
+        pub without_template_told_at: Option<i64>,
+        pub without_template_warned_at: Option<i64>,
+        pub without_template_stopped_until: Option<i64>,
         pub offer_terms_at: Option<i64>,
         pub offers: StoredObject,
         pub catalog: Option<StoredObject>,

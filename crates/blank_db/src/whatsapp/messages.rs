@@ -16,7 +16,7 @@ kept! {
     "=id chat from_customer sent_by kind text answers file !at state why @try_again_at $cost \
      campaign number meta_id content login by_agent on_phone template language currency error \
      @delivered_at @read_at @failed_at @edited_at @deleted_at reactions @pinned_at \
-     @pinned_until @played_at transcript members counted_as @handed_at",
+     @pinned_until @played_at transcript members counted_as @handed_at made_template",
     /// One message. It has no `Debug`, so that its words are never printed by accident.
     /// Moments are seconds since 1970 (UTC).
     pub struct WhatsAppMessage {
@@ -70,6 +70,8 @@ kept! {
         pub counted_as: Option<String>,
         /// When a campaign's message was handed to Meta.
         pub handed_at: Option<i64>,
+        /// Meta's id of the template it made of a message that was written without one.
+        pub made_template: Option<String>,
     }
 }
 
