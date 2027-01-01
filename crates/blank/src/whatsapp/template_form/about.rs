@@ -47,7 +47,8 @@ impl TemplateForm {
             cx,
         );
         let old = matches!(self.start, TemplateStart::Edit(_));
-        name.update(cx, |name, cx| name.set_disabled(old, cx));
+        let fixed = old && !self.draft.unnamed;
+        name.update(cx, |name, cx| name.set_disabled(fixed, cx));
         let language = self.pick(
             "language",
             Offer::new(

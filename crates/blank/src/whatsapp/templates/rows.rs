@@ -10,7 +10,7 @@ use crate::whatsapp::{
     parts::{
         ColumnWidth, StateMark, StateTone, TableColumn, Tick, When, amount::count, found, tick_box,
     },
-    template_form::draft::NO_NAME,
+    template_form::draft::behind_no_name,
 };
 
 /// The columns. With a side panel beside the list there is only room for some.
@@ -52,17 +52,13 @@ pub(super) fn state_mark(state: TemplateState) -> StateMark {
     StateMark::new(tone, state_name(state))
 }
 
-/// What a template is called in the list. A draft that nobody gave a name has one by the rules
+/// What a template is called on screen. A draft that nobody gave a name has one by the rules
 /// for names, and here it stands like other drafts without one.
-fn shown_name(line: &TemplateLine) -> String {
-    let number = line.name.strip_prefix(NO_NAME);
-    let number = number.filter(|_| line.state == TemplateState::Draft);
-    match number.map(|number| number.strip_prefix('_').unwrap_or(number)) {
+pub(super) fn shown_name(name: &str, state: TemplateState) -> String {
+    match behind_no_name(name).filter(|_| state == TemplateState::Draft) {
         Some("") => "No name".to_string(),
-        Some(number) if number.bytes().all(|byte| byte.is_ascii_digit()) => {
-            format!("No name {number}")
-        }
-        _ => line.name.clone(),
+        Some(number) => format!("No name {number}"),
+        None => name.to_string(),
     }
 }
 
@@ -116,12 +112,11 @@ impl TemplateList {
             .gap(px(9.0))
             .font_weight(FontWeight(550.0))
             .children(tick.map(|tick| tick.mt(px(3.0))))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(found(shown_name(line), search, cx)),
-            );
+            .child(div().min_w_0().truncate().child(found(
+                shown_name(&line.name, line.state),
+                search,
+                cx,
+            )));
         let edited = quiet(When::at(line.edited_at).date());
         let category = div().child(line.category.name());
         let language = div().child(SharedString::from(line.language.clone()));

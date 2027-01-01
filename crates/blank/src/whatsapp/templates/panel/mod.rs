@@ -9,12 +9,15 @@ use std::rc::Rc;
 
 use blank_protocol::{
     Nothing, call,
-    whatsapp::{ListOf, Part, PricesOf, TemplateFound, TemplateGroup, TemplateOf, WhatsAppNews},
+    whatsapp::{
+        ListOf, Part, PricesOf, TemplateFound, TemplateGroup, TemplateOf, TemplateState,
+        WhatsAppNews,
+    },
 };
 use blank_whatsapp::{Template, TemplateKind};
 use gpui::{App, Context, Entity, SharedString, Subscription, Task, Window, div, prelude::*, px};
 
-use super::rows::{quality_name, state_mark};
+use super::rows::{quality_name, shown_name, state_mark};
 use crate::whatsapp::{
     Frame, Place, PlaceView, TemplateKey,
     chats::files::Files,
@@ -223,10 +226,12 @@ impl Render for TemplatePanel {
         let frame = self.frame.clone();
         let close = move |_: &mut Window, cx: &mut App| frame.close_side(cx);
         let Some(found) = &self.found else {
-            return SidePanel::new(self.template.name.clone(), close);
+            let name = shown_name(&self.template.name, TemplateState::Draft);
+            return SidePanel::new(name, close);
         };
         let template = &found.template;
-        let mut panel = SidePanel::new(template.name.clone(), close).mark(state_mark(found.state));
+        let name = shown_name(&template.name, found.state);
+        let mut panel = SidePanel::new(name, close).mark(state_mark(found.state));
         if let Some(quality) = quality_name(found.state, found.quality) {
             panel = panel.more(quality);
         }

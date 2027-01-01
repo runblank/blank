@@ -36,6 +36,8 @@ pub struct Draft {
     /// Its name and language there. `None` while it isn't there.
     pub key: Option<TemplateKey>,
     pub kept: Template,
+    /// It was kept without a name, so it can still be given one.
+    pub unnamed: bool,
     /// Somebody changed something in the form, and it didn't go to Meta or away since.
     pub touched: bool,
     /// The wait before it is kept.
@@ -60,6 +62,7 @@ impl Draft {
         Self {
             key: None,
             kept,
+            unnamed: false,
             touched: false,
             pause: None,
             keeping: None,
@@ -223,8 +226,15 @@ impl TemplateForm {
         if at_meta || (edits && self.draft.key.is_none()) {
             self.opened = Some(found.template.clone());
         }
+        let first = self.draft.key.is_none();
+        let unnamed = first && !at_meta && behind_no_name(&key.name).is_some();
         self.draft.key = Some(key);
         self.take_over(found.draft.unwrap_or(found.template), cx);
+        if unnamed {
+            self.draft.unnamed = true;
+            self.template.name.clear();
+            self.check();
+        }
     }
 
     /// The workspace says this now. What was changed here since then stays.
@@ -350,11 +360,20 @@ impl TemplateForm {
 
     /// What has to be kept, when something has to be and can be.
     fn to_keep(&self) -> Option<(Template, SaveTemplate)> {
-        let template = self.to_send();
+        let template = self.to_be_kept();
         if template.name.is_empty() || template == self.draft.kept {
             return None;
         }
         Some((template.clone(), self.save_as(template)))
+    }
+
+    /// The template under the name that it is kept under until it gets one.
+    fn to_be_kept(&self) -> Template {
+        let mut template = self.to_send();
+        if let Some(key) = self.draft.key.as_ref().filter(|_| template.name.is_empty()) {
+            template.name.clone_from(&key.name);
+        }
+        template
     }
 
     /// The function that saves `template` in place of the draft that is there.
@@ -392,7 +411,7 @@ impl TemplateForm {
     /// Nobody looks at the form any more: what was changed last is kept too, also without a
     /// name or with one that others have.
     pub(super) fn left(&mut self, cx: &mut App) {
-        let mut template = self.to_send();
+        let mut template = self.to_be_kept();
         let kept = template == self.draft.kept;
         let Some(store) = self.frame.store().filter(|_| self.draft.touched && !kept) else {
             return;
@@ -426,6 +445,17 @@ impl TemplateForm {
         })
         .detach();
     }
+}
+
+/// What stands behind [`NO_NAME`] in the name of a template that nobody gave one: nothing, or
+/// its number.
+pub fn behind_no_name(name: &str) -> Option<&str> {
+    let behind = name.strip_prefix(NO_NAME)?;
+    let number = behind.strip_prefix('_').filter(|number| {
+        let digits = number.bytes().all(|byte| byte.is_ascii_digit());
+        digits && !number.is_empty()
+    });
+    number.or_else(|| behind.is_empty().then_some(""))
 }
 
 /// The name with a number behind it, as long as a name may be.
