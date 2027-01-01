@@ -166,18 +166,14 @@ async fn heard(work: &Work, path: &str) -> Result<Heard, Refusal> {
         path: Some(path.to_string()),
         ..FileRef::default()
     };
-    let no = files::wont_work(at, &file.name);
-    let Some(found) = files::given(work, &file) else {
-        return Err(no);
+    let found = files::given(work, &file);
+    let Some(found) = found.filter(|found| found.file.size <= files::MOST_READ) else {
+        return Err(files::wont_work(at, &file.name));
     };
-    let small = found.file.size <= files::MOST_READ;
     let place = found.at;
     let sound = tokio::task::spawn_blocking(move || voice::of(std::fs::read(place).ok()?));
-    let sound = match small {
-        true => sound.await.ok().flatten(),
-        false => None,
-    };
-    let sound = sound.ok_or(no)?;
+    let sound = sound.await.ok().flatten();
+    let sound = sound.ok_or_else(|| Refusal::at(at, "Choose a WAV or OGG file."))?;
     match wrong_greeting(sound.seconds) {
         Some(why) => Err(why),
         None => Ok(Heard(found.file.name, sound)),
