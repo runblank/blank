@@ -20,7 +20,7 @@ pub struct SidePanel {
     title: SharedString,
     close: Close,
     mark: Option<StateMark>,
-    more: Option<SharedString>,
+    more: Vec<SharedString>,
     known: Vec<AnyElement>,
     first: Option<Button>,
     actions: Vec<AnyElement>,
@@ -36,7 +36,7 @@ impl SidePanel {
             title: title.into(),
             close: Rc::new(close),
             mark: None,
-            more: None,
+            more: Vec::new(),
             known: Vec::new(),
             first: None,
             actions: Vec::new(),
@@ -50,9 +50,10 @@ impl SidePanel {
         self
     }
 
-    /// Small quiet words beside how it stands, or under the name.
+    /// Small quiet words beside how it stands, or under the name. More of them stand one after
+    /// the other.
     pub fn more(mut self, words: impl Into<SharedString>) -> Self {
-        self.more = Some(words.into());
+        self.more.push(words.into());
         self
     }
 
@@ -93,14 +94,14 @@ impl RenderOnce for SidePanel {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors;
         let close = self.close;
-        let stands = self.mark.is_some() || self.more.is_some();
+        let stands = self.mark.is_some() || !self.more.is_empty();
         let under = div()
             .flex()
             .items_center()
             .gap(px(8.0))
             .h(px(20.5))
             .children(self.mark)
-            .children(self.more.map(|words| {
+            .children(self.more.into_iter().map(|words| {
                 div()
                     .min_w_0()
                     .truncate()
