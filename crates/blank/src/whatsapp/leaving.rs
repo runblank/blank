@@ -67,7 +67,9 @@ pub(super) fn look(store: &Entity<Store>, cx: &mut App) {
             left.answered = true;
             let refused = left.view.refused(cx);
             let stays = refused.is_some() && left.window.is_some() && left.view.has_words(cx);
-            told.extend(refused.map(|why| about(&left.place.title(), &why)));
+            let what = left.view.called(cx);
+            let what = what.unwrap_or_else(|| left.place.title());
+            told.extend(refused.map(|why| about(&what, &why)));
             if !stays {
                 continue;
             }

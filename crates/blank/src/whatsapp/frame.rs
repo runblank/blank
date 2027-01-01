@@ -75,6 +75,12 @@ pub trait PlaceView: Render + Sized {
         None
     }
 
+    /// The name of what is written here, when somebody gave it one. It stands before the words
+    /// above once the place is closed. Without one the title of the place does.
+    fn called(&self) -> Option<SharedString> {
+        None
+    }
+
     /// Whether somebody wrote something here that is nowhere else, so that they find it here
     /// again when it was refused after the place was closed.
     fn has_words(&self) -> bool {
@@ -103,6 +109,7 @@ pub(super) trait AnyPlace {
     /// What [`Frame::gone`] gives, while the place waits for an answer.
     fn waits(&self, cx: &App) -> Option<Rc<Cell<bool>>>;
     fn refused(&self, cx: &App) -> Option<SharedString>;
+    fn called(&self, cx: &App) -> Option<SharedString>;
     fn has_words(&self, cx: &App) -> bool;
     /// Does `look` after each change of the place.
     fn watch(&self, look: Box<dyn Fn(&mut App)>, cx: &mut App) -> Subscription;
@@ -159,6 +166,11 @@ impl<V: PlaceView> AnyPlace for Entity<V> {
 
     fn refused(&self, cx: &App) -> Option<SharedString> {
         self.read(cx).refused(cx)
+    }
+
+    fn called(&self, cx: &App) -> Option<SharedString> {
+        let called = self.read(cx).called();
+        called.filter(|name| !name.trim().is_empty())
     }
 
     fn has_words(&self, cx: &App) -> bool {

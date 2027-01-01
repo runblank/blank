@@ -317,6 +317,10 @@ impl PlaceView for TemplateForm {
         let wrong = self.mistakes.first().map(|first| first.why.clone().into());
         first_why(&self.refused).or(wrong)
     }
+
+    fn called(&self) -> Option<SharedString> {
+        Some(self.template.name.clone().into())
+    }
 }
 
 impl Render for TemplateForm {

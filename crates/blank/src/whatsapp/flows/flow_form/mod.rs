@@ -313,6 +313,10 @@ impl PlaceView for FlowForm {
         let wrong = self.mistakes.first().map(|first| first.why.clone().into());
         first_why(&self.refused).or(wrong)
     }
+
+    fn called(&self) -> Option<SharedString> {
+        Some(self.flow.name.clone().into())
+    }
 }
 
 impl Render for FlowForm {

@@ -381,7 +381,9 @@ impl CampaignForm {
         }
         self.draft.kept = Some(found.written.save(None));
         self.draft.known = Some(found.written);
-        self.refused.clear();
+        if self.written.save(None) != before.save(None) {
+            self.refused.clear();
+        }
         self.read_reach(cx);
         cx.notify();
     }

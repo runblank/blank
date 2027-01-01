@@ -264,7 +264,11 @@ impl PlaceView for CampaignForm {
     }
 
     fn refused(&self, _cx: &App) -> Option<SharedString> {
-        first_why(&self.refused)
+        first_why(&self.refused).or_else(|| first_why(&self.draft.wrong_name(&self.written.name)))
+    }
+
+    fn called(&self) -> Option<SharedString> {
+        Some(self.written.name.clone().into())
     }
 }
 
