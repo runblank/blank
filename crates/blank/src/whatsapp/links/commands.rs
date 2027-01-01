@@ -136,7 +136,7 @@ impl Render for Commands {
                 .gap(px(6.0))
                 .child(div().flex_none().w(px(NAME_WIDTH)).child(row.name.clone()))
                 .child(div().flex_1().min_w_0().child(row.does.clone()))
-                .child(remove)
+                .child(div().flex_none().ml(px(-8.0)).mr(px(8.0)).child(remove))
         });
         let rows: Vec<_> = rows.collect();
         div()
