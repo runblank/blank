@@ -5,7 +5,7 @@ use blank_db::{WhatsAppBy, WhatsAppFlow};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{FlowStands, Refusal, RemoveFlow, Removed, refusals::business::flow_in_use};
 use reqwest::Method;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{copy, now, there};
 use crate::whatsapp::{
@@ -72,7 +72,7 @@ async fn ask(work: &Work, method: Method, path: &str, id: &str) -> Result<(), Ve
     let no = |why: MetaError| vec![why.refusal()];
     let account = account.ok_or_else(|| no(MetaError::NoKey))?;
     let meta = Meta::of(&work.shared, &account.id).map_err(no)?;
-    let Err(why) = meta.ask(method, path, &Value::Null).await else {
+    let Err(why) = meta.ask(method, path, &json!({})).await else {
         return Ok(());
     };
     match copy::at_meta(&meta, id).await {
