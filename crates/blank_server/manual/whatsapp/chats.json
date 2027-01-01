@@ -1,0 +1,88 @@
+{
+  "send_message": {
+    "does": "Sends one message to one person or one group. It works for 24 hours after they last wrote; after that use send_template. Give text, or add, or both. add holds the one thing that goes with the text, in the same words as the plus menu in a chat. For the same message to many people use save_campaign, not this function in a loop.",
+    "fields": {
+      "to": "Who gets it: the chat's id, a group's id, or a phone number with its country code for somebody who has no chat yet.",
+      "from": "The name of the number it goes out from. Leave it out to answer on the number the chat is on.",
+      "text": "What it says, up to 4,096 characters, or 1,024 when add is used. *bold*, _italic_, ~crossed out~.",
+      "reply_to": "The id of the message this answers, when a chat has several open questions.",
+      "add": "Exactly one of these.",
+      "add.files": "Photos, videos or documents by their full path. Photos up to 5 MB (Blank makes them smaller by itself), videos 16 MB, documents 100 MB.",
+      "add.sticker": "Path of a .webp sticker.",
+      "add.voice": "Path of a sound file. It arrives as a voice message.",
+      "add.buttons": "1 to 3 answers they can tap, up to 20 characters each, all different.",
+      "add.list": "Up to 10 options behind one button.",
+      "add.list.button": "Up to 20 characters.",
+      "add.list.sections": "Sections.",
+      "add.list.sections.title": "Up to 24 characters. Needed when there are 2 sections or more.",
+      "add.list.sections.options": "Options.",
+      "add.list.sections.options.name": "Up to 24 characters.",
+      "add.list.sections.options.note": "Up to 72 characters.",
+      "add.link": "A button that opens a page.",
+      "add.link.label": "Up to 20 characters.",
+      "add.link.address": "Full address, starting with https://.",
+      "add.call_button": "Text of a button that calls you on WhatsApp, up to 20 characters.",
+      "add.cards": "2 to 10 cards, each with a picture and the same kind of button.",
+      "add.location": "A place on the map.",
+      "add.location.name": "Name of the place.",
+      "add.location.address": "Its address.",
+      "add.contact": "Somebody's contact.",
+      "add.contact.name": "Name.",
+      "add.contact.phone": "Phone with country code.",
+      "add.ask_for": "A button that lets them send this with one tap.",
+      "add.flow": "Name of a published flow.",
+      "add.products": "Codes from the catalog. One code sends one product, 2 to 30 send a list, all sends the whole catalog.",
+      "add.cards.picture": "Path of its photo or video.",
+      "add.cards.text": "Up to 160 characters.",
+      "add.cards.label": "Words on its button that opens a page, up to 20 characters. Goes with address.",
+      "add.cards.address": "Full address, starting with https://.",
+      "add.cards.answers": "In place of a link: up to 2 answers they can tap."
+    },
+    "form": ["content"],
+    "example": {"to": "Ella Moore", "text": "Hi Ella, the handles arrive on Tuesday. Shall we come on Wednesday?", "add": {"buttons": ["Wednesday is fine", "Another day"]}},
+    "gives": "The message's id and the state accepted. Accepted only means Meta took it.",
+    "later": "delivered, read or failed, in whatsapp.messages"
+  },
+  "send_template": {
+    "does": "Sends one approved template to one person or group. Use it when they last wrote more than 24 hours ago, or never wrote. Meta charges for each one. A Marketing template doesn't reach people who stopped offers or US numbers. For many people use save_campaign.",
+    "fields": {
+      "to": "Who gets it: the chat's id, a group's id, or a phone number with its country code for somebody who has no chat yet.",
+      "from": "The name of the number it goes out from. Leave it out to answer on the number the chat is on.",
+      "template": "The template's name.",
+      "language": "Only when it exists in several languages.",
+      "values": "One value for each variable, by its number: {\"1\": \"Chris\", \"2\": \"1042\"}. Read them from the records."
+    },
+    "example": {"to": "Chris Miller", "template": "invoice_due", "values": {"1": "Chris", "2": "1042", "3": "₹18,400", "4": "January 5"}},
+    "gives": "Who got it, the message's id, the state accepted, and about what Meta charges.",
+    "later": "delivered, read or failed, in whatsapp.messages"
+  },
+  "send_again": {
+    "does": "Sends one failed message once more, unchanged. Only for an offer that Meta held back, or that didn't get through at the highest price set for it. Any other failed message needs a new message or a template.",
+    "fields": {
+      "message": "Its id in whatsapp.messages."
+    },
+    "example": {"message": "m_2203"},
+    "gives": "The new message's id.",
+    "later": "as send_message"
+  },
+  "mark_message": {
+    "does": "Puts a reaction on a message or takes it off. In a group it can also pin a message. Three can be pinned, and a fourth takes the place of the oldest.",
+    "fields": {
+      "message": "The message's id.",
+      "do": "What to do.",
+      "emoji": "For react.",
+      "days": "For pin: how long."
+    },
+    "example": {"message": "m_2231", "do": "react", "emoji": "👍"},
+    "gives": "Done."
+  },
+  "change_person": {
+    "does": "Blocks somebody, unblocks them, or confirms that it is still the same person after their security code changed. Only a person here can know that, so confirm only when they said so.",
+    "fields": {
+      "chat": "The chat's id.",
+      "do": "What to do."
+    },
+    "example": {"chat": "Owen Shaw", "do": "block"},
+    "gives": "Done."
+  }
+}

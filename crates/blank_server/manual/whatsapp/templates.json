@@ -1,0 +1,91 @@
+{
+  "find_ready_template": {
+    "does": "Searches Meta's library of ready templates: reminders, deliveries, payments, codes, feedback. Look here before you write one. Used unchanged, a ready template needs no review.",
+    "fields": {
+      "words": "What it is for, in English.",
+      "topic": "Only to narrow a long answer."
+    },
+    "example": {"words": "payment reminder"},
+    "gives": "Up to 10 templates with their text and the kind of value each variable takes."
+  },
+  "save_template": {
+    "does": "Makes or changes a template as a draft. Nobody gets it and Meta doesn't see it yet. The same check as on the form runs on everything you give, and the answer names every mistake at once, so fix them all and save again. Saving an approved template edits it: Meta allows that once in 24 hours and reviews it again.",
+    "fields": {
+      "name": "Small letters, numbers and _ only.",
+      "language": "Such as English or Hindi.",
+      "category": "Utility: about something this one person ordered, booked, owes or asked for, with nothing that sells. Marketing: everything else, also a notice to everyone. Authentication: login codes.",
+      "text": "The message, up to 1,024 characters. Variables are {{1}}, {{2}}. It can't start or end with one.",
+      "samples": "A realistic sample for each variable, by number. Meta reads them in review.",
+      "parts": "Only what the message needs.",
+      "parts.header": "Up to 60 characters, at most one variable. Or the path of a picture, video or PDF.",
+      "parts.footer": "Up to 60 characters.",
+      "parts.buttons": "Up to 10.",
+      "parts.buttons.kind": "Kind.",
+      "parts.buttons.text": "Up to 25 characters, 20 for a phone button.",
+      "parts.buttons.value": "The address, phone number, flow or code.",
+      "special": "Only for the special kinds: {\"kind\": \"carousel\" or \"limited-time offer\" or \"booking\" or \"code in app\" or \"catalog\" or \"products\" or \"order details\" or \"order status\", ...}. Save with only the kind and the answer lists its fields.",
+      "ready_template": "Name from find_ready_template to start from."
+    },
+    "form": ["form", "was"],
+    "example": {"name": "visit_reminder", "language": "English", "category": "Utility", "text": "Hi {{1}}, we're coming on {{2}} at {{3}} to measure your kitchen. Does that still suit you?", "samples": {"1": "Ella", "2": "January 5", "3": "10:30 am"}, "parts": {"buttons": [{"kind": "reply", "text": "Yes"}, {"kind": "reply", "text": "Another day"}]}},
+    "gives": "The draft, a list of mistakes (empty when it is ready), and how it looks on a phone."
+  },
+  "submit_template": {
+    "does": "Sends a draft to Meta for review. Meta usually answers within 24 hours. A ready template used unchanged is active at once.",
+    "fields": {
+      "name": "The draft's name.",
+      "language": "Its language."
+    },
+    "example": {"name": "visit_reminder", "language": "English"},
+    "gives": "In review.",
+    "later": "approved, or rejected with Meta's reason, in whatsapp.templates"
+  },
+  "change_template": {
+    "does": "One step on a template that exists: duplicate it, archive it or bring it back, or ask Meta for a review when it moves a template to Marketing. An archived one is deleted after 28 days.",
+    "fields": {
+      "name": "The template's name.",
+      "language": "Its language.",
+      "do": "What to do."
+    },
+    "example": {"name": "visit_reminder", "do": "duplicate"},
+    "gives": "How the template stands now.",
+    "later": "Meta's answer, in whatsapp.templates"
+  },
+  "delete_template": {
+    "does": "Deletes templates for good, up to 100 at a time. The name can't be used again for 30 days. When a template may come back, archive it with change_template instead.",
+    "fields": {
+      "names": "Names."
+    },
+    "example": {"names": ["holi_offer_2025"]},
+    "gives": "Which were deleted."
+  },
+  "compare_templates": {
+    "does": "Puts two templates side by side: read, tapped, blocked, and why. Use it before you choose which one to send again.",
+    "fields": {
+      "first": "Name.",
+      "second": "Name.",
+      "days": "How far back."
+    },
+    "example": {"first": "new_year_kitchen_offer", "second": "january_kitchens", "days": 30},
+    "gives": "The figures for both."
+  },
+  "save_template_group": {
+    "does": "Groups templates so their results are read together, such as all messages of one offer.",
+    "fields": {
+      "name": "Name of the group.",
+      "note": "What it is for.",
+      "templates": "All templates in it. This list replaces the old one."
+    },
+    "form": ["was"],
+    "example": {"name": "New year", "templates": ["new_year_kitchen_offer", "new_year_kitchen_last_days"]},
+    "gives": "The group."
+  },
+  "delete_template_group": {
+    "does": "Deletes a group of templates. Only the group goes: the templates stay.",
+    "fields": {
+      "name": "Name of the group."
+    },
+    "example": {"name": "New year"},
+    "gives": "Deleted."
+  }
+}
