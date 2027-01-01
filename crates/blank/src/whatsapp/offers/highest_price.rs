@@ -5,12 +5,12 @@ use blank_protocol::{
     whatsapp::{Prices, PricesOf, TemplateFound, TemplateOf, TemplateState},
 };
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, SegmentedEvent, TextStyles};
+use blank_ui::{Button, PickList, PickListEvent, SegmentedEvent, TextStyles};
 use blank_whatsapp::{
     HighestPrice as KeptPrice, Refusal, SetOffers, rules::offers::check_prices, stops,
 };
 use gpui::{
-    App, Context, Div, FocusHandle, IntoElement, Render, Subscription, Task, Window, div,
+    App, Context, Div, Entity, FocusHandle, IntoElement, Render, Subscription, Task, Window, div,
     prelude::*, px,
 };
 
@@ -98,12 +98,13 @@ impl HighestPrice {
         let Some(prices) = self.prices.as_ref().filter(|_| self.is_read) else {
             return;
         };
+        let place = (prices.country.as_str(), prices.currency.as_str());
         // An own price begins a tenth over Meta's.
         let first = (prices.meta.saturating_mul(11) + 9) / 10;
         self.fields = Some(PriceFields::new(
             self.was.as_ref(),
             first,
-            &prices.currency,
+            place,
             window,
             cx,
         ));
@@ -123,13 +124,29 @@ impl HighestPrice {
             this.touched(PRICE, filled, *event, cx);
         });
         self.heard = vec![whose, own];
+        for one in &fields.countries {
+            let country = one.country.clone();
+            self.heard
+                .push(cx.subscribe(&one.amount, move |this, amount, event, cx| {
+                    let filled = !amount.read(cx).text(cx).is_empty();
+                    let name = PriceFields::name_of(&country, cx);
+                    this.touched(&name, filled, *event, cx);
+                }));
+            let picked = |this: &mut Self, _, event: &PickListEvent, cx: &mut Context<Self>| {
+                if let (PickListEvent::Picked(_), Some(fields)) = (event, &this.fields) {
+                    fields.offer_free(cx);
+                    this.check(cx);
+                }
+            };
+            self.heard.push(cx.subscribe(&one.country, picked));
+        }
         self.check(cx);
     }
 
     /// The price as the fields have it. `None` is Meta's.
     fn price(&self, cx: &App) -> Option<KeptPrice> {
-        let own = self.fields.as_ref()?.filled(cx)?;
-        kept(own, &self.prices.as_ref()?.currency)
+        let (own, countries) = self.fields.as_ref()?.filled(cx);
+        kept(own?, &countries, &self.prices.as_ref()?.currency)
     }
 
     /// Whether something is missing or wrong in the fields.
@@ -176,10 +193,12 @@ impl Form for HighestPrice {
     }
 
     fn filled(&self, cx: &App) -> SetOffers {
-        let own = self.fields.as_ref().and_then(|fields| fields.filled(cx));
+        let filled = self.fields.as_ref().map(|fields| fields.filled(cx));
+        let (own, other_countries) = filled.unwrap_or_default();
         SetOffers {
             template: self.template.as_ref().map(|key| key.name.clone()),
             highest_price: Some(own.unwrap_or_default()),
+            other_countries,
             ..SetOffers::default()
         }
     }
@@ -206,7 +225,19 @@ impl HighestPrice {
         if !fields.is_mine(cx) {
             return body.child(metas_price(prices, cx));
         }
-        body.child(fields.mine(&self.progress.mistakes))
+        let add = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            if let Some(fields) = &mut this.fields {
+                fields.add_next(window, cx);
+                this.hear(cx);
+            }
+        };
+        let remove = |this: &mut Self, country: &Entity<PickList>, cx: &mut Context<Self>| {
+            if let Some(fields) = &mut this.fields {
+                fields.remove(country, cx);
+                this.hear(cx);
+            }
+        };
+        body.children(fields.mine(&self.progress.mistakes, add, remove, cx))
     }
 
     /// What stands at the bottom: what was refused, or how long a new price takes.
