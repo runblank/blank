@@ -901,6 +901,7 @@ dependencies = [
  "blank_editors",
  "blank_mail",
  "blank_protocol",
+ "blank_whatsapp",
  "ed25519-dalek",
  "futures-util",
  "rand 0.10.5",
