@@ -1,12 +1,9 @@
 //! One ad greeting beside the list: how it is put into an ad, and how it looks there.
 
 use blank_protocol::whatsapp::{AdGreeting, Part, WhatsAppNews};
-use blank_theme::ActiveTheme;
 use blank_ui::{Button, TextStyles, whatsapp::Phone};
 use blank_whatsapp::{Content, LinkKind, RemoveLink};
-use gpui::{
-    App, Context, Div, IntoElement, Render, SharedString, Task, Window, div, prelude::*, px,
-};
+use gpui::{App, Context, IntoElement, Render, SharedString, Task, Window, div, prelude::*, px};
 
 use super::{
     one::{read_one, read_shown_name},
@@ -14,7 +11,7 @@ use super::{
 };
 use crate::whatsapp::{
     Frame, Place, PlaceView,
-    parts::{Notice, NoticeSign, SidePanel, phone},
+    parts::{Notice, NoticeSign, SidePanel, numbered_steps, phone},
     write::send::run,
 };
 
@@ -158,7 +155,10 @@ impl Render for GreetingPanel {
             let notice = Notice::new(why).sign(NoticeSign::Clock).narrow();
             div().mt(px(10.0)).child(notice)
         } else {
-            steps(cx)
+            numbered_steps(&STEPS, cx)
+                .mt(px(14.0))
+                .text_body()
+                .line_height(px(19.0))
         };
         let phone = greeting_phone(
             &self.business,
@@ -170,27 +170,6 @@ impl Render for GreetingPanel {
             .child(stands.flex_none().mx(px(20.0)))
             .child(div().flex_1().min_h_0().py(px(12.0)).child(phone))
     }
-}
-
-/// The steps in Ads Manager, each with its number.
-fn steps(cx: &App) -> Div {
-    let steps = STEPS.iter().zip(1..).map(|(step, number)| {
-        let number = div()
-            .flex_none()
-            .w(px(20.0))
-            .text_color(cx.theme().colors.hint)
-            .child(format!("{number}"));
-        let step = div().flex_1().min_w_0().child(*step);
-        div().flex().child(number).child(step)
-    });
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(9.0))
-        .mt(px(14.0))
-        .text_body()
-        .line_height(px(19.0))
-        .children(steps)
 }
 
 /// What a person sees first who comes from the ad.
