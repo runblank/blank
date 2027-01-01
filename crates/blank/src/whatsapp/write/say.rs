@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, whatsapp::Said};
-use blank_whatsapp::{Refusal, SendMessage, stops};
+use blank_whatsapp::{Content, Refusal, SendMessage, stops};
 use gpui::{
     App, Context, Div, EventEmitter, FocusHandle, FontWeight, IntoElement, Render, Task, Window,
     div, prelude::*, px,
@@ -76,10 +76,25 @@ impl SayDialog {
             let to = to.await;
             this.update(cx, |this, cx| {
                 this.to = to;
-                cx.notify();
+                this.fill_in(cx);
             })
             .ok();
         }));
+    }
+
+    /// Writes what the business says about itself where that is what is mostly sent.
+    fn fill_in(&mut self, cx: &mut Context<Self>) {
+        if let Some(to) = &self.to {
+            let about = &to.business;
+            if let Content::Location(place) = &mut self.written.content
+                && place.name.is_empty()
+                && place.address.is_empty()
+            {
+                place.name = about.name.clone();
+                place.address = about.address.clone();
+            }
+        }
+        self.fill_again(cx);
     }
 
     /// Something in the message changed.
@@ -118,6 +133,20 @@ impl SayDialog {
         }
         self.mark(cx);
         cx.notify();
+    }
+
+    /// Writes the words of the message into its fields again, after something in front of
+    /// them was taken away, and forgets the fields that have no words any more.
+    pub(super) fn fill_again(&mut self, cx: &mut Context<Self>) {
+        let written = &mut self.written;
+        self.fields.retain(|at, field| {
+            let words = written.words(at);
+            if let Some(words) = &words {
+                field.shape.set_text(words, cx);
+            }
+            words.is_some()
+        });
+        self.changed(cx);
     }
 
     /// Whether nothing is missing.
