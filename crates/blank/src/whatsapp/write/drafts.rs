@@ -42,17 +42,20 @@ impl Default for Drafts {
 impl Drafts {
     /// What was being written in `chat`.
     pub fn of(chat: &str, cx: &mut App) -> String {
-        let words = &cx.default_global::<Self>().words;
+        // Only a change may tell the boxes that look at the drafts.
+        if !cx.has_global::<Self>() {
+            cx.set_global(Self::default());
+        }
+        let words = &cx.global::<Self>().words;
         words.get(chat).cloned().unwrap_or_default()
     }
 
     /// Keeps what is being written in `chat`.
     pub fn keep(chat: &str, text: &str, cx: &mut App) {
-        let drafts = cx.default_global::<Self>();
-        let before = drafts.words.get(chat).map_or("", String::as_str);
-        if before == text {
+        if Self::of(chat, cx) == text {
             return;
         }
+        let drafts = cx.default_global::<Self>();
         if text.trim().is_empty() {
             drafts.words.remove(chat);
         } else {

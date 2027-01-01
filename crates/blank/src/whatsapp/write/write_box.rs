@@ -86,6 +86,7 @@ impl WriteBox {
             cx.subscribe(&uploads, Self::uploaded),
             cx.observe(&uploads, |_, _, cx| cx.notify()),
             cx.subscribe(&menu, Self::add),
+            cx.observe_global::<Drafts>(Self::draft_changed),
         ];
         Self {
             frame,
@@ -247,6 +248,17 @@ impl WriteBox {
         if let Some(words) = &self.words {
             let draft = draft.unwrap_or_default();
             words.update(cx, |words, cx| words.set_text(draft, cx));
+        }
+    }
+
+    /// Takes what was written or sent in this chat in another box, such as on a record.
+    fn draft_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.key().filter(|_| self.words.is_some()) else {
+            return;
+        };
+        if Drafts::of(&key, cx).trim() != self.text(cx).trim() {
+            self.show_draft(cx);
+            cx.notify();
         }
     }
 
