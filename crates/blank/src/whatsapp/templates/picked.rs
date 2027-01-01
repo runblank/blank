@@ -1,24 +1,21 @@
 //! What is done with the templates that are picked: archiving them, and deleting them after a
 //! question.
 
-use std::collections::BTreeMap;
-
 use blank_protocol::whatsapp::TemplateState;
 use blank_ui::Button;
-use blank_whatsapp::{ChangeTemplate, DeleteTemplate, Refusal, TemplateAction};
+use blank_whatsapp::{
+    ChangeTemplate, DeleteTemplate, Function, Refusal, TemplateAction, TemplatePicked, stops,
+};
 use gpui::{
-    AnyElement, ClickEvent, Context, KeyDownEvent, MouseDownEvent, Window, div, prelude::*, px,
+    AnyElement, ClickEvent, Context, KeyDownEvent, MouseDownEvent, SharedString, Window, div,
+    prelude::*, px,
 };
 
 use super::{list::TemplateList, rows::state_name};
 use crate::whatsapp::{
-    TemplateKey,
     parts::{FilterValue, Picked, popup_frame, pressed_at},
-    write::send::run,
+    write::send::did_not_work,
 };
-
-/// How many are archived at the same time.
-const AT_ONCE: usize = 8;
 
 impl TemplateList {
     /// Asks before the picked templates are deleted.
@@ -84,43 +81,68 @@ impl TemplateList {
 
     /// Archives what is picked and shows what is archived.
     pub(super) fn archive_picked(&mut self, cx: &mut Context<Self>) {
-        let (Some(picking), Some(store)) = (&mut self.picking, self.frame.store().cloned()) else {
+        let picked = self.all_picked();
+        let Some((first, others)) = picked.split_first() else {
             return;
         };
-        let picked: Vec<TemplateKey> = picking.picked.keys().cloned().collect();
+        let with = ChangeTemplate {
+            name: first.name.clone(),
+            language: Some(first.language.clone()),
+            action: TemplateAction::Archive,
+            others: others.to_vec(),
+        };
+        self.do_with_picked::<ChangeTemplate>(&with, picked, Self::show_archived, cx);
+    }
+
+    fn all_picked(&self) -> Vec<TemplatePicked> {
+        let picking = self.picking.iter();
+        let picked = picking.flat_map(|picking| picking.picked.keys());
+        picked
+            .map(|key| TemplatePicked {
+                name: key.name.clone(),
+                language: key.language.clone(),
+            })
+            .collect()
+    }
+
+    /// Does something with all that are `picked` and ends picking. When something stands in the
+    /// way, nothing was done: it says what, and they stay picked.
+    fn do_with_picked<F: Function>(
+        &mut self,
+        with: &F::With,
+        picked: Vec<TemplatePicked>,
+        then: fn(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) where
+        F::Gives: Send + 'static,
+    {
+        let (Some(picking), Some(store)) = (&mut self.picking, self.frame.store()) else {
+            return;
+        };
+        let Some(asked) = store.read(cx).whatsapp_do::<F>(with, cx) else {
+            return;
+        };
+        self.refused = None;
         picking.doing = Some(cx.spawn(async move |this, cx| {
-            let mut refused = Vec::new();
-            for some in picked.chunks(AT_ONCE) {
-                let archive = |key: &TemplateKey| ChangeTemplate {
-                    name: key.name.clone(),
-                    language: Some(key.language.clone()),
-                    action: TemplateAction::Archive,
-                    others: Vec::new(),
-                };
-                let asked: Vec<_> = cx.update(|cx| {
-                    let asked = some.iter().map(archive);
-                    asked
-                        .map(|with| run::<ChangeTemplate>(&store, &with, cx))
-                        .collect()
-                });
-                for asked in asked {
-                    refused.extend(asked.await);
-                }
-            }
+            let (done, refused) = match asked.await {
+                Ok(done) if done.gave.is_some() => (true, done.refused),
+                Ok(done) if stops(&done.refused) => (false, done.refused),
+                _ => (false, vec![did_not_work()]),
+            };
             this.update(cx, |this, cx| {
-                this.picked_done(refused, cx);
-                this.show_archived(cx);
+                // When it was done, this is what Meta left as it was.
+                this.refused = refused.first().map(|refusal| said(refusal, &picked));
+                if done {
+                    this.stop_picking(cx);
+                    then(this, cx);
+                } else if let Some(picking) = &mut this.picking {
+                    picking.doing = None;
+                }
+                cx.notify();
             })
             .ok();
         }));
         cx.notify();
-    }
-
-    /// Ends picking after something was done, and says what stood in its way.
-    fn picked_done(&mut self, refused: Vec<Refusal>, cx: &mut Context<Self>) {
-        self.stop_picking(cx);
-        let first = refused.into_iter().next();
-        self.refused = first.map(|refusal| refusal.why.into());
     }
 
     fn show_archived(&mut self, cx: &mut Context<Self>) {
@@ -135,36 +157,32 @@ impl TemplateList {
             .update(cx, |filters, cx| filters.pick("state", picked, cx));
     }
 
+    /// Deletes them only in the languages that are picked. The others of a name stay.
     fn delete_picked(&mut self, cx: &mut Context<Self>) {
         self.close_question(cx);
-        let (Some(picking), Some(store)) = (&mut self.picking, self.frame.store()) else {
-            return;
+        let picked = self.all_picked();
+        let with = DeleteTemplate {
+            names: Vec::new(),
+            language: None,
+            picked: picked.clone(),
         };
-        // The other languages of a name stay.
-        let mut by_language: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-        for key in picking.picked.keys() {
-            let names = by_language.entry(&key.language).or_default();
-            names.push(key.name.clone());
-        }
-        let mut asked = Vec::new();
-        for (language, names) in by_language {
-            let with = DeleteTemplate {
-                names,
-                language: Some(language.to_string()),
-                ..DeleteTemplate::default()
-            };
-            asked.push(run::<DeleteTemplate>(store, &with, cx));
-        }
-        picking.doing = Some(cx.spawn(async move |this, cx| {
-            let mut refused = Vec::new();
-            for asked in asked {
-                refused.extend(asked.await);
-            }
-            this.update(cx, |this, cx| {
-                this.picked_done(refused, cx);
-                this.read(false, cx);
-            })
-            .ok();
-        }));
+        let then = |this: &mut Self, cx: &mut Context<Self>| this.read(false, cx);
+        self.do_with_picked::<DeleteTemplate>(&with, picked, then, cx);
+    }
+}
+
+/// What stands in the way, after the name of the template it is about when several are picked.
+fn said(refusal: &Refusal, picked: &[TemplatePicked]) -> SharedString {
+    let about = match refusal.at.as_deref() {
+        Some("name") => Some(0),
+        Some(at) => at.split_once('.').and_then(|(list, place)| {
+            let place: usize = place.parse().ok()?;
+            Some(if list == "others" { place + 1 } else { place })
+        }),
+        None => None,
+    };
+    match about.and_then(|place| picked.get(place)) {
+        Some(about) if picked.len() > 1 => format!("{}: {}", about.name, refusal.why).into(),
+        _ => refusal.why.clone().into(),
     }
 }
