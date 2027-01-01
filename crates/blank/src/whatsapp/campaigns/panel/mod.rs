@@ -1,5 +1,7 @@
 //! One campaign beside the list: how it went, whom it did not reach, and its message.
 
+mod figures;
+
 use std::rc::Rc;
 
 use blank_protocol::{
@@ -25,6 +27,8 @@ pub struct CampaignPanel {
     shown: Option<Shown>,
     /// The names customers see above a chat.
     account: Option<Account>,
+    /// Offers go out only once somebody accepted Meta's terms for them.
+    sends_offers: bool,
     /// The pictures in its message.
     pictures: Pictures,
     reading: Option<Task<()>>,
@@ -49,6 +53,7 @@ impl CampaignPanel {
             campaign,
             shown: None,
             account: None,
+            sends_offers: false,
             pictures: Rc::new(move |file, cx| Files::picture(&files, file, cx)),
             reading: None,
             stale: false,
@@ -107,7 +112,11 @@ impl CampaignPanel {
             this.account = found;
             cx.notify();
         });
-        self.around = account.into_iter().collect();
+        let offers = ask::<call::WhatsAppOffers, _>(&frame, Nothing {}, cx, |this, found, cx| {
+            this.sends_offers = found.terms_accepted_at.is_some();
+            cx.notify();
+        });
+        self.around = [account, offers].into_iter().flatten().collect();
     }
 
     /// The name customers see above the messages of a number.
@@ -161,7 +170,7 @@ impl PlaceView for CampaignPanel {
 
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
         let told = |part| news.parts.contains(&part);
-        if told(Part::Standing) {
+        if told(Part::Offers) || told(Part::Standing) {
             self.read_around(cx);
         }
         if !told(Part::Campaigns) && !told(Part::Templates) {
@@ -185,6 +194,8 @@ impl Render for CampaignPanel {
         };
         let line = &shown.campaign.line;
         let panel = SidePanel::new(line.name.clone(), close).mark(state_mark(line.state));
-        panel.child(self.phone(shown, cx))
+        panel
+            .children(self.figures(shown, cx))
+            .child(self.phone(shown, cx))
     }
 }
