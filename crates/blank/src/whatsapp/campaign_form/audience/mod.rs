@@ -1,6 +1,7 @@
 //! Choosing who gets a campaign.
 
 pub mod filters;
+pub mod people;
 pub mod rows;
 
 use blank_protocol::whatsapp::TemplateOf;

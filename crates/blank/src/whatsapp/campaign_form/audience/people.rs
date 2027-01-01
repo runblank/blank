@@ -1,0 +1,248 @@
+//! The people of one list: searched and in pages.
+
+use std::rc::Rc;
+
+use blank_protocol::{
+    call,
+    whatsapp::{Audience as Reach, AudienceList, AudienceOf, AudiencePerson},
+};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, IntoElement, Render,
+    Subscription, Task, Window, div, prelude::*, px,
+};
+
+use super::{
+    AudienceFor,
+    rows::{cells, table_columns},
+};
+use crate::whatsapp::{
+    Frame,
+    campaign_form::{
+        chosen::{Chosen, Ticks},
+        columns::Columns,
+        people_words::left_out,
+    },
+    parts::{FindEvent, FindField, Pages, PagesEvent, Table, amount::count, ask, list_count},
+};
+
+/// The people of one list, as the window shows them.
+pub struct People {
+    frame: Frame,
+    why: AudienceFor,
+    pub(super) list: AudienceList,
+    pub(super) columns: Rc<Columns>,
+    pub(super) find: Entity<FindField>,
+    pages: Entity<Pages>,
+    pub(super) table: Entity<Table>,
+    /// The people of the page shown, also the ones who can't get it.
+    pub(super) rows: Vec<AudiencePerson>,
+    /// Who gets it, without the rows. Missing until it was read.
+    pub(super) reach: Option<Reach>,
+    /// The page that is being read is shown from its top.
+    from_top: bool,
+    reading: Option<Task<()>>,
+    _heard: Vec<Subscription>,
+}
+
+impl People {
+    pub fn new(
+        list: AudienceList,
+        mut why: AudienceFor,
+        frame: Frame,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let find = cx.new(|cx| FindField::new("Search people", window, cx).width(214.0));
+        let pages = cx.new(|cx| Pages::new(window, cx).right(16.0));
+        let cells_of = cx.weak_entity();
+        let table = cx.new(|cx| {
+            let cells = move |row: usize, _: &mut Window, cx: &mut App| {
+                let people = cells_of.upgrade();
+                people.map_or_else(Vec::new, |people| people.read(cx).cells_of(row, cx))
+            };
+            Table::new(Vec::new(), cells, cx).sides(16.0, 20.0)
+        });
+        let heard = vec![
+            cx.subscribe(&find, |this, _, event, cx| {
+                if *event == FindEvent::Changed {
+                    this.search(cx);
+                }
+            }),
+            cx.subscribe(&pages, |this, _, _: &PagesEvent, cx| this.read(true, cx)),
+        ];
+        let chosen = why.chosen.take().filter(|chosen| chosen.list == list.list);
+        let mut this = Self {
+            frame,
+            why,
+            list: list.clone(),
+            columns: Rc::default(),
+            find,
+            pages,
+            table,
+            rows: Vec::new(),
+            reach: None,
+            from_top: true,
+            reading: None,
+            _heard: heard,
+        };
+        match chosen {
+            Some(chosen) => {
+                this.show_columns(chosen.columns, cx);
+                this.read(true, cx);
+            }
+            None => this.read_list(cx),
+        }
+        this
+    }
+
+    /// Shows the people of another list.
+    pub fn open(&mut self, list: AudienceList, cx: &mut Context<Self>) {
+        if self.list.list == list.list {
+            return;
+        }
+        self.list = list;
+        self.pages.update(cx, |pages, cx| pages.restart(cx));
+        self.read_list(cx);
+        cx.notify();
+    }
+
+    /// Reads the columns of the list and then its people.
+    fn read_list(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = self.frame.store() else {
+            return;
+        };
+        let columns = Columns::read(store, &self.list, cx);
+        self.reading = Some(cx.spawn(async move |this, cx| {
+            let columns = columns.await;
+            this.update(cx, |this, cx| match columns {
+                Some(columns) => {
+                    this.show_columns(Rc::new(columns), cx);
+                    this.read(true, cx);
+                }
+                None => tracing::warn!("the columns of a list could not be read"),
+            })
+            .ok();
+        }));
+    }
+
+    /// The table follows the columns of the list. The rows come later.
+    fn show_columns(&mut self, columns: Rc<Columns>, cx: &mut Context<Self>) {
+        self.rows.clear();
+        self.reach = None;
+        let titles = table_columns(&columns);
+        self.table.update(cx, |table, cx| {
+            table.set_columns(titles, cx);
+            table.forget_rows(cx);
+        });
+        self.columns = columns;
+    }
+
+    fn search(&mut self, cx: &mut Context<Self>) {
+        self.pages.update(cx, |pages, cx| pages.restart(cx));
+        self.read(true, cx);
+    }
+
+    /// Reads the page shown, and who gets it by now.
+    pub(super) fn read(&mut self, from_top: bool, cx: &mut Context<Self>) {
+        self.from_top |= from_top;
+        let words = self.find.read(cx).words(cx).to_string();
+        let page = self.pages.read(cx);
+        let page = (page.offset(), page.limit());
+        let chosen = self.now();
+        let asked = AudienceOf {
+            all_keys: !words.is_empty(),
+            search: Some(words).filter(|words| !words.is_empty()),
+            everybody: true,
+            ..chosen.asked(&self.why.number, self.why.template.clone(), page)
+        };
+        self.reading = ask::<call::WhatsAppAudience, _>(&self.frame, asked, cx, Self::came);
+    }
+
+    fn came(&mut self, mut reach: Reach, cx: &mut Context<Self>) {
+        self.reading = None;
+        let (pages, total) = (&self.pages, reach.people.total);
+        if pages.update(cx, |pages, cx| pages.set_total(total, cx)) {
+            return self.read(true, cx);
+        }
+        self.rows = std::mem::take(&mut reach.people.rows);
+        self.reach = Some(reach);
+        let (rows, from_top) = (self.rows.len(), std::mem::take(&mut self.from_top));
+        self.table
+            .update(cx, |table, cx| table.set_rows(rows, None, from_top, cx));
+        cx.notify();
+    }
+
+    /// The people as they are chosen now.
+    fn now(&self) -> Chosen {
+        Chosen {
+            list: self.list.list.clone(),
+            name: self.list.name.clone().into(),
+            columns: self.columns.clone(),
+            narrowed: Vec::new(),
+            ticks: Ticks::default(),
+            from: None,
+        }
+    }
+
+    /// The people to take, when there is somebody.
+    pub fn chosen(&self) -> Option<Chosen> {
+        let (number, _) = self.summary()?;
+        (number > 0).then(|| self.now())
+    }
+
+    /// How many get it, and why others don't.
+    pub fn summary(&self) -> Option<(u64, Option<String>)> {
+        let reach = self.reach.as_ref()?;
+        Some((reach.gets_it, left_out(&reach.left_out)))
+    }
+}
+
+impl People {
+    fn cells_of(&self, row: usize, cx: &App) -> Vec<AnyElement> {
+        let search = self.find.read(cx).words(cx);
+        let row = self.rows.get(row);
+        row.map_or_else(Vec::new, |row| cells(row, &self.columns, search, cx))
+    }
+
+    /// The line over the people: the search field, and how many are found.
+    fn bar(&self, cx: &App) -> Div {
+        // The line with the pages says it too.
+        let pages = self.pages.read(cx).is_shown();
+        let found = self.reach.as_ref().filter(|_| !pages);
+        let found = found.map(|reach| {
+            let (total, all) = (count(reach.people.total), count(reach.people.all));
+            list_count(format!("{total} of {all}"), cx)
+        });
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.0))
+            .h(px(52.0))
+            .pl(px(16.0))
+            .pr(px(20.0))
+            .child(self.find.clone())
+            .children(found)
+    }
+}
+
+impl Focusable for People {
+    /// The search field holds the keys at first.
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.find.focus_handle(cx)
+    }
+}
+
+impl Render for People {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(self.bar(cx))
+            .child(self.table.clone())
+            .child(self.pages.clone())
+    }
+}
