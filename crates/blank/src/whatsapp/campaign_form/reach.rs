@@ -9,7 +9,13 @@ use blank_ui::{Button, icons};
 use gpui::{Context, Div, FontWeight, IntoElement, Task, div, prelude::*, px};
 
 use super::{CampaignForm, values::message_for};
-use crate::whatsapp::parts::{amount::count, ask, phone, phone_side_over, sent_phone};
+use crate::{
+    cloud_time::full_date_text,
+    whatsapp::parts::{
+        Notice, NoticeSign, When, amount::count, ask, month::days_after, phone, phone_side_over,
+        sent_phone,
+    },
+};
 
 /// How many people are read at once for the phone.
 const PART: u64 = 20;
@@ -118,6 +124,27 @@ impl CampaignForm {
         self.reached.show();
         self.read_reach(cx);
         cx.notify();
+    }
+
+    /// What is said when more people get it than can be written to today.
+    pub(super) fn days_notice(&self, cx: &Context<Self>) -> Option<Notice> {
+        let reach = self.reached.now().filter(|_| !self.goes_out.later)?;
+        let (today, after) = reach.days.split_first()?;
+        let most = self.number(cx)?.people_a_day?;
+        let rest: u64 = after.iter().sum();
+        let days = after.len();
+        let last = days_after(When::now().day(), i64::try_from(days).unwrap_or(1));
+        // The month and the day stay on one line.
+        let last = full_date_text(last).replacen(' ', "\u{a0}", 1);
+        let until = if days > 1 { "by" } else { "on" };
+        let words = format!(
+            "Meta lets you write to {} people a day across all your numbers. {} messages go out \
+             today and the other {} {until} {last}.",
+            count(most.into()),
+            count(*today),
+            count(rest),
+        );
+        Some(Notice::new(words).sign(NoticeSign::Clock))
     }
 
     /// The phone with the message of one person, and the way to the next one.

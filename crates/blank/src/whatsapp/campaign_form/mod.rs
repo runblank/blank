@@ -2,6 +2,7 @@
 
 mod about;
 pub mod audience;
+mod cards;
 pub mod chosen;
 pub mod columns;
 mod moment;
@@ -19,7 +20,7 @@ use blank_protocol::{
     whatsapp::{Number, Part, WhatsAppNews},
 };
 use gpui::{
-    App, Context, Entity, IntoElement, Render, Subscription, Task, Window, div, prelude::*,
+    App, Context, Div, Entity, IntoElement, Render, Subscription, Task, Window, div, prelude::*, px,
 };
 
 use self::{
@@ -31,7 +32,7 @@ use self::{
 use crate::whatsapp::{
     CampaignStart, Frame, PlaceView,
     chats::files::Files,
-    parts::{Pictures, ask, form_page},
+    parts::{FormCell, Pictures, ask, form_page, form_section},
     template_form::beside::business_name,
 };
 
@@ -52,6 +53,8 @@ pub struct CampaignForm {
     /// The fields need a window, so they are made when they are first drawn.
     about: Option<AboutFields>,
     when: Option<WhenFields>,
+    /// Hears what is chosen in the window that is open.
+    choosing: Option<Subscription>,
     _heard: Vec<Subscription>,
 }
 
@@ -76,6 +79,7 @@ impl CampaignForm {
             files,
             about: None,
             when: None,
+            choosing: None,
             _heard: heard,
         };
         this.read_business(cx);
@@ -103,6 +107,15 @@ impl CampaignForm {
     fn pictures(&self) -> Pictures {
         let files = self.files.clone();
         Rc::new(move |file, cx| Files::picture(&files, file, cx))
+    }
+
+    /// The section with the audience.
+    fn what_and_who(&self, cx: &mut Context<Self>) -> Div {
+        let days = self.days_notice(cx);
+        let days = days.map(|notice| div().mt(px(8.0)).child(notice));
+        let audience = FormCell::new("Audience").columns(4);
+        let audience = audience.child(self.audience_card(cx)).children(days);
+        form_section(false, cx).gap_y(px(16.0)).child(audience)
     }
 }
 
@@ -149,12 +162,13 @@ impl Render for CampaignForm {
             self.read_reach(cx);
         }
         let about = self.about(window, cx);
+        let middle = self.what_and_who(cx);
         let when = self.when(window, cx);
         div()
             .flex()
             .flex_1()
             .min_h_0()
-            .child(form_page().child(about).child(when))
+            .child(form_page().child(about).child(middle).child(when))
             .child(self.phone(cx))
     }
 }

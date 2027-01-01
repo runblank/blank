@@ -1,7 +1,8 @@
 //! What a campaign is called, and from which number it goes out.
 
+use blank_protocol::whatsapp::Number;
 use blank_ui::{PickChoice, PickList, PickListEvent, PickListSize};
-use gpui::{Context, Div, Entity, Subscription, Window, prelude::*};
+use gpui::{App, Context, Div, Entity, Subscription, Window, prelude::*};
 
 use super::{CampaignForm, numbers};
 use crate::whatsapp::parts::{FormCell, FormFieldEvent, FormText, form_section};
@@ -48,6 +49,12 @@ impl AboutFields {
 }
 
 impl CampaignForm {
+    /// The number it goes out from.
+    pub(super) fn number<'a>(&self, cx: &'a App) -> Option<&'a Number> {
+        let mut numbers = numbers(&self.frame, cx).iter();
+        numbers.find(|number| number.name == self.written.from)
+    }
+
     pub(super) fn about(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let offered: Vec<String> = numbers(&self.frame, cx)
             .iter()
