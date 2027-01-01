@@ -254,7 +254,7 @@ fn phone_band(phone: impl IntoElement, cx: &App) -> Div {
         .flex_none()
         .w(px(PHONE_BAND))
         .h_full()
-        .py(px(12.0))
+        .py(px(14.0))
         .overflow_hidden()
         .border_l_1()
         .border_color(colors.line)
