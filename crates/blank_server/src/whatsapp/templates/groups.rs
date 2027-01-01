@@ -3,7 +3,7 @@
 use blank_db::{WhatsAppBy, WhatsAppInGroup, WhatsAppTemplate, WhatsAppTemplateGroup};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
-    DeleteTemplateGroup, Done, Refusal, SaveTemplateGroup, TemplateGroup,
+    DeleteTemplateGroup, Done, Refusal, SaveTemplateGroup, TemplateGroup, refusals::none_named,
     rules::template::check_group,
 };
 use serde_json::json;
@@ -22,9 +22,8 @@ async fn groups(work: &Work) -> Result<Vec<Group>, Vec<Refusal>> {
     groups.await.map_err(broke)
 }
 
-fn none_named(name: &str) -> Vec<Refusal> {
-    let why = format!("There is no group named {name}.");
-    vec![Refusal::at("name", why)]
+fn no_group() -> Vec<Refusal> {
+    vec![none_named("name", "group")]
 }
 
 pub(in crate::whatsapp) async fn save_template_group(
@@ -43,7 +42,7 @@ pub(in crate::whatsapp) async fn save_template_group(
     let was = match (&with.was, work.by) {
         (Some(was), _) => {
             let was = groups.iter().find(|(group, _)| group.name == *was);
-            Some(was.ok_or_else(|| none_named(with.was.as_deref().unwrap_or_default()))?)
+            Some(was.ok_or_else(no_group)?)
         }
         (None, By::Agent { .. }) => same,
         (None, By::Hand) => None,
@@ -123,7 +122,7 @@ pub(in crate::whatsapp) async fn delete_template_group(
     let name = with.name.trim();
     let groups = groups(work).await?;
     let found = groups.into_iter().find(|(group, _)| group.name == name);
-    let (group, rows) = found.ok_or_else(|| none_named(name))?;
+    let (group, rows) = found.ok_or_else(no_group)?;
     if step == Step::Check {
         return Ok((Came::Would(json!(Done {})), Vec::new()));
     }

@@ -5,7 +5,7 @@ use blank_db::{WhatsAppBy, WhatsAppLink, WhatsAppLinks, WhatsAppNumber};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
     Done, LinkKind, LinkOpens, Refusal, RemoveLink, SaveLink, digits,
-    refusals::chats::calls_on_the_phone,
+    refusals::{chats::calls_on_the_phone, none_named},
     rules::links::{MOST_LINKS, check_link, too_many_links},
 };
 use reqwest::Method;
@@ -167,7 +167,7 @@ pub(in crate::whatsapp) async fn remove_link(
         LinkKind::AdGreeting => (WhatsAppLinks::AdGreetings, "ad greeting"),
     };
     let Some(row) = named(work, by, of, name).await? else {
-        let no = Refusal::at("name", format!("There is no {what} {name}."));
+        let no = none_named("name", what);
         let signup = named(work, by, WhatsAppLinks::SignUp, name).await?;
         return Err(vec![match signup {
             Some(_) => no.next("turn a sign-up link off with save_signup_link"),

@@ -6,7 +6,7 @@ use blank_core::Filter;
 use blank_db::WhatsAppListColumns;
 use blank_whatsapp::{
     CampaignAudience, Keeps, Refusal, Template, ValueFrom,
-    refusals::campaigns::no_list_with_phones,
+    refusals::{campaigns::no_list_with_phones, one_of},
     rules::values::{Takes, slots},
 };
 use serde_json::Value;
@@ -21,10 +21,7 @@ pub(super) fn list<'l>(
         .find(|list| list.id == named || list.name == named);
     found.ok_or_else(|| match lists {
         [] => no_list_with_phones(),
-        lists => {
-            let names: Vec<&str> = lists.iter().map(|list| list.name.as_str()).collect();
-            Refusal::at("audience", format!("list is one of {}.", names.join(", ")))
-        }
+        lists => one_of("audience", lists.iter().map(|list| &list.name)),
     })
 }
 

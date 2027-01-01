@@ -2,7 +2,7 @@
 //! of the answers.
 
 use blank_db::{WhatsAppAnswerList, WhatsAppBy, WhatsAppFlow};
-use blank_whatsapp::{Flow, FlowScreen, Refusal};
+use blank_whatsapp::{Flow, FlowScreen, Refusal, refusals::none_named};
 use serde::Deserialize;
 
 use super::{
@@ -117,11 +117,11 @@ async fn named(
 /// The flow that a function means.
 async fn there(work: &Work, name: &str) -> Result<WhatsAppFlow, Vec<Refusal>> {
     let row = named(work, WhatsAppBy::Person, name.trim()).await?;
-    row.ok_or_else(|| vec![no_flow(name)])
+    row.ok_or_else(|| vec![no_flow()])
 }
 
-fn no_flow(name: &str) -> Refusal {
-    Refusal::at("name", format!("There is no flow {name}."))
+fn no_flow() -> Refusal {
+    none_named("name", "flow")
 }
 
 fn now() -> i64 {

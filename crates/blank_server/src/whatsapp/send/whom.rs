@@ -4,7 +4,7 @@ use blank_core::Filter;
 use blank_db::{
     Database, WhatsAppBy, WhatsAppChat, WhatsAppChats, WhatsAppFind, WhatsAppGroup, WhatsAppNumber,
 };
-use blank_whatsapp::{Refusal, digits, rules::address::is_phone};
+use blank_whatsapp::{Refusal, digits, refusals::one_of, rules::address::is_phone};
 
 use crate::whatsapp::functions::{Work, broke};
 
@@ -178,6 +178,5 @@ pub(super) fn no_chat(at: &str) -> Refusal {
 }
 
 pub(in crate::whatsapp) fn which_number(numbers: &[WhatsAppNumber]) -> Refusal {
-    let names: Vec<&str> = numbers.iter().map(|number| number.name.as_str()).collect();
-    Refusal::at("from", format!("from is one of {}.", names.join(", ")))
+    one_of("from", numbers.iter().map(|number| &number.name))
 }

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use blank_db::{Database, NewProposal, Proposal, ProposalStatus, WhatsAppBy, WhatsAppNumber};
 use blank_protocol::Notice;
-use blank_whatsapp::{AskPerson, AskedPerson, PersonStep, Refusal, rules};
+use blank_whatsapp::{AskPerson, AskedPerson, PersonStep, Refusal, refusals::none_named, rules};
 use serde_json::{Value, json};
 
 use super::functions::{Answer, By, Came, Step, Work, broke, nothing_stops};
@@ -28,7 +28,7 @@ pub(super) async fn ask_person(work: &Work, with: AskPerson, step: Step) -> Answ
             .db
             .whatsapp_row::<WhatsAppNumber>(WhatsAppBy::Person, &[name]);
         if number.await.map_err(broke)?.is_none() {
-            wrong.push(Refusal::at("about", format!("There is no number {name}.")));
+            wrong.push(none_named("about", "number"));
         }
     }
     let warned = nothing_stops(wrong)?;

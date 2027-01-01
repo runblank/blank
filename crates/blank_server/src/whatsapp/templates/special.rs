@@ -4,6 +4,7 @@
 use blank_whatsapp::{
     Booking, ButtonKind, Carousel, CarouselCard, Category, CodeApp, CodeApps, CodeText, Field,
     LimitedOffer, PartButton, ProductCarousel, Refusal, Shape, Template, TemplateKind,
+    refusals::one_of,
     rules::{files::Attached, message::card_not_finished},
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -151,8 +152,7 @@ pub(super) fn special_kind(template: &mut Template, mut given: Map<String, Value
             Category::Authentication,
         ];
         let other = others.iter().find(|other| kinds(**other).contains(&kind));
-        let why = format!("special.kind can be: {}.", kinds(category).join(", "));
-        let why = Refusal::at("special", why);
+        let why = one_of("special.kind", kinds(category));
         return vec![match other {
             Some(other) => why.next(format!("category {} for {kind}", other.name())),
             None => why,
@@ -209,7 +209,7 @@ pub(super) fn special_kind(template: &mut Template, mut given: Map<String, Value
 /// Reads the fields of a kind. Without any the answer lists them, as a note when none is needed.
 fn read<T: DeserializeOwned>(given: Map<String, Value>) -> Result<(T, Option<Refusal>), Refusal> {
     let shape = Shape::of::<T>(&[]);
-    let takes = format!("special takes: {}.", named(shape.fields()));
+    let takes = format!("This kind takes: {}.", named(shape.fields()));
     let only_kind = given.is_empty() && !shape.fields().is_empty();
     if only_kind && shape.fields().iter().any(|field| field.needed) {
         return Err(Refusal::at("special", takes));

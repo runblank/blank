@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use blank_whatsapp::{
     Category, FileRef, Header, Refusal, SampleFile, SaveTemplate, Template, TemplateKind,
     VariableKind, language_called, language_code,
+    refusals::none_named,
     rules::{
         files::Attached,
         template::{login_text, settle},
@@ -127,9 +128,8 @@ impl Written {
         let ready = match library::named(work, &name, &self.template.language).await {
             Ok(Some(ready)) => ready,
             Ok(None) => {
-                let why = format!("There is no ready template named {name}.");
-                let why = Refusal::at("ready_template", why).next("find_ready_template");
-                return self.wrong.push(why);
+                let why = none_named("ready_template", "ready template");
+                return self.wrong.push(why.next("find_ready_template"));
             }
             Err(why) => return self.wrong.extend(why),
         };

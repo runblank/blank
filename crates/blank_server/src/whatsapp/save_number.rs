@@ -8,7 +8,8 @@ use blank_db::{WhatsAppBy, WhatsAppNumber};
 use blank_protocol::whatsapp::{Part, Profile};
 use blank_whatsapp::{
     FileRef, Header, PersonStep, ProfileAtMeta, Refusal, SaveNumber, SetProfile,
-    business_categories, refusals,
+    business_categories,
+    refusals::{name_taken, none_named, numbers::profile_on_the_phone, one_of},
     rules::{files::FileRule, numbers::check_profile},
 };
 use reqwest::Method;
@@ -25,8 +26,7 @@ pub(super) async fn save_number(work: &Work, with: SaveNumber, step: Step) -> An
     let by = WhatsAppBy::Person;
     let found = work.db.whatsapp_row::<WhatsAppNumber>(by, &[&with.number]);
     let Some(number) = found.await.map_err(broke)? else {
-        let why = format!("There is no number {}.", with.number);
-        return Err(vec![Refusal::at("number", why)]);
+        return Err(vec![none_named("number", "number")]);
     };
     let known = profile::known(&number);
     let folder = work.shared.folder();
@@ -45,7 +45,7 @@ pub(super) async fn save_number(work: &Work, with: SaveNumber, step: Step) -> An
         } else if taken.await.map_err(broke)?.is_some() {
             wrong.push(Refusal {
                 at: Some("new_name".to_string()),
-                ..refusals::name_taken("a number")
+                ..name_taken("a number")
             });
         }
     }
@@ -54,7 +54,7 @@ pub(super) async fn save_number(work: &Work, with: SaveNumber, step: Step) -> An
         .as_ref()
         .map(|set| merged(&known, &number, set));
     match &will_be {
-        Some(_) if number.on_phone => wrong.push(refusals::numbers::profile_on_the_phone()),
+        Some(_) if number.on_phone => wrong.push(profile_on_the_phone()),
         Some(will_be) => {
             wrong.extend(check_profile(will_be));
             wrong.extend(check_category(&known, will_be));
@@ -250,9 +250,9 @@ fn check_category(known: &Profile, will_be: &SetProfile) -> Option<Refusal> {
     let category = will_be.category.as_deref().unwrap_or_default();
     let fits = category == known.category || business_categories().any(|name| name == category);
     (!fits).then(|| {
+        // Some of them have a comma in their name.
         let names: Vec<&str> = business_categories().collect();
-        let why = format!("There is no category {category}.");
-        Refusal::at("profile.category", why).next(format!("one of: {}", names.join("; ")))
+        one_of("profile.category", [names.join("; ")])
     })
 }
 

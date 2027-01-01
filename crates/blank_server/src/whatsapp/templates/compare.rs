@@ -3,7 +3,8 @@
 use blank_db::WhatsAppTemplate;
 use blank_whatsapp::{
     BlockedBy, COMPARED_DAYS, CompareTemplates, Compared, ComparedAtMeta, FEWEST_COMPARED, Refusal,
-    TemplateFigures, refusals::templates::too_few_sent,
+    TemplateFigures,
+    refusals::{one_of, templates::too_few_sent},
 };
 use reqwest::Method;
 use serde_json::json;
@@ -23,8 +24,7 @@ pub(in crate::whatsapp) async fn compare_templates(
 ) -> Answer<CompareTemplates> {
     let mut wrong = Vec::new();
     if !COMPARED_DAYS.contains(&with.days) {
-        let days = COMPARED_DAYS.map(|days| days.to_string()).join(", ");
-        wrong.push(Refusal::at("days", format!("days is one of {days}.")));
+        wrong.push(one_of("days", COMPARED_DAYS));
     }
     let mut rows = Vec::new();
     for (place, (at, name)) in [("first", &with.first), ("second", &with.second)]
@@ -43,10 +43,8 @@ pub(in crate::whatsapp) async fn compare_templates(
     let same = matches!(&rows[..], [first, second]
         if (&first.name, &first.language) == (&second.name, &second.language));
     if same {
-        wrong.push(Refusal::at(
-            "second",
-            "second is the same template as first.",
-        ));
+        let why = "Choose two different templates.";
+        wrong.push(Refusal::at("second", why));
     }
     nothing_stops(wrong)?;
     let Ok([first, second]) = <[WhatsAppTemplate; 2]>::try_from(rows) else {

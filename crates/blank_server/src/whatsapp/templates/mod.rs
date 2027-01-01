@@ -2,7 +2,10 @@
 //! does with them.
 
 use blank_db::{WhatsAppBy, WhatsAppTemplate};
-use blank_whatsapp::{Refusal, Stands, TemplatePicked, refusals::templates::in_use};
+use blank_whatsapp::{
+    Refusal, Stands, TemplatePicked,
+    refusals::{none_named, one_of, templates::in_use},
+};
 
 use super::functions::{Work, broke};
 
@@ -70,7 +73,7 @@ async fn picked(
         let at = format!("{at}.{place}");
         match found.iter().position(is) {
             Some(here) => rows.push((at, found.swap_remove(here))),
-            None => wrong.push(Refusal::at(at, no_template(&pick.name))),
+            None => wrong.push(none_named(&at, "template")),
         }
     }
     if wrong.is_empty() {
@@ -97,10 +100,6 @@ impl ToCome {
     }
 }
 
-fn no_template(name: &str) -> String {
-    format!("There is no template named {name}.")
-}
-
 /// The template with this name in every language it is in, or only in this one.
 async fn named(
     work: &Work,
@@ -110,13 +109,12 @@ async fn named(
     let named = work.db.whatsapp_templates_named(WhatsAppBy::Person, name);
     let mut rows = named.await.map_err(broke)?;
     if rows.is_empty() {
-        return Err(vec![Refusal::at("name", no_template(name))]);
+        return Err(vec![none_named("name", "template")]);
     }
     let languages: Vec<String> = rows.iter().map(|row| row.language.clone()).collect();
     rows.retain(|row| language.is_none_or(|language| row.language == language));
     if rows.is_empty() {
-        let why = format!("language is one of {}.", languages.join(", "));
-        return Err(vec![Refusal::at("language", why)]);
+        return Err(vec![one_of("language", languages)]);
     }
     Ok(rows)
 }

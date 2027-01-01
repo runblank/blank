@@ -6,7 +6,10 @@ use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
     AskPerson, Category, ChangeTemplate, PersonStep, Refusal, Stands, TemplateAction,
     TemplatePicked, TemplateState,
-    refusals::templates::{MOST_AT_ONCE, too_many_at_once},
+    refusals::{
+        name_taken, one_of,
+        templates::{MOST_AT_ONCE, too_many_at_once},
+    },
     rules::template::LONGEST_NAME,
 };
 use reqwest::Method;
@@ -29,7 +32,7 @@ pub(in crate::whatsapp) async fn change_template(
     with: ChangeTemplate,
     step: Step,
 ) -> Answer<ChangeTemplate> {
-    let row = one_of(work, &with.name, with.language.as_deref()).await?;
+    let row = only(work, &with.name, with.language.as_deref()).await?;
     let now = Now::of(work).await?;
     match with.action {
         TemplateAction::Duplicate => duplicate(work, now, &row, step).await,
@@ -56,7 +59,7 @@ pub(in crate::whatsapp) async fn change_template(
 }
 
 /// The template with this name, when it is clear which language is meant.
-async fn one_of(
+async fn only(
     work: &Work,
     name: &str,
     language: Option<&str>,
@@ -65,10 +68,8 @@ async fn one_of(
     match (rows.pop(), rows.is_empty()) {
         (Some(row), true) => Ok(row),
         (row, _) => {
-            let languages = rows.iter().chain(&row).map(|row| row.language.as_str());
-            let languages: Vec<&str> = languages.collect();
-            let why = format!("language is one of {}.", languages.join(", "));
-            Err(vec![Refusal::at("language", why)])
+            let languages = rows.iter().chain(&row).map(|row| &row.language);
+            Err(vec![one_of("language", languages)])
         }
     }
 }
@@ -124,7 +125,7 @@ async fn free_name(work: &Work, now: &Now, of: &WhatsAppTemplate) -> Result<Stri
             return Ok(name);
         }
     }
-    Err(vec![blank_whatsapp::refusals::name_taken("a template")])
+    Err(vec![name_taken("a template")])
 }
 
 /// A template with the place in the call that names it.

@@ -4,7 +4,8 @@ use blank_core::Filter;
 use blank_db::{WhatsAppFind, WhatsAppMember, WhatsAppTemplate};
 use blank_whatsapp::{
     Charge, Content, Money, Refusal, SendTemplate, SentTemplateTo, Template, TemplateKind,
-    refusals::chats, rules::address::is_us_phone,
+    refusals::{chats, none_named, one_of},
+    rules::address::is_us_phone,
 };
 use serde_json::{Value, json};
 
@@ -99,16 +100,14 @@ pub(in crate::whatsapp) async fn find(
     let found = work.db.whatsapp_list::<WhatsAppTemplate>((), find).await;
     let mut rows = found.map_err(broke)?.rows;
     if rows.is_empty() {
-        let why = "There is no template with this name.";
-        return Err(vec![Refusal::at("template", why).next(ANOTHER)]);
+        return Err(vec![none_named("template", "template").next(ANOTHER)]);
     }
     let languages: Vec<String> = rows.iter().map(|row| row.language.clone()).collect();
     if let Some(language) = language {
         rows.retain(|row| row.language == language);
     }
     let (Some(row), true) = (rows.pop(), rows.is_empty()) else {
-        let why = format!("language is one of {}.", languages.join(", "));
-        return Err(vec![Refusal::at("language", why)]);
+        return Err(vec![one_of("language", languages)]);
     };
     let template = serde_json::from_value(Value::Object(row.content.0.clone()));
     let template = template.map_err(|error| broke(error.into()))?;

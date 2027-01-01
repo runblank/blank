@@ -2,7 +2,7 @@
 //! greetings for ads, and links where people sign up for offers.
 
 use blank_db::{WhatsAppAccount, WhatsAppBy, WhatsAppLink, WhatsAppLinks, WhatsAppNumber};
-use blank_whatsapp::Refusal;
+use blank_whatsapp::{Refusal, refusals::none_named};
 
 use super::{
     functions::{By, Work, broke, not_allowed},
@@ -42,8 +42,8 @@ impl Found {
             Some(changed) => named(work, WhatsAppBy::Person, of, changed).await?,
             None => None,
         };
-        if let (Some(was), None) = (was, &row) {
-            return Err(vec![Refusal::new(format!("There is no link {was}."))]);
+        if was.is_some() && row.is_none() {
+            return Err(vec![none_named("name", "link")]);
         }
         let there = named(work, WhatsAppBy::Blank, of, name).await?;
         let same = |there: &WhatsAppLink| row.as_ref().is_some_and(|row| row.place == there.place);
@@ -65,10 +65,8 @@ async fn named(
 /// The number with this name, as the person sees it.
 pub(super) async fn number(work: &Work, name: &str) -> Result<WhatsAppNumber, Vec<Refusal>> {
     let found = work.db.whatsapp_row(WhatsAppBy::Person, &[name]);
-    found.await.map_err(broke)?.ok_or_else(|| {
-        let why = format!("There is no number {name}.");
-        vec![Refusal::at("number", why)]
-    })
+    let found = found.await.map_err(broke)?;
+    found.ok_or_else(|| vec![none_named("number", "number")])
 }
 
 /// The account that the links belong to at Meta.

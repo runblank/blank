@@ -25,6 +25,17 @@ pub fn name_taken(what: &str) -> Refusal {
     Refusal::at("name", format!("You already have {what} with this name.")).next("another name")
 }
 
+/// Nothing has this name. What it would be: `link`.
+pub fn none_named(at: &str, what: &str) -> Refusal {
+    Refusal::at(at, format!("There is no {what} with this name."))
+}
+
+/// Something else was named than what is offered.
+pub fn one_of<T: ToString>(at: &str, offered: impl IntoIterator<Item = T>) -> Refusal {
+    let offered: Vec<String> = offered.into_iter().map(|one| one.to_string()).collect();
+    Refusal::at(at, format!("Choose one of these: {}.", offered.join(", ")))
+}
+
 /// Mistakes keep a draft from going out.
 pub fn to_fix(mistakes: usize, save_with: &str) -> Refusal {
     let why = format!("{} to fix", thousands(mistakes as u64));

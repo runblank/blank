@@ -34,8 +34,8 @@ pub(in crate::whatsapp) async fn save_flow(
         Some(name) => named(work, WhatsAppBy::Person, name).await?,
         None => None,
     };
-    if let (Some(was), None) = (&was, &before) {
-        return Err(vec![no_flow(was)]);
+    if was.is_some() && before.is_none() {
+        return Err(vec![no_flow()]);
     }
     if let Some(row) = before.as_ref().filter(|row| !can_change(row)) {
         let why = wont_work("name", &row.name).next("another name");

@@ -7,7 +7,8 @@ use std::{sync::Arc, time::Duration};
 use blank_db::{WhatsAppBy, WhatsAppNumber};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
-    Clock, Refusal, SetStorage, country_code, country_name, refusals::numbers::on_a_phone,
+    Clock, SetStorage, country_code, country_name,
+    refusals::{numbers::on_a_phone, one_of},
 };
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -98,8 +99,7 @@ pub(in crate::whatsapp) async fn set_storage(
     if place.is_none() {
         let countries = COUNTRIES.map(|code| name(Some(code)));
         let names = [&[META_DECIDES, ONE_HOUR][..], &countries].concat();
-        let why = format!("keep_in is one of {}.", names.join(", "));
-        wrong.push(Refusal::at("keep_in", why));
+        wrong.push(one_of("keep_in", names));
     }
     let warned = nothing_stops(wrong)?;
     if step == Step::Check {

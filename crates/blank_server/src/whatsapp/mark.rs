@@ -6,7 +6,8 @@
 use blank_db::{WhatsAppBy, WhatsAppChat, WhatsAppMessage, WhatsAppNumber};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
-    Done, MarkAction, MarkMessage, Refusal, refusals::chats::too_old_to_react,
+    Done, MarkAction, MarkMessage, Refusal,
+    refusals::{chats::too_old_to_react, one_of},
     rules::groups::MOST_PINNED,
 };
 use serde_json::{Value, json};
@@ -43,15 +44,14 @@ fn mark_of(with: &MarkMessage) -> Result<Mark, Refusal> {
         MarkAction::React => {
             let emoji = with.emoji.clone().unwrap_or_default();
             if !REACTIONS.contains(&emoji.as_str()) {
-                let why = format!("emoji is one of {}.", REACTIONS.join(", "));
-                return Err(Refusal::at("emoji", why));
+                return Err(one_of("emoji", REACTIONS));
             }
             Mark::React(emoji)
         }
         MarkAction::TakeReactionOff => Mark::TakeOff,
         MarkAction::Pin => match with.days {
             Some(days) if PINNED_FOR.contains(&days) => Mark::Pin(days),
-            _ => return Err(Refusal::at("days", "days is 1, 7 or 30.")),
+            _ => return Err(one_of("days", PINNED_FOR)),
         },
         MarkAction::Unpin => Mark::Unpin,
     })
@@ -93,7 +93,7 @@ pub(super) async fn mark_message(
 fn check(About { message, chat, .. }: &About, mark: &Mark) -> Vec<Refusal> {
     let mut wrong = Vec::new();
     if message.meta_id.is_none() || message.deleted_at.is_some() {
-        wrong.push(no_message(&message.id));
+        wrong.push(no_message());
     }
     match mark {
         Mark::React(_) | Mark::TakeOff if message.at < unix_secs() as i64 - OLDEST => {
@@ -107,8 +107,8 @@ fn check(About { message, chat, .. }: &About, mark: &Mark) -> Vec<Refusal> {
     wrong
 }
 
-fn no_message(id: &str) -> Refusal {
-    Refusal::new(format!("There is no message {id}."))
+fn no_message() -> Refusal {
+    Refusal::at("message", "There is no message with this id.")
 }
 
 /// What Meta is told: the kind of the message and what it holds. A reaction without an
@@ -172,7 +172,7 @@ impl About {
         let by = WhatsAppBy::Person;
         let message = work.db.whatsapp_row::<WhatsAppMessage>(by, &[id]);
         let Some(message) = message.await.map_err(broke)? else {
-            return Err(vec![no_message(id)]);
+            return Err(vec![no_message()]);
         };
         let chat = work.db.whatsapp_row(by, &[&message.chat]);
         let number = work.db.whatsapp_row(by, &[&message.number]);
@@ -182,7 +182,7 @@ impl About {
                 chat,
                 number,
             }),
-            _ => Err(vec![no_message(id)]),
+            _ => Err(vec![no_message()]),
         }
     }
 
