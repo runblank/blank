@@ -219,6 +219,7 @@ impl RenderOnce for Bubble {
             (colors.tile, colors.line)
         };
 
+        let has_time = !self.time.is_empty();
         let time = small_line(colors.soft)
             .id("time")
             .child(self.time)
@@ -335,7 +336,7 @@ impl RenderOnce for Bubble {
                     .line_height(px(20.0))
                     .text_color(colors.ink)
                     .children(self.children)
-                    .child(time)
+                    .children(has_time.then_some(time))
                     .children(wrong)
                     .children(self.later.map(|words| small_line(colors.soft).child(words)))
                     .children(reaction)
