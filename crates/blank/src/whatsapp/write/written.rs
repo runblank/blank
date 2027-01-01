@@ -218,8 +218,8 @@ impl Written {
         Some(format!("{at}.{place}{field}"))
     }
 
-    /// Takes away the button, option, section or card with this name. A section whose last
-    /// option goes is taken away with it, unless it is the only one.
+    /// Takes away the button, option, section, card or product with this name. A section whose
+    /// last option goes is taken away with it, unless it is the only one.
     pub fn remove(&mut self, at: &str) {
         let mut path = at.split('.').skip(1);
         let Some(place) = next(&mut path) else {
@@ -243,7 +243,18 @@ impl Written {
                     sections.remove(place);
                 }
             }
+            Content::ProductCards { products, .. } if place < products.len() => {
+                products.remove(place);
+            }
             _ => {}
+        }
+    }
+
+    /// The products of a message with several of them.
+    pub fn products(&mut self) -> Option<&mut Vec<Product>> {
+        match &mut self.content {
+            Content::ProductCards { products, .. } => Some(products),
+            _ => None,
         }
     }
 
