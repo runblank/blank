@@ -16,7 +16,7 @@ use super::{
     to_whom::{ToWhom, business_on, name_on_phone},
 };
 use crate::whatsapp::{
-    Frame, PlaceView,
+    Frame, PlaceView, Somebody,
     parts::{ChooseFor, ChooserEvent, Dialog, Judge, SendingTo, TakenTemplate, TemplateChooser},
 };
 
@@ -34,6 +34,8 @@ pub struct ChooseTemplate {
     focus: FocusHandle,
     /// The id of the chat, or a phone number when there is no chat yet.
     chat: String,
+    /// Who it is when there is no chat with them yet.
+    new: Option<Somebody>,
     to: Option<ToWhom>,
     /// What their phone shows above the chat.
     business: String,
@@ -51,6 +53,7 @@ impl ChooseTemplate {
             frame,
             focus: cx.focus_handle(),
             chat,
+            new: None,
             to: None,
             business: String::new(),
             looked: false,
@@ -61,6 +64,12 @@ impl ChooseTemplate {
         };
         this.read(cx);
         this
+    }
+
+    /// Says who gets it when there is no chat with them yet.
+    pub fn writing_to(mut self, new: Option<Somebody>) -> Self {
+        self.new = new;
+        self
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
@@ -104,7 +113,9 @@ impl ChooseTemplate {
     /// The number the chat is on, or the first one.
     fn from(&self, cx: &App) -> String {
         let chat = self.to.as_ref().map(|to| to.chat.number.clone());
-        chat.or_else(|| self.numbers(cx).into_iter().next())
+        let new = self.new.as_ref().map(|new| new.number.clone());
+        let from = chat.or(new);
+        from.or_else(|| self.numbers(cx).into_iter().next())
             .unwrap_or_default()
     }
 
@@ -114,7 +125,9 @@ impl ChooseTemplate {
             return;
         };
         let chat = self.to.as_ref().map(|to| &to.chat);
+        let new = self.new.as_ref();
         let named = chat.filter(|chat| !chat.is_group).map(|chat| &chat.person);
+        let named = named.or(new.map(|new| &new.name));
         let first = named.and_then(|name| name.split_whitespace().next());
         let sending = SendingTo {
             numbers: self.numbers(cx),
@@ -144,7 +157,8 @@ impl ChooseTemplate {
     fn judge(&self) -> Judge {
         let chat = self.to.as_ref().map(|to| &to.chat);
         let stopped = chat.is_some_and(|chat| chat.offers_stopped_at.is_some());
-        let phone = chat.and_then(|chat| chat.phone.as_deref());
+        let new = self.new.as_ref().map(|new| new.phone.as_str());
+        let phone = chat.and_then(|chat| chat.phone.as_deref()).or(new);
         let in_the_us = phone.is_some_and(|phone| phone.starts_with("+1 "));
         let refused = self.refused.clone();
         Rc::new(move |template: &Template, values, _: &App| {
