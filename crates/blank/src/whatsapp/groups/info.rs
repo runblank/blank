@@ -34,6 +34,8 @@ const COPIED: Duration = Duration::from_millis(1400);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Spot {
     NewLink,
+    /// Somebody in the group, or who wants to be, by their id.
+    Member(String),
 }
 
 /// The side panel of one group.
@@ -125,7 +127,7 @@ impl GroupInfo {
                 };
                 self.run::<SendGroupLink>(Spot::NewLink, &link, |_, _| {}, cx);
             }
-            None => {}
+            Some(Spot::Member(_)) | None => {}
         }
     }
 
@@ -225,6 +227,7 @@ impl Render for GroupInfo {
         panel
             .child(self.top(&group, open, cx))
             .children(open.then(|| self.link(&group, cx)))
+            .children(open.then(|| self.requests(&group, cx)).flatten())
             .child(self.people(&group, cx))
     }
 }
