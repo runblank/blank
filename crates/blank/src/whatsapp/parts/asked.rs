@@ -99,3 +99,13 @@ pub fn filter_asked(key: &SharedString, picked: &Picked) -> Filter {
 pub fn day_written(day: LocalDay) -> String {
     format!("{:04}-{:02}-{:02}", day.year, day.month, day.day)
 }
+
+/// The day that is [`day_written`] so.
+pub fn day_read(written: &str) -> Option<LocalDay> {
+    let mut parts = written.split('-');
+    Some(LocalDay {
+        year: parts.next()?.parse().ok()?,
+        month: parts.next()?.parse().ok()?,
+        day: parts.next()?.parse().ok()?,
+    })
+}
