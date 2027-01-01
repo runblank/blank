@@ -3,6 +3,7 @@
 
 mod draft;
 mod fields;
+mod screens;
 mod words;
 
 use std::collections::HashMap;
@@ -173,11 +174,12 @@ impl PlaceView for FlowForm {
 impl Render for FlowForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let about = self.about(window, cx);
+        let screens = self.screens(window, cx);
         div()
             .flex()
             .flex_1()
             .min_h_0()
-            .child(form_page().child(about))
+            .child(form_page().child(about).child(screens))
             .child(self.phone(cx))
     }
 }

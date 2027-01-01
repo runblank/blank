@@ -1,16 +1,52 @@
 //! Where the words of each field stand in a flow. A field is known by the name that the rules
-//! have for it, such as `name`.
+//! have for it, such as `name` or `screens.0.title`.
 
 use blank_whatsapp::Flow;
 
-/// What the flow says in the field `at`. `None` when it has no such field.
-pub fn read(flow: &Flow, at: &str) -> Option<String> {
-    (at == "name").then(|| flow.name.clone())
+/// The name of a field of the screen at `screen`.
+pub fn of_screen(screen: usize, field: &str) -> String {
+    format!("screens.{screen}.{field}")
 }
 
-/// Puts `words` into the field `at`. Does nothing when the flow has no such field.
+/// Which field of a flow a name means.
+enum Spot<'a> {
+    Name,
+    Screen(usize, &'a str),
+}
+
+fn spot(at: &str) -> Option<Spot<'_>> {
+    let pieces: Vec<&str> = at.split('.').collect();
+    let number = |piece: &str| piece.parse::<usize>().ok();
+    Some(match pieces.as_slice() {
+        ["name"] => Spot::Name,
+        ["screens", screen, field] => Spot::Screen(number(screen)?, field),
+        _ => return None,
+    })
+}
+
+/// What the flow says in the field `at`. `None` when it has no such field now.
+pub fn read(flow: &Flow, at: &str) -> Option<String> {
+    let words = match spot(at)? {
+        Spot::Name => &flow.name,
+        Spot::Screen(screen, "title") => &flow.screens.get(screen)?.title,
+        Spot::Screen(screen, "button") => &flow.screens.get(screen)?.button,
+        Spot::Screen(..) => return None,
+    };
+    Some(words.clone())
+}
+
+/// Puts `words` into the field `at`. Does nothing when the flow has no such field now.
 pub fn write(flow: &mut Flow, at: &str, words: String) {
-    if at == "name" {
-        flow.name = words;
+    if let Some(field) = field(flow, at) {
+        *field = words;
     }
+}
+
+fn field<'a>(flow: &'a mut Flow, at: &str) -> Option<&'a mut String> {
+    Some(match spot(at)? {
+        Spot::Name => &mut flow.name,
+        Spot::Screen(screen, "title") => &mut flow.screens.get_mut(screen)?.title,
+        Spot::Screen(screen, "button") => &mut flow.screens.get_mut(screen)?.button,
+        Spot::Screen(..) => return None,
+    })
 }
