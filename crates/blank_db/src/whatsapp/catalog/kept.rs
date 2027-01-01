@@ -112,6 +112,66 @@ impl Database {
             .await
         })
     }
+
+    /// The products of which Meta should have something else than it was given, each with what
+    /// it should have.
+    pub fn whatsapp_catalog_waits(
+        &self,
+        most: u32,
+    ) -> impl Future<Output = anyhow::Result<Vec<(String, Option<Value>)>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            sqlx::query_as(
+                "SELECT code, wanted FROM blank_core.whatsapp_catalog \
+                  WHERE wanted IS DISTINCT FROM given ORDER BY code LIMIT $1",
+            )
+            .bind(i64::from(most))
+            .fetch_all(db.core())
+            .await
+            .context("read which products go to Meta")
+        })
+    }
+
+    /// Keeps what Meta was given just now in one package, by Meta's name for it.
+    pub fn whatsapp_catalog_given(
+        &self,
+        given: Vec<(String, Option<Value>)>,
+        package: Option<String>,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let (codes, given): (Vec<String>, Vec<Option<Value>>) = given.into_iter().unzip();
+            sqlx::query(
+                "UPDATE blank_core.whatsapp_catalog c \
+                    SET given = g.given, given_at = now(), package = $3 \
+                   FROM unnest($1::text[], $2::jsonb[]) AS g (code, given) \
+                  WHERE c.code = g.code",
+            )
+            .bind(&codes)
+            .bind(&given)
+            .bind(package)
+            .execute(db.core())
+            .await
+            .context("keep what Meta was given of the catalog")?;
+            Ok(())
+        })
+    }
+
+    /// The packages of which Meta hasn't said yet what came of them.
+    pub fn whatsapp_catalog_packages(
+        &self,
+    ) -> impl Future<Output = anyhow::Result<Vec<String>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            sqlx::query_scalar(
+                "SELECT package FROM blank_core.whatsapp_catalog \
+                  WHERE package IS NOT NULL GROUP BY package ORDER BY min(given_at)",
+            )
+            .fetch_all(db.core())
+            .await
+            .context("read the packages that Meta works on")
+        })
+    }
 }
 
 /// Writes products and what Meta should have of them. What Meta says of one stays as it is when
