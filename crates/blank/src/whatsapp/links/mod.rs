@@ -5,6 +5,7 @@ pub mod code;
 pub mod finder;
 pub mod form;
 pub mod greeting;
+pub mod greeting_fields;
 pub mod greeting_form;
 pub mod link;
 mod link_actions;
