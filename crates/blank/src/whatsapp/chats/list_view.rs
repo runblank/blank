@@ -378,6 +378,7 @@ impl ChatList {
             div()
                 .id(id)
                 .flex()
+                .flex_none()
                 .h_full()
                 .text_color(if on { colors.ink } else { colors.soft })
                 .border_b_2()
@@ -417,6 +418,7 @@ impl ChatList {
             .child(
                 div()
                     .relative()
+                    .min_w_0()
                     .ml_auto()
                     .child(
                         tab("number", false)
@@ -424,10 +426,11 @@ impl ChatList {
                             .gap(px(4.0))
                             .h(px(20.0))
                             .border_b_0()
-                            .child(shown)
+                            .child(div().min_w_0().truncate().child(shown))
                             .child(
                                 svg()
                                     .data(icons::CHEVRON_DOWN)
+                                    .flex_none()
                                     .size(px(13.0))
                                     .text_color(colors.soft),
                             )
