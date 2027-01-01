@@ -21,6 +21,12 @@ pub trait PlaceView: Render + Sized {
     /// Takes another place of the same kind, such as another chat or another part of a tab.
     fn go(&mut self, _place: &Place, _cx: &mut Context<Self>) {}
 
+    /// Escape: closes the topmost thing the view has open itself, such as a menu. Returns
+    /// whether there was one.
+    fn dismiss(&mut self, _cx: &mut Context<Self>) -> bool {
+        false
+    }
+
     /// Whether the bar under the window stays in use while this dialog is open.
     fn keeps_bar(&self, _cx: &App) -> bool {
         false
@@ -33,6 +39,7 @@ pub(super) trait AnyPlace {
     fn title(&self, cx: &App) -> Option<SharedString>;
     fn buttons(&self, window: &mut Window, cx: &mut App) -> Vec<AnyElement>;
     fn go(&self, place: &Place, cx: &mut App);
+    fn dismiss(&self, cx: &mut App) -> bool;
     fn keeps_bar(&self, cx: &App) -> bool;
 }
 
@@ -51,6 +58,10 @@ impl<V: PlaceView> AnyPlace for Entity<V> {
 
     fn go(&self, place: &Place, cx: &mut App) {
         self.update(cx, |view, cx| view.go(place, cx));
+    }
+
+    fn dismiss(&self, cx: &mut App) -> bool {
+        self.update(cx, |view, cx| view.dismiss(cx))
     }
 
     fn keeps_bar(&self, cx: &App) -> bool {

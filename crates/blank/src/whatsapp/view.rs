@@ -308,3 +308,38 @@ impl Opened {
         self.place.kind() == Kind::Settings
     }
 }
+
+impl WhatsAppView {
+    /// Escape: closes the topmost thing. Returns whether there was one, so that the window
+    /// leaves WhatsApp only from a tab with nothing open.
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some((_, dialog)) = self.dialog.clone() {
+            if !dialog.dismiss(cx) {
+                self.close_dialog(cx);
+            }
+            return true;
+        }
+        let Some(top) = self.trail.last().or(self.tab.as_ref()) else {
+            return false;
+        };
+        let (view, side) = (top.view.clone(), top.side.clone());
+        if let Some((_, side)) = side {
+            if !side.dismiss(cx) && !view.dismiss(cx) {
+                self.close_side(cx);
+            }
+            return true;
+        }
+        if view.dismiss(cx) {
+            return true;
+        }
+        let goes_back = match self.shown_in() {
+            ShownIn::Window => !self.trail.is_empty() && self.tab.is_some(),
+            ShownIn::Settings => self.in_settings().is_some_and(|(_, over)| over),
+            ShownIn::OverSettings => true,
+        };
+        if goes_back {
+            self.back(cx);
+        }
+        goes_back
+    }
+}
