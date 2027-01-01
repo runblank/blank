@@ -10,6 +10,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 pub(super) mod calls;
+pub(super) mod campaigns;
 pub(super) mod chats;
 pub(super) mod flows;
 pub(super) mod numbers;
