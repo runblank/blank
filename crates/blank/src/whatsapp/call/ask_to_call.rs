@@ -124,10 +124,12 @@ impl AskToCall {
     fn phone(&self, cx: &App) -> Div {
         let colors = cx.theme().colors;
         let business = self.to.as_ref().map(ToWhom::business_name);
-        let question = Content::CallPermission {
-            text: self.text(cx),
-            answer: CallAnswer::Waiting,
-        };
+        let question = business.is_some().then(|| {
+            Said::from(Content::CallPermission {
+                text: self.text(cx),
+                answer: CallAnswer::Waiting,
+            })
+        });
         div()
             .flex_none()
             .w(px(292.0))
@@ -136,7 +138,7 @@ impl AskToCall {
             .border_l_1()
             .border_color(colors.line)
             .bg(colors.band)
-            .child(phone("ask-phone", business.unwrap_or_default()).says([Said::from(question)]))
+            .child(phone("ask-phone", business.unwrap_or_default()).says(question))
     }
 }
 
