@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::whatsapp::{
     functions::{Answer, By, Came, Step, Work, broke, not_allowed, nothing_stops},
+    may,
     meta::{Meta, MetaError},
     news,
 };
@@ -44,16 +45,14 @@ pub(in crate::whatsapp) async fn set_business_details(
         return Ok((Came::Would(json!(missing)), warned));
     }
 
+    let new = kept(details.clone()).map_err(broke)?;
+    let keep = move |row: &mut WhatsAppAccount| row.details = Some(new.clone());
+    may::change(&work.db, &[&account.id], keep.clone()).await?;
     if missing.missing.is_empty() {
         tell(work, &account, &details).await?;
     }
-    let kept = kept(details).map_err(broke)?;
     let by = WhatsAppBy::Person;
-    let changed =
-        work.db
-            .change_whatsapp_row::<WhatsAppAccount>(by, &[&account.id], move |account| {
-                account.details = Some(kept)
-            });
+    let changed = work.db.change_whatsapp_row(by, &[&account.id], keep);
     changed.await.map_err(broke)?.ok_or_else(not_allowed)?;
     news::changed(&work.shared, &[Part::Catalog, Part::Number], None);
     Ok((Came::Done(missing), warned))

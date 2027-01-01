@@ -23,7 +23,8 @@ use super::{
 };
 use crate::whatsapp::{
     files::wont_work,
-    functions::{Answer, By, Came, Step, Work, broke, nothing_stops},
+    functions::{Answer, By, Came, Step, Work, broke, not_allowed, nothing_stops},
+    may,
     meta::{Meta, MetaError},
     news,
 };
@@ -70,9 +71,10 @@ pub(in crate::whatsapp) async fn set_catalog(
         return Ok((Came::Would(json!(stands)), warned));
     }
 
+    let shown = shown(work, &with, &numbers).await?;
     keep(work, &account, chosen, products).await?;
-    for number in &numbers {
-        show(work, &account, &with, number).await?;
+    for (number, shows, cart) in shown {
+        show(work, &account, number, shows, cart).await?;
     }
     orders::has_column(&work.shared, &work.db)
         .await
@@ -234,10 +236,10 @@ async fn keep(
         setup.orders_go_to = chosen.orders;
         row.catalog = setup.kept().ok().or(row.catalog.take());
     };
-    let by = WhatsAppBy::Blank;
+    let by = WhatsAppBy::Person;
     let changed = db.change_whatsapp_row::<WhatsAppAccount>(by, &[&account.id], set);
-    let changed = changed.await.map_err(broke)?;
-    let setup = changed.as_ref().and_then(Setup::of).unwrap_or_default();
+    let changed = changed.await.map_err(broke)?.ok_or_else(not_allowed)?;
+    let setup = Setup::of(&changed).unwrap_or_default();
     let Some(products) = products else {
         return match moves {
             true => db.whatsapp_catalog_is_new(None).await.map_err(broke),
@@ -251,6 +253,7 @@ async fn keep(
         return Ok(());
     };
     // Without a catalog at Meta it stands as it did before.
+    let by = WhatsAppBy::Blank;
     let back = db.change_whatsapp_row::<WhatsAppAccount>(by, &[&account.id], |row| {
         row.catalog = catalog;
     });
@@ -275,28 +278,44 @@ async fn there_already(
     found.ok_or_else(|| vec![wont_work("list", AT_META)])
 }
 
+/// What each number is to show of the catalog, and whether it takes a cart. One that stays as it
+/// is needs no right, and then Meta isn't told of it either.
+async fn shown<'a>(
+    work: &Work,
+    with: &SetCatalog,
+    numbers: &'a [WhatsAppNumber],
+) -> Result<Vec<(&'a WhatsAppNumber, bool, bool)>, Vec<Refusal>> {
+    let mut shown = Vec::new();
+    for number in numbers.iter().filter(|one| one.state != "disconnected") {
+        let on = |named: &Option<Vec<String>>| Some(named.as_ref()?.contains(&number.name));
+        let shows = on(&with.show_on);
+        let cart = on(&with.cart_on).or(shows);
+        if shows.is_none() && cart.is_none() {
+            continue;
+        }
+        let shows = shows.unwrap_or(number.show_catalog);
+        let cart = cart.unwrap_or(number.show_cart);
+        let keep = move |row: &mut WhatsAppNumber| keeping::shows(row, shows, cart);
+        match may::change(&work.db, &[&number.name], keep).await {
+            Ok(()) => shown.push((number, shows, cart)),
+            Err(_) if (shows, cart) == (number.show_catalog, number.show_cart) => {}
+            Err(no) => return Err(no),
+        }
+    }
+    Ok(shown)
+}
+
 /// Tells Meta what one number shows of the catalog, and keeps it.
 async fn show(
     work: &Work,
     account: &WhatsAppAccount,
-    with: &SetCatalog,
     number: &WhatsAppNumber,
+    shows: bool,
+    cart: bool,
 ) -> Result<(), Vec<Refusal>> {
-    let Some(id) = number
-        .meta_id
-        .as_ref()
-        .filter(|_| number.state != "disconnected")
-    else {
+    let Some(id) = &number.meta_id else {
         return Ok(());
     };
-    let on = |named: &Option<Vec<String>>| Some(named.as_ref()?.contains(&number.name));
-    let shows = on(&with.show_on);
-    let cart = on(&with.cart_on).or(shows);
-    if shows.is_none() && cart.is_none() {
-        return Ok(());
-    }
-    let shows = shows.unwrap_or(number.show_catalog);
-    let cart = cart.unwrap_or(number.show_cart);
     let told = async {
         let meta = Meta::of(&work.shared, &account.id)?;
         let path = format!("{id}/whatsapp_commerce_settings");

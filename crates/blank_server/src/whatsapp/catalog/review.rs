@@ -10,6 +10,7 @@ use super::{parts, setup::Setup};
 use crate::whatsapp::{
     files::wont_work,
     functions::{Answer, Came, Step, Work, broke},
+    may,
     meta::{Meta, MetaError},
     news,
 };
@@ -35,6 +36,9 @@ pub(in crate::whatsapp) async fn ask_product_review(
         return Ok((Came::Would(json!(stands)), Vec::new()));
     }
 
+    let state = stands.state.clone();
+    let keep = move |row: &mut WhatsAppProduct| row.state.clone_from(&state);
+    may::change(&work.db, &[code], keep).await?;
     let account = work.db.whatsapp_account(WhatsAppBy::Blank).await;
     let account = account.map_err(broke)?;
     let account = account.ok_or_else(|| vec![MetaError::NoKey.refusal()])?;
