@@ -1,7 +1,11 @@
 //! WhatsApp on the server: what its screens ask for, the functions a button and an agent
 //! run, and the line to Meta. Every call is answered as the person who asks.
 
-use std::sync::{Arc, OnceLock};
+use std::{
+    net::SocketAddr,
+    path::Path,
+    sync::{Arc, OnceLock},
+};
 
 use blank_db::Database;
 use blank_protocol::{
@@ -9,6 +13,7 @@ use blank_protocol::{
     whatsapp::{DoOf, DoneOr, ListName, Part},
 };
 use serde_json::Value;
+use tokio::sync::Notify;
 
 use crate::{
     person::Person,
@@ -20,6 +25,7 @@ mod account_news;
 mod ask_person;
 mod connect;
 mod current;
+mod door;
 mod files;
 mod functions;
 mod key;
@@ -53,6 +59,8 @@ pub(crate) struct WhatsApp {
     service: OnceLock<service::Service>,
     /// The port and the secret path on which Meta reaches this machine.
     door: OnceLock<(u16, String)>,
+    /// Something came in by the door.
+    came: Notify,
     tries: connect::Tries,
     heard: account_news::Heard,
     copying: templates::copy::Copying,
@@ -73,6 +81,7 @@ impl WhatsApp {
             news: news::News::default(),
             service: OnceLock::new(),
             door: OnceLock::new(),
+            came: Notify::new(),
             tries: connect::Tries::default(),
             heard: account_news::Heard::default(),
             copying: templates::copy::Copying::default(),
@@ -87,8 +96,15 @@ impl WhatsApp {
     }
 }
 
-/// Begins what goes on by itself on a machine that has a service.
-pub(crate) fn start(shared: &Arc<Shared>, service: crate::machine::Service) {
+/// Begins what goes on by itself on a machine that has a service. Meta reaches it on the port
+/// after the one the machine listens on.
+pub(crate) fn start(
+    shared: &Arc<Shared>,
+    service: crate::machine::Service,
+    folder: &Path,
+    listen: SocketAddr,
+) {
+    door::open(shared, folder, listen);
     current::start(shared, service);
 }
 
