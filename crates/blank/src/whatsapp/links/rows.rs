@@ -168,17 +168,17 @@ impl Kept for Greetings {
 }
 
 /// What a cell holds, in one line.
-fn line() -> Div {
+pub fn line() -> Div {
     div().truncate()
 }
 
 /// The lines of a message after each other.
-fn in_one_line(message: &str) -> String {
+pub fn in_one_line(message: &str) -> String {
     message.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The day something was changed last.
-fn edited(at: i64, cx: &App) -> Div {
+pub fn edited(at: i64, cx: &App) -> Div {
     let day = When::at(at).date();
     div().text_color(cx.theme().colors.soft).child(day)
 }

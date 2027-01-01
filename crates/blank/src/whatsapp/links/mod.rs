@@ -32,7 +32,7 @@ use self::{
 };
 use crate::{
     list_choices::grouped,
-    whatsapp::{Frame, LinksPart, Place, PlaceView, parts::list_bar},
+    whatsapp::{Frame, LinksPart, Place, PlaceView, offers::sign_ups::SignUps},
 };
 
 /// The lists of the tab: what each one is called, and its key in the choice between them.
@@ -57,6 +57,7 @@ struct Lists {
     switch: Entity<Segmented>,
     links: Entity<KeptList<Links>>,
     greetings: Entity<KeptList<Greetings>>,
+    sign_ups: Entity<KeptList<SignUps>>,
     _heard: Vec<Subscription>,
 }
 
@@ -90,10 +91,13 @@ impl LinksView {
         let links = cx.new(|cx| KeptList::new(frame, choice, window, cx));
         let (frame, choice) = (self.frame.clone(), switch.clone());
         let greetings = cx.new(|cx| KeptList::new(frame, choice, window, cx));
+        let (frame, choice) = (self.frame.clone(), switch.clone());
+        let sign_ups = cx.new(|cx| KeptList::new(frame, choice, window, cx));
         self.lists = Some(Lists {
             switch,
             links,
             greetings,
+            sign_ups,
             _heard: heard,
         });
         self.choose(cx);
@@ -133,14 +137,18 @@ impl LinksView {
         let Some(lists) = &self.lists else {
             return;
         };
-        let (link, greeting) = match &self.beside {
-            Some(Place::Link { name }) => (Some(name.clone()), None),
-            Some(Place::Greeting { name }) => (None, Some(name.clone())),
-            _ => (None, None),
-        };
+        let (mut link, mut greeting, mut sign_up) = (None, None, None);
+        match &self.beside {
+            Some(Place::Link { name }) => link = Some(name.clone()),
+            Some(Place::Greeting { name }) => greeting = Some(name.clone()),
+            Some(Place::SignUpLink { name }) => sign_up = Some(name.clone()),
+            _ => {}
+        }
         let (links, greetings) = (&lists.links, &lists.greetings);
         links.update(cx, |links, cx| links.set_beside(link, cx));
         greetings.update(cx, |greetings, cx| greetings.set_beside(greeting, cx));
+        let sign_ups = &lists.sign_ups;
+        sign_ups.update(cx, |sign_ups, cx| sign_ups.set_beside(sign_up, cx));
     }
 }
 
@@ -181,6 +189,7 @@ impl PlaceView for LinksView {
         if let Some(lists) = &self.lists {
             lists.links.update(cx, |links, cx| links.heard(news, cx));
             lists.greetings.update(cx, |list, cx| list.heard(news, cx));
+            lists.sign_ups.update(cx, |list, cx| list.heard(news, cx));
         }
     }
 }
@@ -193,7 +202,7 @@ impl Render for LinksView {
         let shown = self.lists.as_ref().map(|lists| match self.part {
             LinksPart::Links => lists.links.clone().into_any_element(),
             LinksPart::Greetings => lists.greetings.clone().into_any_element(),
-            LinksPart::SignUps => list_bar().child(lists.switch.clone()).into_any_element(),
+            LinksPart::SignUps => lists.sign_ups.clone().into_any_element(),
         });
         div()
             .flex()
