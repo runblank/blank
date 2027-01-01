@@ -4,23 +4,26 @@ use blank_protocol::whatsapp::FlowLine;
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, TextStyles};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, FontWeight, IntoElement, Render, Stateful, Window,
-    div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, FontWeight, IntoElement, KeyDownEvent, Render,
+    Stateful, Window, div, prelude::*, px,
 };
 
 use super::SendFlow;
 use crate::whatsapp::{
     flows::rows::ONLY_IN_CHAT,
     links::rows::in_one_line,
-    parts::{Dialog, amount::count, list_count},
+    parts::{Dialog, FindKey, amount::count, found, list_count},
 };
 
 impl SendFlow {
-    /// At the right, how many there are.
+    /// The search field, and at the right how many there are.
     fn bar(&self, cx: &App) -> Div {
         let shown = self.pages.read(cx).is_shown();
-        let all = self.total.filter(|_| !shown);
-        let words = all.map(|total| format!("{} published", count(total)));
+        let all = self.published.filter(|_| !shown).zip(self.total);
+        let words = all.map(|(published, total)| match total == published {
+            true => format!("{} published", count(published)),
+            false => format!("{} of {}", count(total), count(published)),
+        });
         div()
             .flex()
             .flex_none()
@@ -28,20 +31,25 @@ impl SendFlow {
             .h(px(42.0))
             .px(px(20.0))
             .pb(px(8.0))
+            .children(self.fields.as_ref().map(|fields| fields.find.clone()))
             .children(words.map(|words| list_count(words, cx)))
     }
 
     fn list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = cx.theme().colors;
+        let fields = self.fields.as_ref();
+        let search = fields.map(|fields| fields.find.read(cx).words(cx).to_string());
+        let search = search.unwrap_or_default();
         let rows = self.rows.iter().enumerate().map(|(at, line)| {
             let chosen = self.chosen.as_ref() == Some(&line.name);
             let name = line.name.clone();
-            let row = flow_row(line, cx)
+            let row = flow_row(line, &search, cx)
                 .id(at)
                 .cursor_pointer()
                 .when(chosen, |row| row.bg(colors.pick))
                 .when(!chosen, |row| row.hover(move |row| row.bg(colors.hover)))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    window.focus(&this.list_focus, cx);
                     this.choose(name.clone(), cx);
                 }));
             row.into_any_element()
@@ -54,18 +62,29 @@ impl SendFlow {
         }
         div()
             .id("flows-to-send")
+            .track_focus(&self.list_focus)
             .track_scroll(&self.scroll)
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                let key = match event.keystroke.key.as_str() {
+                    "up" => FindKey::Up,
+                    "down" => FindKey::Down,
+                    "enter" => FindKey::Enter,
+                    _ => return,
+                };
+                cx.stop_propagation();
+                this.key(key, cx);
+            }))
             .children(lines)
     }
 }
 
 /// The name of a flow with the list its answers go to, and its message in one line under them.
-fn flow_row(line: &FlowLine, cx: &App) -> Div {
+fn flow_row(line: &FlowLine, search: &str, cx: &App) -> Div {
     let colors = cx.theme().colors;
     let list = line.answers_go_to.as_deref().unwrap_or(ONLY_IN_CHAT);
     div()
@@ -91,7 +110,7 @@ fn flow_row(line: &FlowLine, cx: &App) -> Div {
                         .min_w_0()
                         .truncate()
                         .font_weight(FontWeight(550.0))
-                        .child(line.name.clone()),
+                        .child(found(line.name.clone(), search, cx)),
                 )
                 .child(
                     div()
@@ -102,16 +121,18 @@ fn flow_row(line: &FlowLine, cx: &App) -> Div {
                         .child(list.to_string()),
                 ),
         )
-        .child(
-            div()
-                .truncate()
-                .text_color(colors.soft)
-                .child(in_one_line(&line.text)),
-        )
+        .child(div().truncate().text_color(colors.soft).child(found(
+            in_one_line(&line.text),
+            search,
+            cx,
+        )))
 }
 
 impl Render for SendFlow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.fields.is_none() {
+            self.make_fields(window, cx);
+        }
         let (frame, cancel) = (self.frame.clone(), self.frame.clone());
         let list = div().flex().flex_col().flex_1().min_w_0();
         Dialog::new("Send a flow", &self.focus, move |_, cx| {

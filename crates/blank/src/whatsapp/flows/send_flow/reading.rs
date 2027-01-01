@@ -11,6 +11,21 @@ use super::SendFlow;
 use crate::whatsapp::parts::ask;
 
 impl SendFlow {
+    /// What is looked for. Empty when nothing is.
+    fn words(&self, cx: &Context<Self>) -> String {
+        let fields = self.fields.as_ref();
+        fields.map_or_else(String::new, |fields| {
+            fields.find.read(cx).words(cx).to_string()
+        })
+    }
+
+    /// Reads the first page for other words.
+    pub(super) fn search(&mut self, cx: &mut Context<Self>) {
+        self.toward = None;
+        self.pages.update(cx, |pages, cx| pages.restart(cx));
+        self.read_page(cx);
+    }
+
     /// Reads the page shown, from its top.
     pub(super) fn read_page(&mut self, cx: &mut Context<Self>) {
         self.from_top = true;
@@ -19,6 +34,8 @@ impl SendFlow {
 
     /// Reads the page shown. What is chosen stays.
     pub(super) fn read(&mut self, cx: &mut Context<Self>) {
+        let words = self.words(cx);
+        let plain = words.is_empty();
         let published = Filter {
             column: "state".to_string(),
             keep: vec!["published".to_string()],
@@ -28,14 +45,18 @@ impl SendFlow {
         let pages = self.pages.read(cx);
         let asked = ListOf {
             find: ListQuery {
+                sort: None,
+                search: (!plain).then_some(words),
                 filters: vec![published],
-                ..ListQuery::default()
             },
             from: pages.offset(),
             count: pages.limit(),
         };
         let frame = self.frame.clone();
-        self.list_read = ask::<call::WhatsAppFlows, _>(&frame, asked, cx, |this, page, cx| {
+        self.list_read = ask::<call::WhatsAppFlows, _>(&frame, asked, cx, move |this, page, cx| {
+            if plain {
+                this.published = Some(page.total);
+            }
             this.came(page, cx);
         });
     }
@@ -57,12 +78,23 @@ impl SendFlow {
         cx.notify();
     }
 
-    /// Chooses the first row of the page that came, unless a flow is chosen already.
+    /// Chooses a row of the page that came, unless the flow chosen before stays. That one
+    /// stays while nothing is looked for, also when it is on another page.
     fn choose_from_page(&mut self, cx: &mut Context<Self>) {
-        if self.chosen.is_none()
-            && let Some(first) = self.rows.first()
-        {
-            self.choose(first.name.clone(), cx);
-        }
+        let Some(last) = self.rows.len().checked_sub(1) else {
+            self.chosen = None;
+            return;
+        };
+        let stays = self.chosen.as_ref().is_some_and(|chosen| {
+            self.words(cx).is_empty() || self.rows.iter().any(|line| line.name == *chosen)
+        });
+        let at = match self.toward.take() {
+            Some(true) => 0,
+            Some(false) => last,
+            None if stays => return,
+            None => 0,
+        };
+        self.scroll.scroll_to_item(at);
+        self.choose(self.rows[at].name.clone(), cx);
     }
 }
