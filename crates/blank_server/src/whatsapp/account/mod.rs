@@ -1,5 +1,7 @@
 //! The account at Meta and its numbers: how they stand, and what can be set for them.
 
+pub(super) mod blue_tick;
+pub(super) mod username;
 pub(super) mod without_template;
 
 use blank_db::WhatsAppNumber;

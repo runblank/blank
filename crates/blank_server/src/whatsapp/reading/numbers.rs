@@ -4,14 +4,15 @@ use blank_db::{Database, WhatsAppBy, WhatsAppChat, WhatsAppChats, WhatsAppFind, 
 use blank_protocol::{
     Failure,
     whatsapp::{
-        Account, AccountNumber, BlockedOf, BlockedPerson, BlueTick, BlueTickAnswer, CallSettings,
-        KeptIn, Listed, Number, NumberFound, NumberState, Paying, Profile, Usernames,
+        Account, AccountNumber, BlockedOf, BlockedPerson, CallSettings, KeptIn, Listed, Number,
+        NumberFound, NumberState, Paying, Profile,
     },
 };
 use blank_whatsapp::Money;
 use serde::de::DeserializeOwned;
 
 use super::{failed, filled, find, listed, quality, whole};
+use crate::whatsapp::account::{blue_tick, username};
 
 /// One connected number as most screens show it.
 pub(super) fn number(number: WhatsAppNumber) -> Number {
@@ -66,23 +67,8 @@ pub(in crate::whatsapp) async fn one(
         new_chat: filled(&found.new_chat),
         hold_on_new_code: found.hold_on_new_code,
         blocked: blocked.await.map_err(failed)?.total,
-        blue_tick: BlueTick {
-            since: found.connected_at,
-            verified_at: account.and_then(|account| account.verified_at),
-            name_approved: found.shown_name.is_some(),
-            answer: match (found.blue_tick, found.blue_tick_asked_at) {
-                (true, at) => BlueTickAnswer::Yes {
-                    at: at.unwrap_or(found.connected_at),
-                },
-                (false, Some(asked_at)) => BlueTickAnswer::Waiting { asked_at },
-                (false, None) => BlueTickAnswer::NotAsked,
-            },
-        },
-        username: Usernames {
-            now: found.username.clone(),
-            allowed: found.username.is_some(),
-            ..Usernames::default()
-        },
+        blue_tick: blue_tick::stands(&found, account.as_ref()),
+        username: username::stands(&found),
         pin_set_at: found.pin_set_at,
         kept_in: match found.storage.as_deref() {
             None => KeptIn::MetaDecides,

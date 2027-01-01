@@ -54,7 +54,7 @@ fn filled<T: DeserializeOwned + Default>(object: &StoredObject) -> T {
 }
 
 /// A moment that is still to come.
-fn ahead(until: Option<i64>) -> Option<i64> {
+pub(super) fn ahead(until: Option<i64>) -> Option<i64> {
     until.filter(|until| *until > crate::shared::unix_secs() as i64)
 }
 
