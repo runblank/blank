@@ -189,14 +189,15 @@ impl Database {
         let (campaign, number) = (campaign.to_string(), number.to_string());
         self.run(async move {
             write(&db, WhatsAppBy::Blank, async |conn| {
-                let sent: HashMap<&str, &WhatsAppSentByMeta> = sent
+                let mut sent: HashMap<&str, &WhatsAppSentByMeta> = sent
                     .iter()
                     .map(|sent| (sent.phone.as_str(), sent))
                     .collect();
                 let phones: Vec<&str> = sent.keys().copied().collect();
                 let mut people = Vec::new();
                 for turn in turns_of(&mut *conn, &campaign, &phones).await? {
-                    let Some(sent) = sent.get(turn.phone.as_str()) else {
+                    // A message went to one person, so it belongs to one row.
+                    let Some(sent) = sent.remove(turn.phone.as_str()) else {
                         continue;
                     };
                     if let Some(message) = write_one(&turn) {

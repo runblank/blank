@@ -106,7 +106,8 @@ async fn next_people(
     Ok(turns.collect())
 }
 
-/// The ones with these phone numbers who have no message of the campaign yet.
+/// The ones with these phone numbers who have no message of the campaign yet. Of two rows with the
+/// same number Meta only ever had the first, and the second was left out from the start.
 pub(super) async fn turns_of(
     conn: &mut PgConnection,
     campaign: &str,
@@ -116,7 +117,8 @@ pub(super) async fn turns_of(
         "SELECT place, person, phone, values, message, false, false, false \
            FROM whatsapp.campaign_people \
           WHERE campaign = $1 AND phone = ANY ($2) AND message IS NULL \
-          ORDER BY place FOR UPDATE",
+            AND (state <> 'left out' OR reason IN ('blocked', 'asked_to_stop')) \
+          ORDER BY state = 'left out', place FOR UPDATE",
     )
     .bind(campaign)
     .bind(phones)
