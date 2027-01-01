@@ -84,6 +84,8 @@ pub(crate) struct WhatsApp {
     grouping: tokio::sync::Mutex<()>,
     outbox: outbox::Outbox,
     campaigns: campaigns::going::Going,
+    /// The campaigns where Meta chooses.
+    at_meta: campaigns::chosen_by_meta::look::Looking,
     uploads: uploads::Uploads,
     sent: send::Sent,
     syncing: send::Syncing,
@@ -112,6 +114,7 @@ impl WhatsApp {
             grouping: tokio::sync::Mutex::default(),
             outbox: outbox::Outbox::default(),
             campaigns: campaigns::going::Going::default(),
+            at_meta: campaigns::chosen_by_meta::look::Looking::default(),
             uploads: uploads::Uploads::default(),
             sent: send::Sent::default(),
             syncing: send::Syncing::default(),

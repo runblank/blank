@@ -1,0 +1,170 @@
+//! Looks after the campaigns that Meta has, as long as the server runs: how each stands and
+//! why. Meta tells only some of that by itself.
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+
+use blank_db::{Database, WhatsAppAccount, WhatsAppBy, WhatsAppCampaign};
+use blank_protocol::whatsapp::Part;
+use blank_whatsapp::{Chooses, ChosenStands};
+use reqwest::Method;
+use serde_json::json;
+use tokio::sync::Notify;
+
+use super::{AtMeta, asked_of, lists, write};
+use crate::{
+    shared::{Shared, unix_secs},
+    whatsapp::{
+        meta::{Meta, MetaError},
+        news,
+    },
+};
+
+/// How often Meta is asked about a campaign: while something has just changed, otherwise, and
+/// once it is over.
+const SOON: Duration = Duration::from_secs(30);
+const EVERY: Duration = Duration::from_secs(5 * 60);
+const OVER: Duration = Duration::from_secs(60 * 60);
+
+/// For how long something has just changed, in seconds.
+const JUST: i64 = 10 * 60;
+
+/// What the server keeps of the campaigns that Meta has.
+#[derive(Default)]
+pub(crate) struct Looking {
+    woken: Notify,
+    last: Mutex<HashMap<String, Instant>>,
+}
+
+impl Looking {
+    /// Something happened to this campaign.
+    pub(super) fn wake(&self, campaign: &str) {
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        last.remove(campaign);
+        self.woken.notify_one();
+    }
+
+    /// Whether this campaign was looked at long enough ago. Its next turn counts from now, so that
+    /// what happens while it is looked at isn't missed.
+    fn has_turn(&self, campaign: &str, wait: Duration) -> bool {
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        let soon = |last: &Instant| last.elapsed() + Duration::from_secs(1) < wait;
+        let turn = !last.get(campaign).is_some_and(soon);
+        if turn {
+            last.insert(campaign.to_string(), Instant::now());
+        }
+        turn
+    }
+}
+
+pub(crate) async fn work(shared: Arc<Shared>) {
+    loop {
+        if let Some(db) = shared.database().filter(|_| !shared.is_moving())
+            && let Err(error) = round(&shared, &db).await
+        {
+            tracing::warn!(reason = %format!("{error:#}"), "the campaigns at Meta were not read");
+        }
+        tokio::select! {
+            () = tokio::time::sleep(SOON) => {}
+            () = shared.whatsapp.at_meta.woken.notified() => {
+                // News of the same thing often come together.
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        }
+    }
+}
+
+/// Looks at every campaign whose turn it is.
+async fn round(shared: &Arc<Shared>, db: &Database) -> anyhow::Result<()> {
+    let campaigns = db.whatsapp_campaigns_at_meta().await?;
+    let Some(account) = db.whatsapp_account(WhatsAppBy::Blank).await? else {
+        return Ok(());
+    };
+    for campaign in campaigns {
+        let just = unix_secs() as i64 - campaign.state_at < JUST;
+        let wait = match campaign.state.as_str() {
+            _ if just => SOON,
+            "finished" => OVER,
+            _ => EVERY,
+        };
+        if !shared.whatsapp.at_meta.has_turn(&campaign.name, wait) {
+            continue;
+        }
+        if let Err(error) = look_at(shared, db, &account, campaign).await {
+            tracing::info!(reason = %format!("{error:#}"), "a campaign at Meta was not looked at");
+        }
+    }
+    Ok(())
+}
+
+async fn look_at(
+    shared: &Arc<Shared>,
+    db: &Database,
+    account: &WhatsAppAccount,
+    row: WhatsAppCampaign,
+) -> anyhow::Result<()> {
+    let Some(id) = row.meta_id.clone() else {
+        return Ok(());
+    };
+    let meta = Meta::of(shared, &account.id).map_err(why)?;
+    let with = json!({ "fields": format!("status,{}", Chooses::AT_META) });
+    let stands = match meta.ask(Method::GET, &id, &with).await {
+        Ok(said) => ChosenStands::read(&said),
+        // Somebody deleted it at Meta.
+        Err(MetaError::No(no)) if no.number == 100 => {
+            let gone = ChosenStands {
+                state: "stopped",
+                why: Some("TEMPLATE_DELETED".to_string()),
+            };
+            Some(gone)
+        }
+        Err(no) => return Err(why(no)),
+    };
+    let now = unix_secs() as i64;
+    let stands = stands.filter(|_| row.state != "finished");
+    let over = stands
+        .as_ref()
+        .is_some_and(|stands| stands.state == "finished");
+    let list = AtMeta::of(&row).list;
+    let change = move |row: &mut WhatsAppCampaign| {
+        if let Some(stands) = stands.filter(|_| row.state != "finished" && row.meta_id == Some(id))
+        {
+            if row.state != stands.state {
+                (row.state, row.state_at) = (stands.state.to_string(), now);
+            }
+            row.why = stands.why;
+        }
+        if row.state == "sending" {
+            row.started_at = row.started_at.or(Some(now));
+        }
+        if row.state == "finished" {
+            row.ended_at = row.ended_at.or(Some(now));
+        }
+        if let Some(asked) = asked_of(row).filter(|_| over) {
+            let at_meta = AtMeta {
+                list: None,
+                ..AtMeta::of(row)
+            };
+            write(row, &asked, &at_meta);
+        }
+    };
+    let before = row.clone();
+    let changed = db
+        .change_whatsapp_row(WhatsAppBy::Blank, &[&row.name], change)
+        .await?;
+    if changed.is_some_and(|now| now != before) {
+        news::changed(shared, &[Part::Campaigns], None);
+    }
+    if let Some(list) = list.filter(|_| over) {
+        lists::forget(&meta, &list).await;
+    }
+    Ok(())
+}
+
+/// Why Meta gave nothing, for the log: only its numbers.
+fn why(error: MetaError) -> anyhow::Error {
+    crate::whatsapp::templates::copy::why(error)
+}
