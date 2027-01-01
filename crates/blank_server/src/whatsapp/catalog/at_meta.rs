@@ -84,6 +84,14 @@ pub(super) async fn products(
     Err(MetaError::NoAnswer)
 }
 
+/// What a catalog is called.
+pub(super) async fn name(meta: &Meta<'_>, catalog: &str) -> Result<String, MetaError> {
+    let said = meta
+        .ask(Method::GET, catalog, &json!({ "fields": "id,name" }))
+        .await?;
+    Ok(said["name"].as_str().unwrap_or_default().to_string())
+}
+
 /// Hands over what products should be at Meta from now on. Gives Meta's name for the package
 /// when it still has to work on it, and the products it didn't take, each with why.
 pub(super) async fn give(

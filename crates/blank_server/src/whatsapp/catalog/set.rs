@@ -13,6 +13,7 @@ use serde_json::json;
 use super::{
     at_meta,
     list::{self, Products},
+    parts,
     setup::Setup,
 };
 use crate::whatsapp::{
@@ -22,9 +23,14 @@ use crate::whatsapp::{
     news,
 };
 
+/// How a catalog is chosen whose products aren't in a list of the owner's. A form sends nothing
+/// instead.
+const AT_META: &str = "A catalog you have at Meta";
+
 /// What is set, once everything in it was found.
 #[derive(Default)]
 struct Chosen {
+    /// Nothing for a catalog at Meta.
     list: Option<(WhatsAppProductList, WhatsAppProductColumns)>,
     columns: ProductColumns,
     /// The id of the list for orders.
@@ -40,9 +46,6 @@ pub(in crate::whatsapp) async fn set_catalog(
     let account = account.map_err(broke)?;
     let account = account.ok_or_else(|| vec![MetaError::NoKey.refusal()])?;
     let mut wrong = Vec::new();
-    if with.list.trim().is_empty() {
-        wrong.push(wont_work("list", ""));
-    }
     let chosen = chosen(work, &with, &mut wrong).await.map_err(broke)?;
     let warned = nothing_stops(wrong)?;
     let products = match &chosen.list {
@@ -74,7 +77,7 @@ async fn chosen(
 ) -> anyhow::Result<Chosen> {
     let mut chosen = Chosen::default();
     let named = with.list.trim();
-    if !named.is_empty() {
+    if !named.is_empty() && named != AT_META {
         let list = work.db.whatsapp_product_list(Some(named), named).await?;
         match list {
             Some(list) => {
@@ -162,6 +165,10 @@ async fn keep(
     let db = &work.db;
     let meta = Meta::of(&work.shared, &account.id).map_err(|no| vec![no.refusal()])?;
     let before = Setup::of(account);
+    let at_meta = match &chosen.list {
+        Some(_) => None,
+        None => Some(there_already(&meta, account).await?),
+    };
     let moves = before
         .as_ref()
         .is_none_or(|before| before.list.is_some() != chosen.list.is_some());
@@ -173,6 +180,9 @@ async fn keep(
             setup.id = None;
         }
         setup.name = None;
+        if let Some((id, name)) = at_meta {
+            (setup.id, setup.name) = (Some(id), Some(name));
+        }
         setup.list = list;
         setup.columns = chosen.columns;
         setup.orders_go_to = chosen.orders;
@@ -200,4 +210,21 @@ async fn keep(
     });
     back.await.map_err(broke)?;
     Err(why.refusals())
+}
+
+/// The catalog that the account has at Meta, and its name.
+async fn there_already(
+    meta: &Meta<'_>,
+    account: &WhatsAppAccount,
+) -> Result<(String, String), Vec<Refusal>> {
+    let found = async {
+        let Some(id) = parts::connected(meta, &account.id).await? else {
+            return Ok(None);
+        };
+        let name = at_meta::name(meta, &id).await?;
+        Ok(Some((id, name)))
+    };
+    let found: Result<_, MetaError> = found.await;
+    let found = found.map_err(|no| vec![no.refusal()])?;
+    found.ok_or_else(|| vec![wont_work("list", AT_META)])
 }
