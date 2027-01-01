@@ -174,4 +174,23 @@ impl GroupInfo {
             .child(button)
             .children(question)
     }
+
+    /// The end of the group.
+    pub(super) fn end(&self, group: &Group, cx: &mut Context<Self>) -> Div {
+        let people = count(group.members.len() as u64);
+        let words = format!(
+            "This removes all {people} people and closes the group. The messages stay in Blank."
+        );
+        let delete = Button::new("delete-group", "Delete group")
+            .danger()
+            .full()
+            .disabled(self.doing.is_some())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.ask(Spot::Delete, words.clone(), "Delete group", window, cx);
+            }));
+        let delete = div().relative().child(delete);
+        section(cx)
+            .child(delete.children(self.question(&Spot::Delete)))
+            .children(self.why_not(&Spot::Delete, cx))
+    }
 }

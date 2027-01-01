@@ -8,7 +8,7 @@ use blank_protocol::{
 };
 use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
-use blank_whatsapp::{Function, SendGroupLink};
+use blank_whatsapp::{DeleteGroup, Function, SendGroupLink};
 use gpui::{
     ClipboardItem, Context, Entity, IntoElement, Render, SharedString, Subscription, Task, Window,
     div, prelude::*, px,
@@ -36,6 +36,7 @@ pub(super) enum Spot {
     NewLink,
     /// Somebody in the group, or who wants to be, by their id.
     Member(String),
+    Delete,
 }
 
 /// The side panel of one group.
@@ -128,6 +129,13 @@ impl GroupInfo {
                 self.run::<SendGroupLink>(Spot::NewLink, &link, |_, _| {}, cx);
             }
             Some(Spot::Member(member)) => self.remove(&member, cx),
+            Some(Spot::Delete) => {
+                let group = DeleteGroup {
+                    group: self.id.clone(),
+                };
+                let done = |this: &mut Self, cx: &mut Context<Self>| this.frame.close_side(cx);
+                self.run::<DeleteGroup>(Spot::Delete, &group, done, cx);
+            }
             None => {}
         }
     }
@@ -230,5 +238,6 @@ impl Render for GroupInfo {
             .children(open.then(|| self.link(&group, cx)))
             .children(open.then(|| self.requests(&group, cx)).flatten())
             .child(self.people(&group, open, cx))
+            .children(open.then(|| self.end(&group, cx)))
     }
 }
