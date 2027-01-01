@@ -294,13 +294,18 @@ impl SheetWhatsApp {
     fn told(&mut self, told: Entity<OpenChat>, event: &OpenChatEvent, cx: &mut Context<Self>) {
         match event {
             OpenChatEvent::Found(chat) => {
-                let is_it = |shown: &&mut Shown| {
+                let chat = Some(chat.to_string());
+                let is_it = |shown: &Shown| {
                     let open = shown.open.as_ref();
                     open.is_some_and(|(open, _)| *open == told)
                 };
-                if let Some(shown) = self.chats.iter_mut().find(is_it) {
-                    shown.chat = Some(chat.to_string());
+                // When two chats became one, the one that stays may stand here already.
+                self.chats
+                    .retain(|shown| is_it(shown) || shown.chat != chat);
+                if let Some(shown) = self.chats.iter_mut().find(|shown| is_it(shown)) {
+                    shown.chat = chat;
                 }
+                cx.notify();
             }
             OpenChatEvent::WriteTo(somebody) => {
                 self.frame.open(Place::ChatWith(somebody.clone()), cx);
