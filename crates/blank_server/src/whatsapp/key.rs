@@ -1,7 +1,10 @@
 //! The key Meta gave the business for its WhatsApp account, kept in a private file in the
 //! workspace's own folder. It is never in the database and never printed.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -9,9 +12,15 @@ use serde::{Deserialize, Serialize};
 const FOLDER: &str = "whatsapp";
 
 /// The key of one account. It has no `Debug`, so that it is never printed by accident.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Key {
     pub(super) token: String,
+    /// The six digits each number was registered with, by Meta's id of the number.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) pins: BTreeMap<String, String>,
+    /// Where Meta was told to send what happens in the chats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) address: Option<String>,
 }
 
 /// The file the key of this account lives in, or `None` when its id can't name a file.
@@ -24,10 +33,16 @@ fn bad_account() -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad account id")
 }
 
-/// Keeps the key of this account.
-pub(super) fn keep(state_dir: &Path, account: &str, key: &Key) -> std::io::Result<()> {
+/// Changes what is kept of this account, or begins keeping it.
+pub(super) fn change(
+    state_dir: &Path,
+    account: &str,
+    change: impl FnOnce(&mut Key),
+) -> std::io::Result<()> {
     let path = path(state_dir, account).ok_or_else(bad_account)?;
-    let bytes = serde_json::to_vec(key).map_err(std::io::Error::other)?;
+    let mut key = read(state_dir, account).unwrap_or_default();
+    change(&mut key);
+    let bytes = serde_json::to_vec(&key).map_err(std::io::Error::other)?;
     crate::private_file::write(&path, &bytes)
 }
 
