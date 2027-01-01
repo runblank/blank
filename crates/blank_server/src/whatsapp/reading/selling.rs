@@ -19,7 +19,7 @@ use serde_json::Value;
 use super::{failed, file_at, filled, find, list_called, listed, whole};
 use crate::{
     shared::Shared,
-    whatsapp::payments::{RefundStands, Refunds},
+    whatsapp::payments::{RefundStands, Refunded, Refunds},
 };
 
 /// A part of the products of the catalog.
@@ -140,7 +140,28 @@ pub(super) async fn payments_of(
 }
 
 fn payment_now(payment: &WhatsAppPayment) -> PaymentNow {
-    let refund = Refunds::of(payment).last().map(|refund| RefundNow {
+    PaymentNow {
+        state: state(&payment.state),
+        at: payment.state_at,
+        with: payment.paid_with.clone(),
+        why: payment.why.clone(),
+        step: OrderState::of(&payment.step),
+        refunds: refunds_now(payment),
+        by_upi: payment.company.as_deref() == Some(BY_UPI),
+    }
+}
+
+fn refunds_now(payment: &WhatsAppPayment) -> Vec<RefundNow> {
+    let all = Refunds::of(payment);
+    let has_failed = |refund: &Refunded| refund.state == RefundStands::Failed;
+    let tried_again = |failed: &Refunded| {
+        let mut others = all.iter().filter(|other| *other != failed);
+        others.any(|other| other.asked_at >= failed.at)
+    };
+    let shown = all
+        .iter()
+        .filter(|refund| !(has_failed(refund) && tried_again(refund)));
+    let now = shown.map(|refund| RefundNow {
         amount: Money {
             amount: refund.amount,
             currency: payment.currency.clone(),
@@ -152,17 +173,9 @@ fn payment_now(payment: &WhatsAppPayment) -> PaymentNow {
         },
         instant: refund.instant,
         at: refund.at,
-        why: (refund.state == RefundStands::Failed).then(|| REFUND_FAILED.to_string()),
+        why: has_failed(refund).then(|| REFUND_FAILED.to_string()),
     });
-    PaymentNow {
-        state: state(&payment.state),
-        at: payment.state_at,
-        with: payment.paid_with.clone(),
-        why: payment.why.clone(),
-        step: OrderState::of(&payment.step),
-        refund,
-        by_upi: payment.company.as_deref() == Some(BY_UPI),
-    }
+    now.collect()
 }
 
 fn state(state: &str) -> PaymentState {

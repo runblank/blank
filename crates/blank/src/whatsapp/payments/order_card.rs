@@ -37,8 +37,8 @@ pub fn order_card(payment: &Payment, around: &Around, cx: &App) -> AnyElement {
         let step = step.map(|step| StateMark::new(StateTone::Still, step.name()));
         state_line(now.mark(), now.since(payment.pay_before), cx).children(step)
     });
-    let refund = now.and_then(|now| now.refund.as_ref());
-    let refund = refund.map(|refund| state_line(refund_mark(refund), refund_words(refund), cx));
+    let refunds = now.map_or(&[][..], |now| &now.refunds).iter();
+    let refunds = refunds.map(|refund| state_line(refund_mark(refund), refund_words(refund), cx));
     div()
         .mb(px(6.0))
         .pb(px(3.0))
@@ -47,7 +47,7 @@ pub fn order_card(payment: &Payment, around: &Around, cx: &App) -> AnyElement {
         .child(room(WIDTH))
         .child(box_with(picture, title, line, around, cx).children(menu))
         .children(state)
-        .children(refund)
+        .children(refunds)
         .into_any_element()
 }
 

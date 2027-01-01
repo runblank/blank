@@ -51,8 +51,8 @@ pub struct OrderNow {
     with: Option<String>,
     /// What the customer was told last about the order itself.
     pub step: Option<OrderState>,
-    /// What went back to the customer, or is on its way to them.
-    pub refund: Option<RefundNow>,
+    /// What went back to the customer, or is on its way to them, the oldest first.
+    pub refunds: Vec<RefundNow>,
     /// Only the business itself can give the money back, in its own UPI app.
     by_upi: bool,
 }
@@ -64,7 +64,7 @@ impl From<PaymentNow> for OrderNow {
             at: now.at,
             with: now.with,
             step: now.step,
-            refund: now.refund,
+            refunds: now.refunds,
             by_upi: now.by_upi,
         }
     }
@@ -87,7 +87,7 @@ impl OrderNow {
             at,
             with: None,
             step: None,
-            refund: None,
+            refunds: Vec::new(),
             by_upi: false,
         }
     }
@@ -102,8 +102,8 @@ impl OrderNow {
         match self.state {
             PaymentState::Waiting => (StateTone::Waits, "Waiting for payment"),
             PaymentState::Paid => (StateTone::Good, "Paid"),
-            // The line of the refund says the rest.
-            PaymentState::Refunded if self.refund.is_some() => (StateTone::Good, "Paid"),
+            // The lines of the refunds say the rest.
+            PaymentState::Refunded if !self.refunds.is_empty() => (StateTone::Good, "Paid"),
             PaymentState::Failed => (StateTone::Bad, "Payment failed"),
             PaymentState::NotPaidInTime => (StateTone::Bad, "Not paid in time"),
             PaymentState::Canceled => (StateTone::Still, "Canceled"),
@@ -156,10 +156,9 @@ impl OrderNow {
 
     /// Money went back already, or is on its way.
     fn was_refunded(&self) -> bool {
-        match &self.refund {
-            Some(refund) => refund.state != RefundState::Failed,
-            None => self.state == PaymentState::Refunded,
-        }
+        let mut refunds = self.refunds.iter();
+        self.state == PaymentState::Refunded
+            || refunds.any(|refund| refund.state != RefundState::Failed)
     }
 
     /// Everything that can be done with the order.

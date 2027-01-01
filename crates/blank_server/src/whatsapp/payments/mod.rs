@@ -20,7 +20,7 @@ mod stands;
 
 pub(super) use goes_on::{order_in, steps_told};
 pub(super) use refund::refund;
-pub(super) use refunds::{RefundStands, Refunds};
+pub(super) use refunds::{RefundStands, Refunded, Refunds};
 pub(super) use remove::remove_payment_account;
 
 /// A payment or the step of an order is different now.

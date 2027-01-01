@@ -142,9 +142,10 @@ pub struct PaymentNow {
     /// How far the order is. Missing as long as the customer was told nothing about it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<OrderState>,
-    /// The money that goes back, or went back.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub refund: Option<RefundNow>,
+    /// The money that goes back, or went back, the oldest first. One that failed stands here
+    /// until somebody tried again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refunds: Vec<RefundNow>,
     /// It goes to a UPI ID. Meta tells nothing of such a payment, and it is given back in the
     /// owner's own UPI app.
     #[serde(default)]
