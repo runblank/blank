@@ -101,7 +101,8 @@ impl TemplateAtMeta {
         let parts = said["components"].as_array();
         let parts: &[Value] = parts.map(Vec::as_slice).unwrap_or_default();
         let file = fill(&mut template, parts);
-        let file = file.map(|file| (AT_TOP.to_string(), file));
+        let mut files: BTreeMap<_, _> = special_read::files(said).collect();
+        files.extend(file.map(|file| (AT_TOP.to_string(), file)));
         if let Some(kind) = special_read::read(category, said) {
             // What a kind has fields for stands among the buttons too.
             if !keeps(&kind, category).buttons {
@@ -119,7 +120,7 @@ impl TemplateAtMeta {
             state,
             quality: quality(said["quality_score"]["score"].as_str().unwrap_or_default()),
             template,
-            files: file.into_iter().collect(),
+            files,
             moved_from: other("previous_category"),
             moves_to: other("correct_category"),
             changed_at: said["last_updated_time"].as_i64(),

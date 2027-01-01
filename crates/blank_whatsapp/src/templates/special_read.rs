@@ -3,7 +3,10 @@
 
 use serde_json::Value;
 
-use crate::{Booking, Category, CodeApp, CodeApps, LimitedOffer, TemplateKind};
+use crate::{
+    Booking, ButtonKind, Carousel, CarouselCard, Category, CodeApp, CodeApps, FileRef,
+    LimitedOffer, ProductCarousel, TemplateKind,
+};
 
 use super::{
     from_meta::button,
@@ -14,6 +17,8 @@ use super::{
 struct Said<'a> {
     parts: &'a [Value],
     buttons: Vec<&'a Value>,
+    /// The parts of each card.
+    cards: Vec<&'a [Value]>,
 }
 
 fn list(value: &Value) -> &[Value] {
@@ -40,9 +45,11 @@ fn buttons(parts: &[Value]) -> Vec<&Value> {
 impl<'a> Said<'a> {
     fn of(said: &'a Value) -> Said<'a> {
         let parts = list(&said["components"]);
+        let cards = part(parts, "CAROUSEL").map_or(&[][..], |part| list(&part["cards"]));
         Said {
             parts,
             buttons: buttons(parts),
+            cards: cards.iter().map(|card| list(&card["components"])).collect(),
         }
     }
 
@@ -67,6 +74,13 @@ impl<'a> Said<'a> {
 /// Which special kind a template of Meta's list is, with its fields. Nothing for an ordinary one.
 pub(super) fn read(category: Category, whole: &Value) -> Option<TemplateKind> {
     let said = Said::of(whole);
+    if let Some(first) = said.cards.first() {
+        let head = part(first, "HEADER").map(|head| &head["format"]);
+        return Some(match head.is_some_and(|format| format == "PRODUCT") {
+            true => TemplateKind::ProductCarousel(product_cards(first)),
+            false => TemplateKind::Carousel(carousel(&said.cards)),
+        });
+    }
     if let Some(offer) = part(said.parts, "LIMITED_TIME_OFFER") {
         return Some(TemplateKind::LimitedOffer(limited_offer(offer, &said)));
     }
@@ -114,6 +128,71 @@ pub(super) fn read(category: Category, whole: &Value) -> Option<TemplateKind> {
             accepted,
             ..apps(button)
         }))
+    }
+}
+
+/// The addresses of the files on the cards, with the fields they stand in.
+pub(super) fn files(whole: &Value) -> impl Iterator<Item = (String, String)> {
+    let cards = Said::of(whole).cards.into_iter().enumerate();
+    cards.filter_map(|(place, card)| {
+        let head = part(card, "HEADER")?;
+        let address = head["example"]["header_handle"][0].as_str()?;
+        Some((CarouselCard::file_at(place), address.to_string()))
+    })
+}
+
+fn carousel(cards: &[&[Value]]) -> Carousel {
+    let first = cards.first().copied().unwrap_or_default();
+    let head = part(first, "HEADER").map(|head| &head["format"]);
+    let kinds = buttons(first);
+    let kind = |place: usize| -> Option<ButtonKind> {
+        kinds
+            .get(place)
+            .and_then(|said| button(said))
+            .map(|button| button.kind)
+    };
+    let cards = cards.iter().map(|card| {
+        let buttons = buttons(card);
+        let of = |place: usize, field: &str| {
+            let button = buttons.get(place);
+            button
+                .map(|button| text(&button[field]))
+                .unwrap_or_default()
+        };
+        let behind = |place: usize| match kind(place) {
+            Some(ButtonKind::Website) => of(place, "url"),
+            Some(ButtonKind::PhoneNumber) => of(place, "phone_number"),
+            _ => String::new(),
+        };
+        CarouselCard {
+            file: Some(FileRef::default()),
+            text: part(card, "BODY")
+                .map(|body| text(&body["text"]))
+                .unwrap_or_default(),
+            labels: [of(0, "text"), of(1, "text")],
+            values: [behind(0), behind(1)],
+        }
+    });
+    Carousel {
+        video: head.is_some_and(|format| format == "VIDEO"),
+        has_text: part(first, "BODY").is_some(),
+        buttons: [kind(0), kind(1)],
+        cards: cards.collect(),
+    }
+}
+
+fn product_cards(card: &[Value]) -> ProductCarousel {
+    let website = buttons(card)
+        .into_iter()
+        .find(|button| button["type"] == "URL");
+    match website.and_then(button) {
+        Some(website) => ProductCarousel {
+            website: true,
+            label: website.text,
+            address: website.value,
+            dynamic: website.dynamic,
+        },
+        None => ProductCarousel::default(),
     }
 }
 
