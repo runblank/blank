@@ -56,6 +56,7 @@ pub(crate) struct WhatsApp {
     heard: account_news::Heard,
     copying: templates::copy::Copying,
     library: templates::library::Library,
+    counting: templates::figures::Counting,
     /// Only one account is set up, looked at or changed at a time.
     alone: tokio::sync::Mutex<()>,
     outbox: outbox::Outbox,
@@ -75,6 +76,7 @@ impl WhatsApp {
             heard: account_news::Heard::default(),
             copying: templates::copy::Copying::default(),
             library: templates::library::Library::default(),
+            counting: templates::figures::Counting::default(),
             alone: tokio::sync::Mutex::default(),
             outbox: outbox::Outbox::default(),
             uploads: uploads::Uploads::default(),
@@ -177,6 +179,7 @@ pub(crate) async fn answer(
         }
         call::WhatsAppTemplates::NAME => {
             templates::copy::opened(shared);
+            templates::figures::opened(shared);
             reply::<call::WhatsAppTemplates, _>(params, |asked| reading::templates::list(db, asked))
                 .await
         }
@@ -185,6 +188,7 @@ pub(crate) async fn answer(
                 .await
         }
         call::WhatsAppTemplateResults::NAME => {
+            templates::figures::opened(shared);
             reply::<call::WhatsAppTemplateResults, _>(params, |asked| {
                 reading::templates::results(db, asked)
             })

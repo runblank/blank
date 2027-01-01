@@ -10,6 +10,7 @@ mod asked;
 pub(super) mod change;
 pub(super) mod copy;
 pub(super) mod delete;
+pub(super) mod figures;
 mod given;
 pub(super) mod library;
 mod now;

@@ -262,7 +262,7 @@ pub(super) async fn one(
 }
 
 /// Why Meta gave nothing, for the log: only its numbers.
-fn why(error: MetaError) -> anyhow::Error {
+pub(super) fn why(error: MetaError) -> anyhow::Error {
     match error {
         MetaError::No(no) => anyhow::anyhow!("Meta said no with number {}", no.number),
         MetaError::NoKey => anyhow::anyhow!("there is no key for the account"),
