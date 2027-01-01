@@ -12,7 +12,7 @@ use serde_json::json;
 use super::{
     audience::Reach,
     chosen_by_meta::{self, is_at_meta},
-    draft::{Looked, look_at},
+    draft::{Looked, can_wait, look_at},
     kept::{self, object},
 };
 use crate::whatsapp::{
@@ -55,7 +55,9 @@ pub(in crate::whatsapp) async fn save_campaign(
         }
         object(&kept)
     });
-    found.extend(check(&with, &known));
+    let wrong = check(&with, &known).into_iter();
+    // What Meta has already has to be right.
+    found.extend(wrong.filter(|wrong| at_meta.is_some() || !can_wait(work, wrong)));
     let was_scheduled = before
         .as_ref()
         .is_some_and(|row| row.state == "scheduled" || is_at_meta(row));
@@ -72,7 +74,7 @@ pub(in crate::whatsapp) async fn save_campaign(
     else {
         return Err(vec![Refusal::new(blank_db::NOT_SAVED)]);
     };
-    let saved = says(&with.name, &reach);
+    let saved = says(&with.name, reach.as_ref());
     if step == Step::Check {
         return Ok((Came::Would(json!(saved)), warned));
     }
@@ -80,23 +82,22 @@ pub(in crate::whatsapp) async fn save_campaign(
     let (name, price) = (with.name.clone(), with.highest_price.map(kept::price));
     let write = move |row: &mut WhatsAppCampaign| {
         row.name = name;
-        row.template = Some(template.name);
-        row.language = Some(template.language);
+        (row.template, row.language) = template.map(|row| (row.name, row.language)).unzip();
         row.currency = Some(currency).filter(|currency| !currency.is_empty());
         row.highest_price = price;
         row.meta_chooses = meta_chooses;
         row.edited_at = 0;
-        asked.keep(Some(list), row);
+        asked.keep(list, row);
         to_drafts(row);
     };
     if let Some(row) = at_meta {
         if chosen_by_meta::save(work, stands, row, write).await? {
-            keep_reach(work, &with.name, &reach).await?;
+            keep_reach(work, &with.name, reach.as_ref()).await?;
         }
         return Ok((Came::Done(saved), warned));
     }
     put_away(work, before, write).await?;
-    keep_reach(work, &with.name, &reach).await?;
+    keep_reach(work, &with.name, reach.as_ref()).await?;
     news::changed(&work.shared, &[Part::Campaigns, Part::Standing], None);
     Ok((Came::Done(saved), warned))
 }
@@ -180,13 +181,14 @@ async fn before(
 }
 
 /// What a person looks at before it goes out.
-fn says(name: &str, reach: &Reach) -> SavedCampaign {
+fn says(name: &str, reach: Option<&Reach>) -> SavedCampaign {
+    let without = reach.into_iter().flat_map(|reach| &reach.left_out);
     SavedCampaign {
         name: name.to_string(),
-        people: reach.found.people,
-        left_out: reach.left_out.iter().map(left_out).collect(),
-        cost: reach.cost.clone(),
-        days: reach.each_day(),
+        people: reach.map_or(0, |reach| reach.found.people),
+        left_out: without.map(left_out).collect(),
+        cost: reach.and_then(|reach| reach.cost.clone()),
+        days: reach.map(Reach::each_day).unwrap_or_default(),
     }
 }
 
@@ -205,14 +207,20 @@ fn left_out(left: &LeftOut) -> (String, u64) {
 }
 
 /// Keeps on the row how many would get it.
-pub(super) async fn keep_reach(work: &Work, name: &str, reach: &Reach) -> Result<(), Vec<Refusal>> {
+pub(super) async fn keep_reach(
+    work: &Work,
+    name: &str,
+    reach: Option<&Reach>,
+) -> Result<(), Vec<Refusal>> {
     let Some(db) = work.shared.database() else {
         return Ok(());
     };
-    let left_out = reach.left_out.iter().map(|left| left.count).sum();
-    let cost = reach.cost.as_ref().map_or(0, reading::ten_thousandths);
-    let people = (reach.found.people, left_out);
-    db.whatsapp_campaign_reaches(name, people, cost)
+    let left_out = reach.into_iter().flat_map(|reach| &reach.left_out);
+    let left_out = left_out.map(|left| left.count).sum();
+    let cost = reach.and_then(|reach| reach.cost.as_ref());
+    let cost = cost.map_or(0, reading::ten_thousandths);
+    let people = reach.map_or(0, |reach| reach.found.people);
+    db.whatsapp_campaign_reaches(name, (people, left_out), cost)
         .await
         .map_err(broke)
 }

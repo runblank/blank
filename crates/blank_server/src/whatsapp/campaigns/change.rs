@@ -168,7 +168,7 @@ async fn duplicate(
         let page = WhatsAppAudiencePage::default();
         let reach = asked.reach(&work.shared, &work.db, page).await;
         if let Some(reach) = reach.map_err(broke)? {
-            keep_reach(work, &row.name, &reach).await?;
+            keep_reach(work, &row.name, Some(&reach)).await?;
         }
     }
     Ok(row)
