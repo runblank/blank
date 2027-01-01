@@ -165,15 +165,17 @@ impl LinkPeople {
         Some(list_count(words, cx))
     }
 
-    fn row(&self, person: &LinkPerson, search: &str, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn row(
+        &self,
+        person: &LinkPerson,
+        search: &str,
+        wrote_width: f32,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let colors = cx.theme().colors;
         let picked = self.is_picked(person);
         let off = self.in_review.is_some() && person.wrote_at.is_none();
         let tick = if picked { Tick::Ticked } else { Tick::Empty };
-        let wrote = person.wrote_at.map(|at| {
-            let day = When::at(at).day_line(When::now());
-            format!("Wrote {}", day.to_lowercase())
-        });
         let row = div()
             .id(SharedString::from(person.phone.clone()))
             .flex()
@@ -203,10 +205,10 @@ impl LinkPeople {
             .child(
                 div()
                     .flex_none()
-                    .w(px(92.0))
+                    .w(px(wrote_width))
                     .whitespace_nowrap()
                     .text_color(colors.soft)
-                    .children(wrote),
+                    .children(wrote(person)),
             );
         if off {
             return row.opacity(0.45);
@@ -216,6 +218,17 @@ impl LinkPeople {
             .hover(move |row| row.bg(colors.hover))
             .on_click(cx.listener(move |this, _, _, cx| this.press(&person, cx)))
     }
+}
+
+/// The day somebody wrote who can still be answered. A call keeps that open too, so it may be
+/// some days ago.
+fn wrote(person: &LinkPerson) -> Option<String> {
+    let at = When::at(person.wrote_at?);
+    let day = at.day_line(When::now());
+    Some(match day.as_str() {
+        "Today" | "Yesterday" => format!("Wrote {}", day.to_lowercase()),
+        _ => format!("Wrote {}", at.date()),
+    })
 }
 
 impl Focusable for LinkPeople {
@@ -233,7 +246,15 @@ impl Render for LinkPeople {
         let search = self.find.read(cx).words(cx).to_string();
         let people = self.shown.iter().flat_map(|shown| shown.rows.clone());
         let people: Vec<LinkPerson> = people.collect();
-        let rows = people.iter().map(|person| self.row(person, &search, cx));
+        let dated = |person| wrote(person).is_some_and(|words| words.ends_with(char::is_numeric));
+        let width = if people.iter().any(dated) {
+            124.0
+        } else {
+            92.0
+        };
+        let rows = people
+            .iter()
+            .map(|person| self.row(person, &search, width, cx));
         let rows: Vec<_> = rows.collect();
         let none = (self.shown.is_some() && rows.is_empty()).then(|| {
             div()
