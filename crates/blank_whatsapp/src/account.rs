@@ -202,7 +202,8 @@ fn name_decided(value: &Value) -> AccountSaid {
 }
 
 /// A moment, which Meta writes as a number or as a text with one.
-fn moment(value: &Value) -> Option<i64> {
+/// A moment as Meta gives it, in seconds since 1970 (UTC), as a number or as text.
+pub(crate) fn moment(value: &Value) -> Option<i64> {
     value
         .as_i64()
         .or_else(|| value.as_str()?.parse().ok())
