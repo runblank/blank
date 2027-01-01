@@ -19,6 +19,7 @@ use super::{
 };
 use crate::whatsapp::{
     Frame, PlaceView, Somebody,
+    chats::Files,
     parts::{ChooseFor, ChooserEvent, Dialog, Judge, SendingTo, TakenTemplate, TemplateChooser},
 };
 
@@ -46,6 +47,9 @@ pub struct ChooseTemplate {
     /// It is known by now whether there is a chat.
     looked: bool,
     chooser: Option<(Entity<TemplateChooser>, Subscription)>,
+    /// The pictures on the phone.
+    files: Entity<Files>,
+    _pictured: Subscription,
     refused: Rc<RefCell<Refused>>,
     known: Option<Subscription>,
     reading: Option<Task<()>>,
@@ -54,6 +58,8 @@ pub struct ChooseTemplate {
 
 impl ChooseTemplate {
     pub fn new(chat: String, frame: Frame, cx: &mut Context<Self>) -> Self {
+        let files = cx.new(|_| Files::new(frame.store().cloned()));
+        let pictured = cx.observe(&files, |_, _, cx| cx.notify());
         let mut this = Self {
             frame,
             focus: cx.focus_handle(),
@@ -64,6 +70,8 @@ impl ChooseTemplate {
             business: String::new(),
             looked: false,
             chooser: None,
+            files,
+            _pictured: pictured,
             refused: Rc::default(),
             known: None,
             reading: None,
@@ -148,8 +156,10 @@ impl ChooseTemplate {
             person: first.map(str::to_string),
             judge: Some(self.judge()),
         };
+        let files = self.files.clone();
         let why = ChooseFor {
             business: self.business.clone().into(),
+            pictures: Some(Rc::new(move |file, cx| Files::picture(&files, file, cx))),
             chosen: self.first.clone(),
             sending: Some(sending),
             ..ChooseFor::default()
