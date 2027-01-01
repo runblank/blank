@@ -137,6 +137,20 @@ impl CallSound {
         self.trouble.as_ref()
     }
 
+    /// Whether the other person doesn't hear this one.
+    pub fn is_muted(&self) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|current| current.sound.is_muted())
+    }
+
+    /// How loud this person is now, from 0 to 1. Ask again with each picture that shows it.
+    pub fn level(&self) -> f32 {
+        self.current
+            .as_ref()
+            .map_or(0.0, |current| current.sound.level())
+    }
+
     /// Takes a call that rings.
     pub fn take(&mut self, call: String, cx: &mut Context<Self>) {
         self.begin(Wish::Take(call), cx);
@@ -145,6 +159,14 @@ impl CallSound {
     /// Calls the person of a chat.
     pub fn make(&mut self, chat: String, cx: &mut Context<Self>) {
         self.begin(Wish::Make(chat), cx);
+    }
+
+    /// Keeps this person from being heard, or lets them be heard again.
+    pub fn mute(&mut self, muted: bool, cx: &mut Context<Self>) {
+        if let Some(current) = &self.current {
+            current.sound.mute(muted);
+            cx.notify();
+        }
     }
 
     /// Ends the call of this computer.
