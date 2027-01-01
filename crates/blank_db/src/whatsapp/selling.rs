@@ -84,7 +84,7 @@ kept! {
     "whatsapp.payments",
     "order_number = {}",
     "order_number chat amount through state !at why number currency message content @pay_until \
-     !state_at @paid_at paid_with meta_id step !step_at refunded refunds =reference @ask_at \
+     !state_at @paid_at paid_with meta_id step !step_at refunded refunds reference @ask_at \
      list row =company",
     /// One payment asked for in a chat. Amounts are in the smallest unit of the currency. It
     /// has no `Debug`, because of the customer's address.
@@ -114,8 +114,8 @@ kept! {
         pub step_at: i64,
         pub refunded: i64,
         pub refunds: Stored<Vec<serde_json::Value>>,
-        /// What Meta knows the order by, with only the signs that Meta takes. Postgres fills it
-        /// in.
+        /// What Meta knows the order by, with only the signs that Meta takes. Postgres gives it
+        /// one, and it can only change to another one that Meta was given for this order.
         pub reference: String,
         /// When Meta is asked next how it stands. Missing when nothing more is expected.
         pub ask_at: Option<i64>,

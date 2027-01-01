@@ -5,7 +5,7 @@ use anyhow::Context;
 use serde_json::Value;
 use sqlx::{AssertSqlSafe, PgConnection};
 
-use super::kept::{get, save, select};
+use super::kept::{add_many, get, save, select};
 use super::order_row::{OrderRow, order_row};
 use super::{Stored, WhatsAppBy, WhatsAppOrderList, WhatsAppPayment, WhatsAppRow, read, write};
 use crate::Database;
@@ -15,8 +15,8 @@ use crate::edits::apply_hand_changes_with;
 type OrderWords = Vec<&'static str>;
 
 impl Database {
-    /// Meta told something about an order, by the number it has there. Meta is asked about it
-    /// at once. Gives whether there is such an order.
+    /// Meta told something about an order, by any of the references that it was given. Meta is
+    /// asked about it at once. Gives whether there is such an order.
     pub fn whatsapp_payment_told(
         &self,
         reference: &str,
@@ -24,13 +24,75 @@ impl Database {
         let (db, reference) = (self.clone(), reference.to_string());
         self.run(async move {
             write(&db, WhatsAppBy::Blank, async |conn| {
-                let told =
-                    sqlx::query("UPDATE whatsapp.payments SET ask_at = now() WHERE reference = $1")
-                        .bind(&reference)
-                        .execute(conn)
-                        .await
-                        .context("note that a payment has news")?;
+                let told = sqlx::query(
+                    "UPDATE whatsapp.payments p SET ask_at = now() \
+                       FROM blank_core.whatsapp_references r \
+                      WHERE r.reference = $1 AND p.order_number = r.order_number",
+                )
+                .bind(&reference)
+                .execute(conn)
+                .await
+                .context("note that a payment has news")?;
                 Ok(told.rows_affected() > 0)
+            })
+            .await
+        })
+    }
+
+    /// Every reference that Meta was ever given for an order. The customer can pay by each.
+    pub fn whatsapp_payment_references(
+        &self,
+        order: &str,
+    ) -> impl Future<Output = anyhow::Result<Vec<String>>> + Send + 'static {
+        let (db, order) = (self.clone(), order.to_string());
+        self.run(async move {
+            read(&db, WhatsAppBy::Blank, async |conn| {
+                sqlx::query_scalar(
+                    "SELECT reference FROM blank_core.whatsapp_references \
+                      WHERE order_number = $1 ORDER BY reference",
+                )
+                .bind(&order)
+                .fetch_all(conn)
+                .await
+                .context("read the references of an order")
+            })
+            .await
+        })
+    }
+
+    /// Keeps the money that came for an order a second time as a payment of its own, so that it
+    /// can go back to where it came from. `paid` is that payment with the reference it was paid
+    /// by, and gets an order number that is free. Does nothing when it is kept already.
+    pub fn whatsapp_paid_twice(
+        &self,
+        paid: WhatsAppPayment,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            write(&db, WhatsAppBy::Blank, async |conn| {
+                let moved: Option<String> = sqlx::query_scalar(
+                    "UPDATE blank_core.whatsapp_references r SET order_number = ( \
+                         SELECT free FROM generate_series(1, 1000) n, \
+                                LATERAL (SELECT r.reference || CASE WHEN n > 1 THEN '-' || n \
+                                                                    ELSE '' END) f (free) \
+                          WHERE NOT EXISTS (SELECT 1 FROM whatsapp.payments p \
+                                             WHERE p.order_number = free) \
+                          ORDER BY n LIMIT 1) \
+                      WHERE r.reference = $1 AND r.order_number = $2 RETURNING r.order_number",
+                )
+                .bind(&paid.reference)
+                .bind(&paid.order_number)
+                .fetch_optional(&mut *conn)
+                .await
+                .context("find a number for what was paid twice")?;
+                let Some(order_number) = moved else {
+                    return Ok(());
+                };
+                let paid = WhatsAppPayment {
+                    order_number,
+                    ..paid
+                };
+                add_many(conn, &[paid], false).await.map(drop)
             })
             .await
         })
