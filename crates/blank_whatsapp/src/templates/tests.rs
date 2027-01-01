@@ -1,6 +1,6 @@
 //! A template goes to Meta and comes back the same.
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::{ButtonKind, Category, CodeText, Header, Template, TemplateButton, TemplateKind};
 
@@ -93,18 +93,22 @@ fn a_file_at_the_top_has_to_be_uploaded_first() {
     assert!(matches!(read.template.header, Header::Image { .. }));
 }
 
+/// Meta's own example for each special kind, in the capitals in which it lists them.
 #[test]
-fn a_special_kind_is_known_by_its_parts() {
-    let said = json!({
-        "id": "1", "name": "sale", "language": "en", "status": "PENDING", "category": "MARKETING",
-        "components": [
-            { "type": "BODY", "text": "Our sale ends soon." },
-            { "type": "LIMITED_TIME_OFFER", "limited_time_offer": { "text": "Ends soon" } },
-            { "type": "BUTTONS", "buttons": [{ "type": "COPY_CODE", "example": ["SALE"] }] },
-        ],
-    });
-    let read = TemplateAtMeta::read(&said).expect("a template");
-    assert_eq!(read.template.kind.name(), "Limited-time offer");
-    let sent = read.template.for_review(&TemplateIds::default());
-    assert!(sent.is_some());
+fn the_special_kinds_go_and_come_back_as_meta_shows_them() {
+    let examples: Map<String, Value> =
+        serde_json::from_str(include_str!("examples.json")).expect("JSON");
+    for (kind, example) in examples {
+        let read = back(example.clone());
+        assert_eq!(read.template.kind.name(), kind);
+        let cards = (0..).map_while(|place| read.files.get(&format!("kind.cards.{place}.file")));
+        let cards: Vec<String> = cards.cloned().collect();
+        let ids = TemplateIds {
+            file: read.files.get("header.file").map(String::as_str),
+            cards: &cards,
+            ..TemplateIds::default()
+        };
+        let sent = read.template.for_review(&ids).expect("JSON");
+        assert_eq!(sent, example, "{kind}");
+    }
 }

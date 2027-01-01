@@ -1,0 +1,75 @@
+{
+  "Carousel": {"name": "carousel_template_media_cards_v1", "language": "en_US", "category": "MARKETING", "parameter_format": "POSITIONAL", "components": [
+    {"type": "BODY", "text": "Rare succulents for sale! {{1}}, add these unique plants to your collection. Each of these rare succulents are {{2}} if you checkout using code {{3}}. Shop now and add some unique and beautiful plants to your collection!", "example": {"body_text": [["Pablo", "30%", "30OFF"]]}},
+    {"type": "CAROUSEL", "cards": [
+      {"components": [{"type": "HEADER", "format": "IMAGE", "example": {"header_handle": ["4::an..."]}}, {"type": "BUTTONS", "buttons": [{"type": "QUICK_REPLY", "text": "Send me more like this!"}, {"type": "URL", "text": "Shop", "url": "https://www.luckyshrub.com/rare-succulents/BLUE_ELF"}]}]},
+      {"components": [{"type": "HEADER", "format": "IMAGE", "example": {"header_handle": ["4::an..."]}}, {"type": "BUTTONS", "buttons": [{"type": "QUICK_REPLY", "text": "Send me more like this!"}, {"type": "URL", "text": "Shop", "url": "https://www.luckyshrub.com/rare-succulents/BUDDHA"}]}]},
+      {"components": [{"type": "HEADER", "format": "IMAGE", "example": {"header_handle": ["4::an..."]}}, {"type": "BUTTONS", "buttons": [{"type": "QUICK_REPLY", "text": "Send me more like this!"}, {"type": "URL", "text": "Shop", "url": "https://www.luckyshrub.com/rare-succulents/BLACK_PRINCE"}]}]}
+    ]}
+  ]},
+  "Limited-time offer": {"name": "limited_time_offer_caribbean_pkg_2023", "language": "en_US", "category": "MARKETING", "parameter_format": "POSITIONAL", "components": [
+    {"type": "HEADER", "format": "IMAGE", "example": {"header_handle": ["4::aW..."]}},
+    {"type": "LIMITED_TIME_OFFER", "limited_time_offer": {"text": "Expiring offer!", "has_expiration": true}},
+    {"type": "BODY", "text": "Good news, {{1}}! Use code {{2}} to get 25% off all Caribbean Destination packages!", "example": {"body_text": [["Pablo", "CARIBE25"]]}},
+    {"type": "BUTTONS", "buttons": [{"type": "COPY_CODE", "example": "CARIBE25"}, {"type": "URL", "text": "Book now!", "url": "https://awesomedestinations.com/offers?code={{1}}", "example": ["https://awesomedestinations.com/offers?ref=n3mtql"]}]}
+  ]},
+  "Booking": {"name": "succulent_walking_tour", "language": "en_US", "category": "UTILITY", "parameter_format": "NAMED", "components": [
+    {"type": "HEADER", "format": "TEXT", "text": "Native succulent walking tour"},
+    {"type": "BODY", "text": "Hi {{guest_name}}! Your walking tour is confirmed. A deposit of ${{deposit_amount}} has been received. See you in San Diego!", "example": {"body_text_named_params": [{"param_name": "guest_name", "example": "Alex"}, {"param_name": "deposit_amount", "example": "35"}]}},
+    {"type": "FOOTER", "text": "San Diego Succulent Tours"},
+    {"type": "BUTTONS", "buttons": [{"type": "BOOKING_STATUS", "booking_url": {"url": "https://zoom.us/j/98432167055"}, "booking_management_url": {"url": "https://sdsucculenttours.com/manage/tour-20260315-0412"}, "notes": {"text": "Hi Alex! We're excited to take you through Torrey Pines and Balboa Park to explore San Diego's native succulents, including Dudleya, coastal agave, and more.\n\n*What to bring:* comfortable walking shoes, sunscreen, and a water bottle.\n\nConfirmation No.: SDT-84302\nZoom passcode for the virtual option: 547291\n\nCan't make it? Please cancel at least 48 hours in advance. [Cancellation policy](https://sdsucculenttours.com/terms/2026-spring)"}}]}
+  ]},
+  "One-tap autofill": {"name": "authentication_code_autofill_button", "language": "en_US", "category": "AUTHENTICATION", "message_send_ttl_seconds": 60, "parameter_format": "POSITIONAL", "components": [
+    {"type": "BODY", "add_security_recommendation": true},
+    {"type": "FOOTER", "code_expiration_minutes": 10},
+    {"type": "BUTTONS", "buttons": [{"type": "OTP", "otp_type": "ONE_TAP", "text": "Copy Code", "autofill_text": "Autofill", "supported_apps": [{"package_name": "com.example.luckyshrub", "signature_hash": "K8a/AINcGX7"}]}]}
+  ]},
+  "Zero-tap autofill": {"name": "zero_tap_auth_template", "language": "en_US", "category": "AUTHENTICATION", "message_send_ttl_seconds": 60, "parameter_format": "POSITIONAL", "components": [
+    {"type": "BODY", "add_security_recommendation": true},
+    {"type": "FOOTER", "code_expiration_minutes": 5},
+    {"type": "BUTTONS", "buttons": [{"type": "OTP", "otp_type": "ZERO_TAP", "text": "Copy Code", "autofill_text": "Autofill", "zero_tap_terms_accepted": true, "supported_apps": [{"package_name": "com.example.luckyshrub", "signature_hash": "K8a/AINcGX7"}]}]}
+  ]},
+  "Catalog": {"name": "intro_catalog_offer", "language": "en_US", "category": "MARKETING", "parameter_format": "POSITIONAL", "components": [
+    {"type": "BODY", "text": "Now shop for your favorite products right here on WhatsApp! Get Rs {{1}} off on all orders above {{2}}Rs! Valid for your first {{3}} orders placed on WhatsApp!", "example": {"body_text": [["100", "400", "3"]]}},
+    {"type": "FOOTER", "text": "Best grocery deals on WhatsApp!"},
+    {"type": "BUTTONS", "buttons": [{"type": "CATALOG", "text": "View catalog"}]}
+  ]},
+  "One product": {"name": "spm_template_named_params", "language": "en_US", "category": "MARKETING", "parameter_format": "NAMED", "components": [
+    {"type": "HEADER", "format": "PRODUCT"},
+    {"type": "BODY", "text": "Use code {{code}} to get {{percent}} off our newest succulent!", "example": {"body_text_named_params": [{"param_name": "code", "example": "15OFF"}, {"param_name": "percent", "example": "15%"}]}},
+    {"type": "FOOTER", "text": "Offer ends September 22, 2024"},
+    {"type": "BUTTONS", "buttons": [{"type": "SPM", "text": "View"}]}
+  ]},
+  "Several products": {"name": "abandoned_cart", "language": "en_US", "category": "MARKETING", "parameter_format": "POSITIONAL", "components": [
+    {"type": "HEADER", "format": "TEXT", "text": "Forget something, {{1}}?", "example": {"header_text": ["Pablo"]}},
+    {"type": "BODY", "text": "Looks like you left these items in your cart, still interested? Use code {{1}} to get 10% off!", "example": {"body_text": [["10OFF"]]}},
+    {"type": "BUTTONS", "buttons": [{"type": "MPM", "text": "View items"}]}
+  ]},
+  "Product carousel": {"name": "carousel_template_product_cards_v1", "language": "en_US", "category": "MARKETING", "parameter_format": "POSITIONAL", "components": [
+    {"type": "BODY", "text": "Rare succulents for sale! {{1}}, add these unique plants to your collection. All three of these rare succulents are available for purchase on our website, and they come with a 100% satisfaction guarantee. Whether you're a seasoned succulent enthusiast or just starting your plant collection, these rare succulents are sure to impress. Shop now and add some unique and beautiful plants to your collection!", "example": {"body_text": [["Pablo"]]}},
+    {"type": "CAROUSEL", "cards": [
+      {"components": [{"type": "HEADER", "format": "PRODUCT"}, {"type": "BUTTONS", "buttons": [{"type": "SPM", "text": "View"}]}]},
+      {"components": [{"type": "HEADER", "format": "PRODUCT"}, {"type": "BUTTONS", "buttons": [{"type": "SPM", "text": "View"}]}]}
+    ]}
+  ]},
+  "Checkout button": {"name": "item_back_in_stock_v1", "language": "en_US", "category": "MARKETING", "parameter_format": "POSITIONAL", "components": [
+    {"type": "HEADER", "format": "IMAGE", "example": {"header_handle": ["3:NDU..."]}},
+    {"type": "BODY", "text": "Hi {{1}}! The {{2}} is back in stock! Order now before it's gone!", "example": {"body_text": [["Pablo", "Blue Elf Aloe"]]}},
+    {"type": "FOOTER", "text": "Tap 'Stop' below to stop back-in-stock reminders."},
+    {"type": "BUTTONS", "buttons": [{"type": "ORDER_DETAILS", "text": "Buy now"}, {"type": "QUICK_REPLY", "text": "Stop"}]}
+  ]},
+  "Default": {"name": "vip_early_access_call", "language": "en_US", "category": "MARKETING", "parameter_format": "NAMED", "components": [
+    {"type": "BODY", "text": "Hi {{first_name}}, as a Lucky Shrub VIP, get a first look at our rare new succulents before anyone else. Can we give you a quick call?", "example": {"body_text_named_params": [{"param_name": "first_name", "example": "Pablo"}]}},
+    {"type": "CALL_PERMISSION_REQUEST"}
+  ]},
+  "Order details": {"name": "order_details", "language": "en_US", "category": "UTILITY", "parameter_format": "POSITIONAL", "components": [
+    {"type": "HEADER", "format": "TEXT", "text": "Your order"},
+    {"type": "BODY", "text": "Your order is ready."},
+    {"type": "FOOTER", "text": "Thank you"},
+    {"type": "BUTTONS", "buttons": [{"type": "ORDER_DETAILS", "text": "Review and Pay"}]}
+  ]},
+  "Order status": {"name": "order_status", "language": "en_US", "category": "UTILITY", "sub_category": "ORDER_STATUS", "parameter_format": "POSITIONAL", "components": [
+    {"type": "BODY", "text": "Your order is ready."},
+    {"type": "FOOTER", "text": "Thank you"}
+  ]}
+}
