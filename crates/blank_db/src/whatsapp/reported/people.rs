@@ -5,7 +5,7 @@ use sqlx::PgConnection;
 
 use super::WhatsAppReport;
 use crate::Database;
-use crate::whatsapp::{WhatsAppBy, WhatsAppChat, quickly, write};
+use crate::whatsapp::{WhatsAppBy, WhatsAppChat, WhatsAppMember, quickly, write};
 
 /// Somebody in the phone book of a number's phone. It has no `Debug`, so that nobody's name
 /// or phone number is printed by accident.
@@ -99,6 +99,38 @@ pub(super) async fn in_phone_book(
     .fetch_optional(conn)
     .await
     .context("look for a name in a phone book")
+}
+
+/// What somebody in a group is called: as their own chat or the phone book has them, or else as
+/// whoever reports it says. Empty when nobody knows.
+pub(super) async fn called(
+    conn: &mut PgConnection,
+    number: &str,
+    who: &WhatsAppMember,
+) -> anyhow::Result<String> {
+    let in_a_chat: Option<String> = sqlx::query_scalar(
+        "SELECT c.person FROM whatsapp.chats c \
+          WHERE c.person <> '' AND NOT c.is_group \
+            AND (c.number = $1 AND c.meta_id = $2 OR c.phone = $3) \
+          ORDER BY c.number = $1 DESC, c.place LIMIT 1",
+    )
+    .bind(number)
+    .bind(&who.meta_id)
+    .bind(&who.phone)
+    .fetch_optional(&mut *conn)
+    .await
+    .context("look for the chat of somebody in a group")?;
+    if let Some(name) = in_a_chat {
+        return Ok(name);
+    }
+    let chat = WhatsAppChat {
+        number: number.to_string(),
+        phone: who.phone.clone(),
+        meta_id: who.meta_id.clone(),
+        ..WhatsAppChat::default()
+    };
+    let name = in_phone_book(conn, &chat).await?;
+    Ok(name.unwrap_or_else(|| who.person.clone()))
 }
 
 /// Who of a group did this, called as the group has them, or else as Meta says.

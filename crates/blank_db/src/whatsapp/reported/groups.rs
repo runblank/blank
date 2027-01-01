@@ -5,6 +5,7 @@ use anyhow::Context;
 use sqlx::{AssertSqlSafe, PgConnection};
 
 use super::members::{self, ASKED, IN, LEFT, REMOVED, TOOK_IT_BACK, TURNED_AWAY};
+use super::people;
 use crate::Database;
 use crate::whatsapp::kept::{add_many, save, select};
 use crate::whatsapp::{WhatsAppBy, WhatsAppGroup, WhatsAppMember, WhatsAppRow, write};
@@ -57,10 +58,11 @@ pub enum WhatsAppGroupSaid {
     TookItBack(WhatsAppMember),
     /// The business turned them away.
     TurnedAway(WhatsAppMember),
-    /// They left or were removed.
+    /// They left or were removed. `stay` are the ones Meta didn't remove, each with why.
     Went {
         who: Vec<WhatsAppMember>,
         removed: bool,
+        stay: Vec<WhatsAppMember>,
     },
 }
 
@@ -221,7 +223,7 @@ async fn people_of(
         Said::Asked(person) => (one(person), ASKED),
         Said::TookItBack(person) => (one(person), TOOK_IT_BACK),
         Said::TurnedAway(person) => (one(person), TURNED_AWAY),
-        Said::Went { who, removed } => match removed {
+        Said::Went { who, removed, .. } => match removed {
             true => (&who[..], REMOVED),
             false => (&who[..], LEFT),
         },
@@ -235,7 +237,23 @@ async fn people_of(
         members::stands(&mut now, state, report.at, request);
         now.phone = now.phone.or_else(|| told.phone.clone());
         now.meta_id = now.meta_id.or_else(|| told.meta_id.clone());
+        if now.person.is_empty() {
+            now.person = people::called(&mut *conn, &group.number, told).await?;
+        }
         changed |= keep(&mut *conn, &before, &now).await?;
+    }
+    if let Said::Went { stay, .. } = &report.what {
+        for told in stay {
+            let before = member(&mut *conn, group, told).await?;
+            if before.place != 0 {
+                let now = WhatsAppMember {
+                    why: told.why.clone(),
+                    waits: None,
+                    ..before.clone()
+                };
+                changed |= keep(&mut *conn, &before, &now).await?;
+            }
+        }
     }
     Ok(changed)
 }
@@ -262,7 +280,6 @@ async fn member(
     Ok(known.unwrap_or_else(|| WhatsAppMember {
         group_id: group.id.clone(),
         number: group.number.clone(),
-        person: told.person.clone(),
         phone: told.phone.clone(),
         meta_id: told.meta_id.clone(),
         ..WhatsAppMember::default()
