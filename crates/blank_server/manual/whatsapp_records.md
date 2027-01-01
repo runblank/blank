@@ -56,7 +56,7 @@ With a template it opens that template instead, ready to be filled in and sent:
 ```json
 "actions": [{"label": "Remind them",
              "whatsapp": {"to": "+91 98450 11223",
-                          "template": "visit_reminder", "language": "en"}}]
+                          "template": "visit_reminder", "language": "English"}}]
 ```
 
 - `"to"`: their phone number. Leave the button out when the record has none.
@@ -68,7 +68,7 @@ is the one in the row, and a row without one has no button:
 
 ```json
 "whatsapp": {"button": {"label": "Remind them",
-                        "template": "visit_reminder", "language": "en"}}
+                        "template": "visit_reminder", "language": "English"}}
 ```
 
 `"beside"` and `"button"` stand together in one `"whatsapp"`.
