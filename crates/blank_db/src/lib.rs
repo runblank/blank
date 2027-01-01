@@ -269,7 +269,11 @@ impl Database {
         if on_machine {
             builder = builder.config("temp_file_limit", "1GB");
         }
-        if preview {
+        // The crate starts Postgres with `-F`, so that a change is over before it is on the
+        // disk. What is said after that holds.
+        if !preview {
+            builder = builder.config("fsync", "on");
+        } else {
             builder = builder
                 .config("fsync", "off")
                 .config("synchronous_commit", "off")
