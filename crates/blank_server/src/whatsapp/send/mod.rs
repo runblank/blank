@@ -14,6 +14,8 @@ use super::{
 };
 use crate::shared::{Shared, unix_secs};
 
+#[allow(dead_code)]
+mod add;
 mod ask;
 #[allow(dead_code)]
 mod draft;
