@@ -44,6 +44,7 @@ mod links;
 mod list_columns;
 mod messages;
 mod numbers;
+mod order_row;
 mod payments;
 mod people;
 pub(crate) mod records;
@@ -92,6 +93,7 @@ pub use links::{WhatsAppLink, WhatsAppLinks};
 pub use list_columns::WhatsAppNewColumn;
 pub use messages::{WhatsAppLine, WhatsAppLines, WhatsAppMessage, WhatsAppPlace};
 pub use numbers::{WhatsAppAccount, WhatsAppNumber};
+pub use order_row::WhatsAppOrderList;
 pub use people::WhatsAppPerson;
 pub use reported::{
     WHATSAPP_ASKED, WhatsAppCalled, WhatsAppContact, WhatsAppGroupReport, WhatsAppGroupSaid,

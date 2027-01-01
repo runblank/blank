@@ -1,11 +1,16 @@
-//! How a payment goes on after it was asked for.
+//! How a payment goes on after it was asked for: when Meta is asked about it next, and what
+//! changes with it in the same step.
 
 use anyhow::Context;
-use sqlx::AssertSqlSafe;
+use sqlx::{AssertSqlSafe, PgConnection};
 
-use super::kept::select;
-use super::{WhatsAppBy, WhatsAppPayment, WhatsAppRow, read, write};
+use super::kept::{get, save, select};
+use super::order_row::order_row;
+use super::{Stored, WhatsAppBy, WhatsAppOrderList, WhatsAppPayment, WhatsAppRow, read, write};
 use crate::Database;
+
+/// The words the row of an order is to say, such as `Paid`.
+type OrderWords = Vec<&'static str>;
 
 impl Database {
     /// Meta told something about an order, by the number it has there. Meta is asked about it
@@ -76,4 +81,69 @@ impl Database {
             .await
         })
     }
+
+    /// Changes a payment as Blank. When `says` has words for its row in the owner's list, out of
+    /// what the payment was and what it is now, that row is looked for and kept with it. Gives
+    /// the payment as it was and as it is, and whether the list changed.
+    pub fn whatsapp_payment_goes_on(
+        &self,
+        order: &str,
+        change: impl Fn(&mut WhatsAppPayment) + Send + Sync + 'static,
+        says: impl Fn(&WhatsAppPayment, &WhatsAppPayment) -> OrderWords + Send + Sync + 'static,
+        list: WhatsAppOrderList,
+    ) -> impl Future<Output = anyhow::Result<Option<(WhatsAppPayment, WhatsAppPayment, bool)>>>
+    + Send
+    + 'static {
+        let (db, key) = (self.clone(), vec![order.to_string()]);
+        self.run(async move {
+            let _guard = db.inner.org_writes.lock().await;
+            let before = read(&db, WhatsAppBy::Blank, async |conn| {
+                get::<WhatsAppPayment>(conn, &key, false).await
+            });
+            let Some(before) = before.await? else {
+                return Ok(None);
+            };
+            let mut after = before.clone();
+            change(&mut after);
+            let words = says(&before, &after);
+            let row = match words.is_empty() {
+                true => None,
+                false => crate::lists::read_only(&db, async |conn| {
+                    order_row(conn, &before, &list).await
+                })
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::warn!(reason = %error.root_cause(), "the row of an order was not found");
+                    None
+                }),
+            };
+            let place = row.map(|row| (row.list, row.key));
+            let change = |payment: &mut WhatsAppPayment| {
+                change(payment);
+                if let Some((list, key)) = &place {
+                    payment.list = Some(list.clone());
+                    payment.row = Some(Stored(key.clone()));
+                }
+            };
+            let kept = write(&db, WhatsAppBy::Blank, async |conn| {
+                changed(conn, &key, &change).await
+            });
+            Ok(kept.await?.map(|(before, after)| (before, after, false)))
+        })
+    }
+}
+
+/// Changes the payment as it stands at this moment, which nobody else changes meanwhile.
+async fn changed(
+    conn: &mut PgConnection,
+    key: &[String],
+    change: &(impl Fn(&mut WhatsAppPayment) + Sync),
+) -> anyhow::Result<Option<(WhatsAppPayment, WhatsAppPayment)>> {
+    let Some(before) = get::<WhatsAppPayment>(&mut *conn, key, true).await? else {
+        return Ok(None);
+    };
+    let mut after = before.clone();
+    change(&mut after);
+    save(conn, key, &before, &after).await?;
+    Ok(Some((before, after)))
 }
