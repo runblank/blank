@@ -20,6 +20,8 @@ pub const ARROW_LEFT: &[u8] = include_bytes!("../assets/icons/arrow-left.svg");
 pub const ARROW_UP: &[u8] = include_bytes!("../assets/icons/arrow-up.svg");
 /// A circle with a line across.
 pub const BAN: &[u8] = include_bytes!("../assets/icons/ban.svg");
+/// A bell with a line across.
+pub const BELL_OFF: &[u8] = include_bytes!("../assets/icons/bell-off.svg");
 /// A calendar page.
 pub const CALENDAR: &[u8] = include_bytes!("../assets/icons/calendar.svg");
 /// A camera.
@@ -28,6 +30,8 @@ pub const CAMERA: &[u8] = include_bytes!("../assets/icons/camera.svg");
 pub const CHART_GANTT: &[u8] = include_bytes!("../assets/icons/chart-gantt.svg");
 /// A tick.
 pub const CHECK: &[u8] = include_bytes!("../assets/icons/check.svg");
+/// Two ticks.
+pub const CHECK_CHECK: &[u8] = include_bytes!("../assets/icons/check-check.svg");
 /// A chevron pointing down.
 pub const CHEVRON_DOWN: &[u8] = include_bytes!("../assets/icons/chevron-down.svg");
 /// A chevron pointing left.
@@ -58,6 +62,8 @@ pub const EYE: &[u8] = include_bytes!("../assets/icons/eye.svg");
 pub const FILE_TEXT: &[u8] = include_bytes!("../assets/icons/file-text.svg");
 /// An arrow pointing right.
 pub const FORWARD: &[u8] = include_bytes!("../assets/icons/forward.svg");
+/// A house.
+pub const HOUSE: &[u8] = include_bytes!("../assets/icons/house.svg");
 /// A picture.
 pub const IMAGE: &[u8] = include_bytes!("../assets/icons/image.svg");
 /// A board's columns.
@@ -80,8 +86,14 @@ pub const PAPERCLIP: &[u8] = include_bytes!("../assets/icons/paperclip.svg");
 pub const PAUSE: &[u8] = include_bytes!("../assets/icons/pause.svg");
 /// A telephone.
 pub const PHONE: &[u8] = include_bytes!("../assets/icons/phone.svg");
+/// A phone with an arrow coming in.
+pub const PHONE_INCOMING: &[u8] = include_bytes!("../assets/icons/phone-incoming.svg");
+/// A phone with a cross.
+pub const PHONE_MISSED: &[u8] = include_bytes!("../assets/icons/phone-missed.svg");
 /// A telephone put down.
 pub const PHONE_OFF: &[u8] = include_bytes!("../assets/icons/phone-off.svg");
+/// A phone with an arrow going out.
+pub const PHONE_OUTGOING: &[u8] = include_bytes!("../assets/icons/phone-outgoing.svg");
 /// A play triangle.
 pub const PLAY: &[u8] = include_bytes!("../assets/icons/play.svg");
 /// A plus.
@@ -94,8 +106,12 @@ pub const REPLY_ALL: &[u8] = include_bytes!("../assets/icons/reply-all.svg");
 pub const SEARCH: &[u8] = include_bytes!("../assets/icons/search.svg");
 /// A gear.
 pub const SETTINGS: &[u8] = include_bytes!("../assets/icons/settings.svg");
+/// A shield with a tick.
+pub const SHIELD_CHECK: &[u8] = include_bytes!("../assets/icons/shield-check.svg");
 /// A smiling face.
 pub const SMILE: &[u8] = include_bytes!("../assets/icons/smile.svg");
+/// A square.
+pub const SQUARE: &[u8] = include_bytes!("../assets/icons/square.svg");
 /// A square with a pen, for writing.
 pub const SQUARE_PEN: &[u8] = include_bytes!("../assets/icons/square-pen.svg");
 /// A price tag.
@@ -128,6 +144,10 @@ pub const ALL: &[Icon] = &[
         svg: BAN,
     },
     Icon {
+        name: "bell-off",
+        svg: BELL_OFF,
+    },
+    Icon {
         name: "calendar",
         svg: CALENDAR,
     },
@@ -142,6 +162,10 @@ pub const ALL: &[Icon] = &[
     Icon {
         name: "check",
         svg: CHECK,
+    },
+    Icon {
+        name: "check-check",
+        svg: CHECK_CHECK,
     },
     Icon {
         name: "chevron-down",
@@ -204,6 +228,10 @@ pub const ALL: &[Icon] = &[
         svg: FORWARD,
     },
     Icon {
+        name: "house",
+        svg: HOUSE,
+    },
+    Icon {
         name: "image",
         svg: IMAGE,
     },
@@ -248,8 +276,20 @@ pub const ALL: &[Icon] = &[
         svg: PHONE,
     },
     Icon {
+        name: "phone-incoming",
+        svg: PHONE_INCOMING,
+    },
+    Icon {
+        name: "phone-missed",
+        svg: PHONE_MISSED,
+    },
+    Icon {
         name: "phone-off",
         svg: PHONE_OFF,
+    },
+    Icon {
+        name: "phone-outgoing",
+        svg: PHONE_OUTGOING,
     },
     Icon {
         name: "play",
@@ -276,8 +316,16 @@ pub const ALL: &[Icon] = &[
         svg: SETTINGS,
     },
     Icon {
+        name: "shield-check",
+        svg: SHIELD_CHECK,
+    },
+    Icon {
         name: "smile",
         svg: SMILE,
+    },
+    Icon {
+        name: "square",
+        svg: SQUARE,
     },
     Icon {
         name: "square-pen",
