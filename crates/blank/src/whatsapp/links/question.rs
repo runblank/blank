@@ -82,6 +82,8 @@ impl Render for Question {
             .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
                 this.close(cx);
             }));
-        div().child(popup_under(CONTROL_HEIGHT, popup))
+        // It stands behind the button, and its popup counts from where the button begins.
+        let corner = div().absolute().top_0().left_0();
+        corner.child(popup_under(CONTROL_HEIGHT, popup))
     }
 }
