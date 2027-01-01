@@ -203,7 +203,7 @@ impl Render for CampaignPanel {
             return SidePanel::new(self.campaign.clone(), close);
         };
         let line = &shown.campaign.line;
-        let mut panel = SidePanel::new(line.name.clone(), close).mark(state_mark(line.state));
+        let mut panel = SidePanel::new(line.name.clone(), close).mark(state_mark(line));
         panel = self.stands(shown, panel, cx);
         if let Some(why) = &self.refused {
             panel = panel.notice(Notice::new(why.clone()));

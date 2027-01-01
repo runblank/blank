@@ -44,6 +44,12 @@ pub struct CampaignLine {
     /// When it went out or goes out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<i64>,
+    /// Meta chooses who gets it.
+    #[serde(default)]
+    pub by_meta: bool,
+    /// Something keeps Meta from sending it at full speed.
+    #[serde(default)]
+    pub is_slow: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

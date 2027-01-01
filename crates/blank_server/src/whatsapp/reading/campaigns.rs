@@ -12,7 +12,10 @@ use blank_protocol::{
         CampaignTab, CampaignsOf, Listed, MetaChooses, OnWebsite, TemplateOf, WhyNot,
     },
 };
-use blank_whatsapp::{Content, SentTemplate};
+use blank_whatsapp::{
+    Content, SentTemplate,
+    failures::{CampaignTrouble, Effect},
+};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -47,6 +50,7 @@ fn only(column: &str, keep: &[&str]) -> Filter {
 
 fn line(campaign: &WhatsAppCampaign) -> CampaignLine {
     let template = campaign.template.clone().zip(campaign.language.clone());
+    let trouble = campaign.why.as_deref().and_then(CampaignTrouble::of);
     CampaignLine {
         name: campaign.name.clone(),
         state: state(&campaign.state),
@@ -60,6 +64,8 @@ fn line(campaign: &WhatsAppCampaign) -> CampaignLine {
         replied: whole(campaign.replied),
         failed: whole(campaign.failed),
         at: campaign.goes_out_at,
+        by_meta: campaign.meta_chooses.is_some(),
+        is_slow: trouble.is_some_and(|trouble| trouble.effect == Effect::Slower),
     }
 }
 

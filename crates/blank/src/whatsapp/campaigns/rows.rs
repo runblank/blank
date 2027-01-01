@@ -59,8 +59,11 @@ pub(super) fn columns(tab: CampaignTab, beside: bool) -> Vec<TableColumn> {
 }
 
 /// How a campaign stands, as a mark.
-pub(super) fn state_mark(state: CampaignState) -> StateMark {
-    let (tone, word) = match state {
+pub(super) fn state_mark(line: &CampaignLine) -> StateMark {
+    let (tone, word) = match line.state {
+        CampaignState::Sending if line.is_slow => (StateTone::Attention, "Sending slowly"),
+        CampaignState::Stopped if line.by_meta => (StateTone::Bad, "Not sending"),
+        CampaignState::Finished if line.by_meta => (StateTone::Good, "Finished"),
         CampaignState::Draft => (StateTone::Still, "Draft"),
         CampaignState::Scheduled => (StateTone::Waits, "Scheduled"),
         CampaignState::Sending | CampaignState::Held => (StateTone::Underway, "Sending"),
@@ -112,7 +115,7 @@ impl CampaignList {
                 .truncate()
                 .child(line.audience.clone().unwrap_or_default()),
             "number" => div().truncate().child(line.number.clone()),
-            "state" => div().flex().child(state_mark(line.state)),
+            "state" => div().flex().child(state_mark(line)),
             "people" => div().child(count(line.people)),
             "sent" => div().child(figure(line.sent)),
             "delivered" => div().child(figure(line.delivered)),
