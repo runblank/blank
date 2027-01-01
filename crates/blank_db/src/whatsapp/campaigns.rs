@@ -1,11 +1,13 @@
-//! Campaigns: one template to many people.
+//! Campaigns: one template to many people, and how far each of them got.
 
+use anyhow::Context;
 use sqlx::QueryBuilder;
 use sqlx::postgres::Postgres;
 
 use super::find::{WhatsAppList, WhatsAppListed};
 use super::kept::kept;
-use super::{StoredObject, WhatsAppRow};
+use super::{StoredObject, WhatsAppBy, WhatsAppRow, read};
+use crate::Database;
 
 kept! {
     "whatsapp.campaigns",
@@ -102,5 +104,91 @@ impl WhatsAppListed for WhatsAppCampaign {
             WhatsAppCampaigns::Sent => "t.state NOT IN ('scheduled', 'draft')",
             WhatsAppCampaigns::Drafts => "t.state = 'draft'",
         });
+    }
+}
+
+kept! {
+    "whatsapp.campaign_people",
+    "campaign = {} AND place = {}::text::int",
+    "campaign place number person phone row values state reason why ~goes_out_on chat message \
+     @sent_at @delivered_at @read_at @replied_at @failed_at @try_again_at",
+    /// One person of a campaign. It has no `Debug`, so that nobody's name or phone number is
+    /// printed by accident.
+    pub struct WhatsAppCampaignPerson {
+        pub campaign: String,
+        /// Their place in the audience.
+        pub place: i32,
+        pub number: String,
+        pub person: String,
+        pub phone: Option<String>,
+        /// The key of their row in the owner's list, and the values of their message.
+        pub row: Option<super::Stored<serde_json::Value>>,
+        pub values: StoredObject,
+        /// `waiting`, `left out`, `accepted`, `held`, `delivered`, `read` or `failed`.
+        pub state: String,
+        /// Why they are left out or it failed: in one word to count by, and in words.
+        pub reason: Option<String>,
+        pub why: Option<String>,
+        /// The day it goes out when it takes several, as `YYYY-MM-DD`.
+        pub goes_out_on: Option<String>,
+        pub chat: Option<String>,
+        pub message: Option<String>,
+        pub sent_at: Option<i64>,
+        pub delivered_at: Option<i64>,
+        pub read_at: Option<i64>,
+        pub replied_at: Option<i64>,
+        pub failed_at: Option<i64>,
+        pub try_again_at: Option<i64>,
+    }
+}
+
+/// People of the campaign with this name, in the order of its audience.
+impl WhatsAppListed for WhatsAppCampaignPerson {
+    type Of = String;
+    const LIST: WhatsAppList = WhatsAppList {
+        from: "whatsapp.campaign_people t",
+        row: WhatsAppCampaignPerson::COLUMNS,
+        besides: "",
+        columns: &[
+            ("person", "t.person"),
+            ("phone", "t.phone"),
+            ("state", "t.state"),
+            ("reason", "t.reason"),
+            ("@sent_at", "t.sent_at"),
+            ("@goes_out_on", "t.goes_out_on"),
+            ("@try_again_at", "t.try_again_at"),
+        ],
+        words: "t.person, t.phone",
+        order: "t.place",
+    };
+
+    fn only(campaign: &String, sql: &mut QueryBuilder<Postgres>) {
+        sql.push("t.campaign = ").push_bind(campaign.clone());
+    }
+}
+
+impl Database {
+    /// Why messages of a campaign didn't arrive or people were left out: the state, the
+    /// reason in one word and how many people, the most frequent first.
+    pub fn whatsapp_campaign_reasons(
+        &self,
+        campaign: &str,
+    ) -> impl Future<Output = anyhow::Result<Vec<(String, Option<String>, i64)>>> + Send + 'static
+    {
+        let (db, campaign) = (self.clone(), campaign.to_string());
+        self.run(async move {
+            read(&db, WhatsAppBy::Person, async |conn| {
+                sqlx::query_as(
+                    "SELECT state, reason, count(*) FROM whatsapp.campaign_people \
+                      WHERE campaign = $1 AND state IN ('left out', 'failed', 'held') \
+                      GROUP BY state, reason ORDER BY 3 DESC, 1, 2",
+                )
+                .bind(&campaign)
+                .fetch_all(&mut *conn)
+                .await
+                .context("count why people of a campaign got nothing")
+            })
+            .await
+        })
     }
 }
