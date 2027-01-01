@@ -28,6 +28,10 @@ pub struct SaveCampaign {
     /// From a form: the most one delivery may cost in this campaign.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub highest_price: Option<f64>,
+    /// From a form: the day and the time it is meant to go out, which a draft keeps until it is
+    /// started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
     /// From a form: the name it had before, when that changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was: Option<String>,

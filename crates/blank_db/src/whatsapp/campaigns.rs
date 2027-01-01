@@ -15,7 +15,7 @@ kept! {
     "name state template number list filters =people =left_out =sent =delivered =read =replied \
      =failed @goes_out_at $cost why meta_id language currency values by_hand meta_chooses \
      tapped made_by !edited_at !state_at @started_at @ended_at website list_id login started_by \
-     by_agent $highest_price",
+     by_agent $highest_price @planned_at",
     /// One campaign. Its figures follow from its people. Moments are seconds since 1970
     /// (UTC).
     #[derive(Debug)]
@@ -65,6 +65,8 @@ kept! {
         pub by_agent: bool,
         /// The most one delivery may cost, in ten-thousandths of the currency.
         pub highest_price: Option<i64>,
+        /// When somebody means to send a draft.
+        pub planned_at: Option<i64>,
     }
 }
 

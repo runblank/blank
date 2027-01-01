@@ -19,7 +19,7 @@
       "meta_chooses.ends": "Day and time. Leave it out only with a budget for each day: then it goes on until it is ended.",
       "meta_chooses.leave_out_campaign": "An earlier campaign whose people shouldn't get this one."
     },
-    "form": ["highest_price", "was", "meta_chooses.starts"],
+    "form": ["highest_price", "at", "was", "meta_chooses.starts"],
     "example": {"name": "New year kitchens", "template": "new_year_kitchen_offer", "from": "Sales", "audience": {"list": "Customers", "filters": {"last_order": {"to": "2026-09-30"}}}, "values": {"1": {"column": "first_name"}, "2": {"text": "15%"}, "3": {"text": "January 31"}}},
     "gives": "The draft, with the people, who is left out and why, the cost, and the days it takes."
   },

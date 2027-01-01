@@ -80,6 +80,9 @@ pub struct Campaign {
     pub audience: Option<Box<AudienceOf>>,
     /// Since when it stands like this.
     pub state_at: i64,
+    /// When somebody means to send a draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned_at: Option<i64>,
     /// Why it is stopped, slow or rejected: Meta's own name for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,

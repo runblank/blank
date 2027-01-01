@@ -727,6 +727,11 @@ const FILES: &[(i32, &str, &str)] = &[
         include_str!("../sql/0171_whatsapp_answered_on_phone.sql"),
     ),
     (
+        172,
+        "0172_whatsapp_campaign_planned.sql",
+        include_str!("../sql/0172_whatsapp_campaign_planned.sql"),
+    ),
+    (
         175,
         "0175_whatsapp_events_aside.sql",
         include_str!("../sql/0175_whatsapp_events_aside.sql"),

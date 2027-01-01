@@ -111,6 +111,7 @@ pub(in crate::whatsapp) async fn one(
     Ok(Some(Campaign {
         line: line(&campaign),
         state_at: campaign.state_at,
+        planned_at: campaign.planned_at,
         audience: audience.map(Box::new),
         message: message.map(Box::new),
         tapped: whole(campaign.tapped),

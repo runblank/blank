@@ -79,6 +79,8 @@ pub(in crate::whatsapp) async fn save_campaign(
     }
 
     let (name, price) = (with.name.clone(), with.highest_price.map(kept::price));
+    let planned_at = with.at.as_deref().and_then(|at| stands.clock.read(at));
+    let by_hand = work.by == By::Hand;
     let write = move |row: &mut WhatsAppCampaign| {
         row.name = name;
         (row.template, row.language) = template.map(|row| (row.name, row.language)).unzip();
@@ -88,6 +90,9 @@ pub(in crate::whatsapp) async fn save_campaign(
         row.edited_at = 0;
         asked.keep(list, row);
         to_drafts(row);
+        if by_hand {
+            row.planned_at = planned_at;
+        }
     };
     if let Some(row) = at_meta {
         if chosen_by_meta::save(work, stands, row, write).await? {
@@ -136,11 +141,12 @@ pub(super) fn not_begun(row: &WhatsAppCampaign) -> bool {
     matches!(row.state.as_str(), "draft" | "scheduled")
 }
 
-/// Makes a campaign that hasn't begun a draft.
+/// Makes a campaign that hasn't begun a draft. It is still meant for the same time.
 pub(super) fn to_drafts(row: &mut WhatsAppCampaign) {
     row.state = "draft".to_string();
     row.state_at = 0;
-    (row.goes_out_at, row.why) = (None, None);
+    row.planned_at = row.goes_out_at.take().or(row.planned_at);
+    row.why = None;
     (row.login, row.started_by, row.by_agent) = (None, None, false);
 }
 

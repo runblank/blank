@@ -46,6 +46,7 @@ impl Written {
             meta_chooses: self.meta_chooses.clone(),
             language: template.map(|template| template.language.clone()),
             highest_price: self.highest_price,
+            at: None,
             was,
         }
     }
