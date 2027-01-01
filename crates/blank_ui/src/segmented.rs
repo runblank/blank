@@ -387,7 +387,7 @@ impl Render for Segmented {
                     (false, true) => colors.ink,
                     (false, false) => colors.soft,
                 };
-                let icon_color = match (self.field && !off, chosen) {
+                let icon_color = match (self.field, chosen) {
                     (true, true) => colors.wait,
                     (true, false) => colors.soft,
                     (false, _) => color,
