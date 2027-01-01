@@ -2,12 +2,14 @@
 //! changes with it in the same step.
 
 use anyhow::Context;
+use serde_json::Value;
 use sqlx::{AssertSqlSafe, PgConnection};
 
 use super::kept::{get, save, select};
-use super::order_row::order_row;
+use super::order_row::{OrderRow, order_row};
 use super::{Stored, WhatsAppBy, WhatsAppOrderList, WhatsAppPayment, WhatsAppRow, read, write};
 use crate::Database;
+use crate::edits::apply_hand_changes_with;
 
 /// The words the row of an order is to say, such as `Paid`.
 type OrderWords = Vec<&'static str>;
@@ -82,9 +84,10 @@ impl Database {
         })
     }
 
-    /// Changes a payment as Blank. When `says` has words for its row in the owner's list, out of
-    /// what the payment was and what it is now, that row is looked for and kept with it. Gives
-    /// the payment as it was and as it is, and whether the list changed.
+    /// Changes a payment as Blank, and in the same step its row in the owner's list. `says`
+    /// gives the words that row is to say, out of what the payment was and what it is now. A
+    /// list that doesn't take them never holds the payment up. Gives the payment as it was and
+    /// as it is, and whether the list changed.
     pub fn whatsapp_payment_goes_on(
         &self,
         order: &str,
@@ -109,7 +112,7 @@ impl Database {
             let row = match words.is_empty() {
                 true => None,
                 false => crate::lists::read_only(&db, async |conn| {
-                    order_row(conn, &before, &list).await
+                    order_row(conn, &before, &words, &list).await
                 })
                 .await
                 .unwrap_or_else(|error| {
@@ -117,7 +120,7 @@ impl Database {
                     None
                 }),
             };
-            let place = row.map(|row| (row.list, row.key));
+            let place = row.as_ref().map(|row| (row.list.clone(), row.key.clone()));
             let change = |payment: &mut WhatsAppPayment| {
                 change(payment);
                 if let Some((list, key)) = &place {
@@ -125,6 +128,16 @@ impl Database {
                     payment.row = Some(Stored(key.clone()));
                 }
             };
+            if let Some(OrderRow { change: Some(row), .. }) = row {
+                let mut kept = None;
+                let done = apply_hand_changes_with(&db, vec![row], async |conn, _: &Value| {
+                    kept = changed(conn, &key, &change).await?;
+                    Ok(())
+                });
+                if done.await?.done {
+                    return Ok(kept.map(|(before, after)| (before, after, true)));
+                }
+            }
             let kept = write(&db, WhatsAppBy::Blank, async |conn| {
                 changed(conn, &key, &change).await
             });
