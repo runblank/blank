@@ -24,7 +24,7 @@ use blank_ui::{Button, TextInput};
 use blank_whatsapp::{Content, Flow, FlowScreen, Refusal, rules::flow as rules};
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, IntoElement, Pixels, Render,
-    ScrollHandle, Subscription, Window, div, prelude::*, px,
+    ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
 };
 
 use self::{
@@ -38,6 +38,7 @@ use self::{
 use super::can_publish;
 use crate::whatsapp::{
     Frame, PlaceView,
+    frame::first_why,
     parts::{
         FormText, Help, Menu, Mistakes, Notice, form_page, form_section, phone, phone_side,
         pictures_of,
@@ -302,6 +303,15 @@ impl PlaceView for FlowForm {
         };
         menu.update(cx, |menu, cx| menu.close(cx));
         true
+    }
+
+    fn waits(&self, _cx: &App) -> Option<&Frame> {
+        self.finishing.as_ref().map(|_| &self.frame)
+    }
+
+    fn refused(&self, _cx: &App) -> Option<SharedString> {
+        let wrong = self.mistakes.first().map(|first| first.why.clone().into());
+        first_why(&self.refused).or(wrong)
     }
 }
 

@@ -9,7 +9,8 @@ use blank_protocol::{
     whatsapp::{ByName, FlowFound, FlowState, ListOf},
 };
 use blank_whatsapp::{
-    Flow, FlowPartKind, FlowScreen, Refusal, SaveFlow, SavedFlow, rules::flow::LONGEST_LABEL,
+    Flow, FlowPartKind, FlowScreen, Refusal, SaveFlow, SavedFlow,
+    rules::flow::{LONGEST_LABEL, LONGEST_NAME},
 };
 use gpui::{App, Context, Entity, Task};
 
@@ -33,6 +34,8 @@ const SAVED_IN: &str = "answers_go_to";
 const PAUSE: Duration = Duration::from_millis(700);
 /// How long after it could not be kept it is tried again.
 const AGAIN: Duration = Duration::from_secs(5);
+/// How many numbers are tried behind a name that others have.
+const MOST_NUMBERS: u32 = 50;
 
 /// The flow as the workspace has it.
 pub struct Draft {
@@ -41,6 +44,8 @@ pub struct Draft {
     pub kept: Flow,
     /// People can open it already, so it changes only when somebody says so.
     is_out: bool,
+    /// Somebody changed something in the form that was not saved with a button since.
+    pub touched: bool,
     /// The wait before it is kept.
     pause: Option<Task<()>>,
     /// Being kept. Gives the name it was kept under.
@@ -106,6 +111,7 @@ impl Draft {
             name: None,
             kept,
             is_out: false,
+            touched: false,
             pause: None,
             keeping: None,
             again: false,
@@ -258,6 +264,7 @@ impl FlowForm {
 
     /// Keeps the draft once nothing was changed for a moment.
     pub(super) fn keep_soon(&mut self, cx: &mut Context<Self>) {
+        self.draft.touched = true;
         self.keep_after(PAUSE, cx);
     }
 
@@ -345,15 +352,41 @@ impl FlowForm {
         self.check();
     }
 
-    /// Nobody looks at the form any more: what was changed last is kept too.
+    /// Nobody looks at the form any more: what was changed last is kept too, also without a
+    /// name or with one that others have.
     pub(super) fn left(&mut self, cx: &mut App) {
-        if self.draft.pause.is_none() || self.finishing.is_some() {
+        let mut flow = self.to_send();
+        let kept = self.draft.is_out || flow == self.draft.kept;
+        let Some(store) = self.frame.store().filter(|_| self.draft.touched && !kept) else {
             return;
-        }
-        if let (Some(flow), Some(store)) = (self.to_keep(), self.frame.store().cloned()) {
-            keep_as(store, flow, self.draft.name.clone(), cx).detach();
-        }
+        };
+        let store = store.clone();
+        let mut was = self.draft.name.clone();
+        let keeping = self.draft.hold();
+        cx.spawn(async move |cx| {
+            // What is being kept right now comes first, and may give it another name.
+            if let Some(keeping) = keeping {
+                was = keeping.await.or(was);
+            }
+            // Without a name the workspace gives it one.
+            let name = flow.name.clone();
+            for number in 2..=MOST_NUMBERS {
+                let kept = cx.update(|cx| keep_as(store.clone(), flow.clone(), was.clone(), cx));
+                if !matches!(kept.await, Kept::Taken) {
+                    return;
+                }
+                flow.name = numbered(&name, number);
+            }
+        })
+        .detach();
     }
+}
+
+/// The name with a number behind it, as long as a name may be.
+fn numbered(name: &str, number: u32) -> String {
+    let behind = format!(" {number}");
+    let room = LONGEST_NAME - behind.len();
+    name.chars().take(room).chain(behind.chars()).collect()
 }
 
 /// Saves `flow` in place of the one called `was`, unless another one has its name.

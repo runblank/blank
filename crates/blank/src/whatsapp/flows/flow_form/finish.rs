@@ -105,6 +105,7 @@ impl FlowForm {
                 this.finishing = None;
                 cx.notify();
                 if done {
+                    this.draft.touched = false;
                     return this.frame.open(Place::Flow { flow: name }, cx);
                 }
                 this.saved(flow.clone(), &kept, cx);
