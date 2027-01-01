@@ -72,7 +72,7 @@ kept! {
         /// The company it goes through, or a UPI ID with its address.
         pub through: String,
         pub address: Option<String>,
-        /// `active` or `needs connecting`.
+        /// `active`, `needs connecting` or `needs testing`.
         pub state: String,
         pub sells_code: Option<String>,
         pub purpose_code: Option<String>,
@@ -84,7 +84,8 @@ kept! {
     "whatsapp.payments",
     "order_number = {}",
     "order_number chat amount through state !at why number currency message content @pay_until \
-     !state_at @paid_at paid_with meta_id step !step_at refunded refunds",
+     !state_at @paid_at paid_with meta_id step !step_at refunded refunds =reference @ask_at \
+     list row",
     /// One payment asked for in a chat. Amounts are in the smallest unit of the currency. It
     /// has no `Debug`, because of the customer's address.
     pub struct WhatsAppPayment {
@@ -113,6 +114,13 @@ kept! {
         pub step_at: i64,
         pub refunded: i64,
         pub refunds: Stored<Vec<serde_json::Value>>,
+        /// What Meta knows the order by. Postgres fills it in.
+        pub reference: String,
+        /// When Meta is asked next how it stands. Missing when nothing more is expected.
+        pub ask_at: Option<i64>,
+        /// The owner's list it is in, and the key of its row there.
+        pub list: Option<String>,
+        pub row: Option<Stored<serde_json::Value>>,
     }
 }
 
