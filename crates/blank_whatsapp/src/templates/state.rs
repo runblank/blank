@@ -3,6 +3,11 @@
 const HOUR: i64 = 60 * 60;
 const DAY: i64 = 24 * HOUR;
 
+/// How long a template can't be sent after Meta paused it the first and the second time. After
+/// the third time it is disabled.
+pub const FIRST_PAUSE: i64 = 3 * HOUR;
+pub const SECOND_PAUSE: i64 = 6 * HOUR;
+
 /// How long an archived template stays before Meta deletes it.
 pub const ARCHIVED_FOR: i64 = 28 * DAY;
 
@@ -13,6 +18,9 @@ pub const NAME_TAKEN_FOR: i64 = 30 * DAY;
 const ONE_EDIT_IN: i64 = DAY;
 const EDITS_IN: i64 = 30 * DAY;
 pub const MOST_EDITS: usize = 10;
+
+/// Why Meta pauses a template.
+pub const PAUSED_BECAUSE: &str = "people reported it or didn't read it";
 
 /// How a template stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
