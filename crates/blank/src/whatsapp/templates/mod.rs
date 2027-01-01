@@ -1,5 +1,6 @@
 //! The Templates tab: every template, with search and filters.
 
+mod bar;
 mod list;
 pub mod panel;
 mod reading;
@@ -60,6 +61,11 @@ impl PlaceView for TemplatesView {
         {
             list.update(cx, |list, cx| list.read(false, cx));
         }
+    }
+
+    fn dismiss(&mut self, cx: &mut Context<Self>) -> bool {
+        let list = self.list.as_ref();
+        list.is_some_and(|list| list.update(cx, |list, cx| list.dismiss(cx)))
     }
 
     fn keyboard(&self, cx: &App) -> Option<FocusHandle> {

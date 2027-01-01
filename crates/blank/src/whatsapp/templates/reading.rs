@@ -1,14 +1,24 @@
 //! What the list of templates reads, and when.
 
 use blank_core::ListQuery;
-use blank_protocol::whatsapp::TemplatePage;
-use gpui::Context;
+use blank_protocol::whatsapp::{ListName, TemplatePage};
+use gpui::{Context, SharedString};
 
-use super::list::TemplateList;
-use crate::whatsapp::parts::{TemplateSource, list_asked};
+use super::{
+    bar::{put_in_order, value_name},
+    list::{Known, TemplateList},
+};
+use crate::whatsapp::parts::{
+    TemplateSource, list_asked, query_asked, values_asked, values_offered,
+};
 
 impl TemplateList {
-    /// Reads the first page for another order.
+    /// What is searched and filtered now.
+    pub(super) fn query(&self, beside: Option<&str>, cx: &Context<Self>) -> ListQuery {
+        query_asked(&self.find, &self.filters, beside, cx)
+    }
+
+    /// Reads the first page for other words, filters or another order.
     pub(super) fn search(&mut self, cx: &mut Context<Self>) {
         self.pages.update(cx, |pages, cx| pages.restart(cx));
         self.read(true, cx);
@@ -18,7 +28,7 @@ impl TemplateList {
     pub(super) fn read(&mut self, from_top: bool, cx: &mut Context<Self>) {
         self.from_top |= from_top;
         let order = self.table.read(cx).order().cloned();
-        let asked = list_asked(ListQuery::default(), order.as_ref(), &self.pages, cx);
+        let asked = list_asked(self.query(None, cx), order.as_ref(), &self.pages, cx);
         let store = self.frame.store();
         let Some(page) = store.and_then(|store| store.templates(asked, cx)) else {
             return;
@@ -44,9 +54,36 @@ impl TemplateList {
             return self.read(true, cx);
         }
         self.rows = page.list.rows;
+        self.known = Some(Known {
+            total,
+            all: page.list.all,
+        });
         let (rows, from_top) = (self.rows.len(), std::mem::take(&mut self.from_top));
         self.table
             .update(cx, |table, cx| table.set_rows(rows, None, from_top, cx));
         cx.notify();
+    }
+
+    /// Reads the values the filter `key` offers.
+    pub(super) fn read_values(&mut self, key: &SharedString, cx: &mut Context<Self>) {
+        let asked = values_asked(ListName::Templates, key, self.query(Some(key), cx));
+        let store = self.frame.store();
+        let read = store.and_then(|store| store.values(asked, cx));
+        let key = key.clone();
+        self.values_read = read.map(|read| {
+            cx.spawn(async move |this, cx| {
+                let Ok(values) = read.await else {
+                    tracing::warn!("the values of a filter could not be read");
+                    return;
+                };
+                let mut values = values_offered(values, |value| value_name(&key, value));
+                put_in_order(&key, &mut values);
+                this.update(cx, |this, cx| {
+                    let filters = &this.filters;
+                    filters.update(cx, |filters, cx| filters.set_values(&key, values, cx));
+                })
+                .ok();
+            })
+        });
     }
 }

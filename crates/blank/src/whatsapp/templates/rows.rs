@@ -6,7 +6,9 @@ use blank_ui::TextStyles;
 use gpui::{AnyElement, App, Div, FontWeight, SharedString, div, prelude::*, px};
 
 use super::list::TemplateList;
-use crate::whatsapp::parts::{ColumnWidth, StateMark, StateTone, TableColumn, When, amount::count};
+use crate::whatsapp::parts::{
+    ColumnWidth, StateMark, StateTone, TableColumn, When, amount::count, found,
+};
 
 /// The columns.
 pub(super) fn columns() -> Vec<TableColumn> {
@@ -74,17 +76,19 @@ impl TemplateList {
         let Some(line) = self.rows.get(row) else {
             return Vec::new();
         };
+        let search = self.find.read(cx).words(cx);
         let soft = cx.theme().colors.soft;
         let quiet = move |words: String| div().text_color(soft).child(words);
-        let name = div()
-            .truncate()
-            .font_weight(FontWeight(550.0))
-            .child(line.name.clone());
+        let name = div().truncate().font_weight(FontWeight(550.0)).child(found(
+            line.name.clone(),
+            search,
+            cx,
+        ));
         let edited = quiet(When::at(line.edited_at).date());
         let category = div().child(line.category.name());
         let language = div().child(SharedString::from(line.language.clone()));
         let text = div().truncate().text_color(soft);
-        let text = text.child(in_one_line(&line.text));
+        let text = text.child(found(in_one_line(&line.text), search, cx));
         let went_out = line.delivered > 0;
         let number = |words: String| if went_out { words } else { String::new() };
         let cells = vec![
