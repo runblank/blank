@@ -9,19 +9,24 @@ use blank_whatsapp::{
     rules::template::{LONGEST_GROUP_NAME, LONGEST_GROUP_NOTE, check_group},
 };
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, Subscription,
-    Task, Window, div, prelude::*,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, SharedString,
+    Subscription, Task, Window, div, prelude::*,
 };
 
+use super::shown::ShownTemplate;
 use crate::whatsapp::{
     Frame, Place, PlaceView, TemplateKey,
-    links::form::{Form, Progress},
-    parts::{FormCell, FormText, ask, form_page, form_section},
+    links::{
+        form::{Form, Progress},
+        one::read_shown_name,
+    },
+    parts::{FormCell, FormText, ask, form_page, form_section, phone_side},
 };
 
 /// What the rules call the fields.
 const NAME: &str = "name";
 const NOTE: &str = "note";
+const TEMPLATES: &str = "templates";
 
 /// The form of a group.
 pub struct TemplateGroupForm {
@@ -31,17 +36,23 @@ pub struct TemplateGroupForm {
     /// All groups, once they were read.
     groups: Option<Vec<TemplateGroup>>,
     /// The templates in this one.
-    templates: Vec<TemplateKey>,
+    pub(super) templates: Vec<TemplateKey>,
+    /// The name customers see above a chat.
+    business: SharedString,
+    /// The one the phone shows.
+    pub(super) shown: ShownTemplate,
     /// The name and the description. Made when the window first draws them.
     fields: Option<([Entity<FormText>; 2], [Subscription; 2])>,
     progress: Progress,
     reading: Option<Task<()>>,
+    naming: Option<Task<()>>,
 }
 
 impl TemplateGroupForm {
     /// A form for the group of this name, or for a new one.
     pub fn new(group: Option<String>, frame: Frame, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
+            shown: ShownTemplate::new(&frame, cx),
             frame,
             was: group,
             groups: None,
@@ -49,7 +60,13 @@ impl TemplateGroupForm {
             fields: None,
             progress: Progress::default(),
             reading: None,
+            naming: None,
+            business: SharedString::default(),
         };
+        this.naming = read_shown_name(&this.frame, None, cx, |this, name, cx| {
+            this.business = name.into();
+            cx.notify();
+        });
         this.read(cx);
         this
     }
@@ -80,6 +97,7 @@ impl TemplateGroupForm {
             language: of.language.clone(),
         };
         self.templates = old.templates.iter().map(key).collect();
+        self.show(self.templates.first().cloned(), cx);
     }
 
     /// The group that is changed, as it is now.
@@ -89,6 +107,33 @@ impl TemplateGroupForm {
             .iter()
             .flatten()
             .find(|group| group.name == *was)
+    }
+
+    /// The group that the template would leave for this one.
+    pub(super) fn leaves(&self, template: &TemplateKey) -> Option<&str> {
+        let mut others = self.groups.iter().flatten();
+        let other = others.find(|group| {
+            let inside = || {
+                group
+                    .templates
+                    .iter()
+                    .any(|(of, _)| of.name == template.name)
+            };
+            self.was.as_ref() != Some(&group.name) && inside()
+        });
+        other.map(|group| group.name.as_str())
+    }
+
+    /// Shows this template on the phone.
+    pub(super) fn show(&mut self, template: Option<TemplateKey>, cx: &mut Context<Self>) {
+        self.shown
+            .show(&self.frame, template, |this| &mut this.shown, cx);
+    }
+
+    /// The templates are other ones.
+    pub(super) fn templates_changed(&mut self, cx: &mut Context<Self>) {
+        self.progress.mistakes.reached(TEMPLATES);
+        self.check(cx);
     }
 
     fn make(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -210,10 +255,14 @@ impl Render for TemplateGroupForm {
             return row;
         };
         let mistakes = &self.progress.mistakes;
+        let phone = self.shown.phone("group-phone", self.business.clone(), cx);
         let cell = |label, at| FormCell::new(label).columns(4).mistakes(mistakes.at(at));
         let about = form_section(true, cx)
             .child(cell("Name", NAME).child(name.clone()))
             .child(cell("Description", NOTE).optional().child(note.clone()));
-        row.child(form_page().child(about))
+        let templates =
+            form_section(false, cx).child(cell("Templates", TEMPLATES).child(self.rows(cx)));
+        row.child(form_page().child(about).child(templates))
+            .child(phone_side(phone, cx))
     }
 }

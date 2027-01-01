@@ -37,6 +37,11 @@ impl ShownTemplate {
         }
     }
 
+    /// Whether this is the template that is shown.
+    pub fn is(&self, template: &TemplateKey) -> bool {
+        self.key.as_ref() == Some(template)
+    }
+
     /// Shows another template once it was read, or none. `mine` finds this in the view that
     /// holds it.
     pub fn show<V: 'static>(
