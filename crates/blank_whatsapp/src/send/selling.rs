@@ -2,7 +2,10 @@
 
 use serde_json::{Value, json};
 
-use crate::{Content, Header, OrderItem, OrderState, OrderStatus, PayButton, Payment, Product};
+use crate::{
+    Content, Header, OrderItem, OrderState, OrderStatus, PayButton, Payment, Product,
+    rules::selling::MOST_BY_UPI,
+};
 
 use super::{
     MetaIds,
@@ -65,7 +68,7 @@ pub(super) fn selling(content: &Content, ids: &MetaIds) -> Option<Value> {
             with("order_details", &payment.text, &payment.footer, action)
         }
         Content::OrderStatus(status) => {
-            let action = json!({ "name": "review_order", "parameters": order_status(status) });
+            let action = json!({ "name": "review_order", "parameters": order_status(status, ids) });
             with("order_status", &status.text, &status.footer, action)
         }
         _ => return None,
@@ -97,7 +100,7 @@ pub(super) fn order_to_pay(payment: &Payment, ids: &MetaIds) -> Option<Value> {
             "amount": amount(item.price.amount),
             "quantity": item.quantity,
         });
-        if let Some(code) = &item.code {
+        if let Some(code) = item.code.as_ref().filter(|_| ids.catalog.is_some()) {
             all["retailer_id"] = code.as_str().into();
         }
         all
@@ -121,8 +124,10 @@ pub(super) fn order_to_pay(payment: &Payment, ids: &MetaIds) -> Option<Value> {
             order[key] = amount(value);
         }
     }
-    if payment.items.iter().all(|item| item.code.is_some()) {
-        order["catalog_id"] = ids.catalog.as_ref()?.as_str().into();
+    // With it, Meta doesn't ask who brought the goods into the country, also not for products
+    // that aren't in the catalog.
+    if let Some(catalog) = &ids.catalog {
+        order["catalog_id"] = catalog.as_str().into();
     }
     if payment.button == PayButton::PayNow {
         order["type"] = "quick_pay".into();
@@ -135,7 +140,7 @@ pub(super) fn order_to_pay(payment: &Payment, ids: &MetaIds) -> Option<Value> {
         None => "digital-goods",
     };
     let mut all = json!({
-        "reference_id": payment.order,
+        "reference_id": reference(&payment.order, ids),
         "type": goods,
         "currency": payment.total.currency,
         "total_amount": amount(payment.total.amount),
@@ -153,7 +158,11 @@ pub(super) fn order_to_pay(payment: &Payment, ids: &MetaIds) -> Option<Value> {
     }
     match &ids.paid_through {
         Some(company) => {
-            let account = json!({ "type": company, "configuration_name": payment.through });
+            let mut account = json!({ "type": company, "configuration_name": payment.through });
+            if payment.total.amount > MOST_BY_UPI {
+                // UPI apps don't take that much at once. The company's own page does.
+                account["enabled_payment_options"] = json!(["web"]);
+            }
             let through = json!({ "type": "payment_gateway", "payment_gateway": account });
             all["payment_settings"] = json!([through]);
         }
@@ -165,7 +174,12 @@ pub(super) fn order_to_pay(payment: &Payment, ids: &MetaIds) -> Option<Value> {
     Some(all)
 }
 
-pub(super) fn order_status(status: &OrderStatus) -> Value {
+/// What Meta knows an order by.
+fn reference<'a>(order: &'a str, ids: &'a MetaIds) -> &'a str {
+    ids.order.as_deref().unwrap_or(order)
+}
+
+pub(super) fn order_status(status: &OrderStatus, ids: &MetaIds) -> Value {
     let state = match status.state {
         OrderState::Processing => "processing",
         OrderState::PartiallyShipped => "partially_shipped",
@@ -177,5 +191,5 @@ pub(super) fn order_status(status: &OrderStatus) -> Value {
     if !status.reason.trim().is_empty() {
         order["description"] = status.reason.as_str().into();
     }
-    json!({ "reference_id": status.order, "order": order })
+    json!({ "reference_id": reference(&status.order, ids), "order": order })
 }

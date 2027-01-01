@@ -22,6 +22,8 @@ pub struct MetaIds {
     pub catalog: Option<String>,
     /// The company behind a payment account, as Meta calls it. Missing for a UPI ID.
     pub paid_through: Option<String>,
+    /// What Meta knows an order by, when that isn't the order's own number.
+    pub order: Option<String>,
 }
 
 impl MetaIds {

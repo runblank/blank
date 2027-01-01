@@ -232,7 +232,7 @@ impl SentTemplate {
             }
             SentSpecial::OrderStatus(status) => {
                 let kind = "order_status";
-                let given = json!({ "type": kind, kind: order_status(status) });
+                let given = json!({ "type": kind, kind: order_status(status, ids) });
                 parts.push(json!({ "type": kind, "parameters": [given] }));
             }
         }
