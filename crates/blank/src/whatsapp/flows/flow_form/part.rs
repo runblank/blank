@@ -2,14 +2,29 @@
 
 use blank_theme::ActiveTheme;
 use blank_ui::Button;
-use blank_whatsapp::{FlowPart, FlowPartKind, rules::flow::PartRule};
+use blank_whatsapp::{
+    AnswerKind, FlowPart, FlowPartKind,
+    rules::flow::{LONGEST_HELPER, PartRule},
+};
 use gpui::{AnyElement, Context, Div, IntoElement, Window, div, prelude::*, px};
 
 use super::{FlowForm, add::takes_files, words::of_part};
-use crate::whatsapp::parts::{FormArea, FormCell, FormText, Tick, tick_box};
+use crate::whatsapp::parts::{FormArea, FormCell, FormText, MenuChoice, Tick, tick_box};
 
 /// How high a text of several lines is.
 const TEXT_HEIGHT: f32 = 84.0;
+/// The most files that can be chosen for one question.
+const MOST_OFFERED: u32 = 10;
+
+/// What a short answer may be, as it is offered.
+const ANSWERS: [(AnswerKind, &str); 6] = [
+    (AnswerKind::Text, "Text"),
+    (AnswerKind::Number, "Number"),
+    (AnswerKind::Email, "Email"),
+    (AnswerKind::Phone, "Phone"),
+    (AnswerKind::Password, "Password"),
+    (AnswerKind::Passcode, "Passcode"),
+];
 
 /// The screen and the part on it.
 type Spot = (usize, usize);
@@ -150,8 +165,92 @@ impl FlowForm {
         };
         let label = self.cell(words, &at).small().columns(wide).child(label);
         let mut cells = vec![label.into_any_element()];
+        if part.kind == FlowPartKind::ShortAnswer {
+            cells.push(self.takes(spot, part.takes, window, cx).into_any_element());
+        }
         let column = self.column_field(spot, part, window, cx);
         cells.extend(column.map(IntoElement::into_any_element));
+        if takes_files(part.kind) {
+            let most = part.up_to.unwrap_or(1);
+            cells.push(self.up_to(spot, most, window, cx).into_any_element());
+        }
+        if rule.helper {
+            let at = of_part(screen, place, "helper");
+            let field = self.counted(&at, LONGEST_HELPER, window, cx);
+            let cell = self.cell("Helper text", &at).small().optional();
+            cells.push(cell.columns(4).child(field).into_any_element());
+        }
         cells
+    }
+
+    /// What a short answer may be.
+    fn takes(
+        &mut self,
+        (screen, place): Spot,
+        now: AnswerKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> FormCell {
+        let at = of_part(screen, place, "takes");
+        let name = |kind: AnswerKind| {
+            let mut known = ANSWERS.iter();
+            known
+                .find(|(known, _)| *known == kind)
+                .map_or("", |(_, name)| name)
+        };
+        let field = self.choice(
+            &at,
+            name(now).into(),
+            move |this, _| {
+                let now = this.part_of(screen, place).map(|part| part.takes);
+                let choices = ANSWERS.iter().map(|(kind, name)| {
+                    let choice = MenuChoice::new(*name, *name);
+                    choice.chosen(Some(*kind) == now).into()
+                });
+                choices.collect()
+            },
+            move |this, key, cx| {
+                let taken = ANSWERS.iter().find(|(_, name)| *name == key);
+                if let Some(((kind, _), part)) = taken.zip(this.part_mut(screen, place)) {
+                    part.takes = *kind;
+                    this.changed(cx);
+                }
+            },
+            window,
+            cx,
+        );
+        self.cell("Type", &at).small().columns(1).child(field)
+    }
+
+    /// How many files they can add.
+    fn up_to(
+        &mut self,
+        (screen, place): Spot,
+        now: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> FormCell {
+        let at = of_part(screen, place, "up_to");
+        let field = self.choice(
+            &at,
+            now.to_string().into(),
+            move |this, _| {
+                let now = this.part_of(screen, place).and_then(|part| part.up_to);
+                let choices = (1..=MOST_OFFERED).map(|most| {
+                    let choice = MenuChoice::new(most.to_string(), most.to_string());
+                    choice.chosen(Some(most) == now).into()
+                });
+                choices.collect()
+            },
+            move |this, key, cx| {
+                if let Some(part) = this.part_mut(screen, place) {
+                    part.up_to = key.parse().ok();
+                    this.changed(cx);
+                }
+            },
+            window,
+            cx,
+        );
+        self.cell("Up to", &at).small().columns(1).child(field)
     }
 }
