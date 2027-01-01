@@ -61,7 +61,7 @@ pub struct ProfileView {
     uploads: Entity<Uploads>,
     /// Where the photo customers see now comes from.
     files: Entity<Files>,
-    _heard: [Subscription; 2],
+    _heard: [Subscription; 3],
     _reading: Option<Task<()>>,
 }
 
@@ -82,6 +82,7 @@ impl ProfileView {
         let uploads = cx.new(|_| Uploads::new(frame.store().cloned()));
         let uploaded = cx.subscribe(&uploads, |this, _, event, cx| this.photo_came(event, cx));
         let files = cx.new(|_| Files::new(frame.store().cloned()));
+        let looked = cx.observe(&uploads, |_, _, cx| cx.notify());
         let fetched = cx.observe(&files, |_, _, cx| cx.notify());
         let mut this = Self {
             frame,
@@ -95,7 +96,7 @@ impl ProfileView {
             photo: None,
             uploads,
             files,
-            _heard: [uploaded, fetched],
+            _heard: [uploaded, looked, fetched],
             _reading: None,
         };
         this.read(cx);
@@ -368,6 +369,7 @@ impl ProfileView {
             if let Some(old) = &self.photo {
                 uploads.stop(old);
             }
+            uploads.look(&photo, cx);
             uploads.start(&photo, cx);
         });
         self.photo = Some(photo);
@@ -513,12 +515,11 @@ impl ProfileView {
     fn phone(&self, cx: &Context<Self>) -> Option<Div> {
         let (profile, number) = (self.filled(cx)?, &self.was.as_ref()?.number);
         let text = |field: Option<String>| field.unwrap_or_default();
-        let uploads = self.uploads.read(cx);
-        let new_photo = self.photo.as_ref().filter(|photo| uploads.has(photo));
-        let photo = new_photo.or(self.old_photo());
-        let picture = photo.and_then(|photo| Files::picture(&self.files, photo, cx));
+        let (uploads, old) = (self.uploads.read(cx), self.old_photo());
+        let chosen = self.photo.as_ref().and_then(|new| uploads.picture(new));
+        let picture = chosen.or_else(|| Files::picture(&self.files, old?, cx));
         let seen = Seen {
-            photo: photo.cloned(),
+            photo: self.photo.as_ref().or(old).cloned(),
             tick: number.blue_tick,
             username: number.username.clone().unwrap_or_default(),
             number: written_phone(&number.phone),
