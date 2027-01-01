@@ -39,15 +39,15 @@ const UNKNOWN: i64 = 131_041;
 const NAMES: &str = "the group's id, from whatsapp.groups";
 
 /// A group and the number it is on.
-struct Group {
-    row: WhatsAppGroup,
-    number: WhatsAppNumber,
+pub(super) struct Group {
+    pub(super) row: WhatsAppGroup,
+    pub(super) number: WhatsAppNumber,
 }
 
 impl Group {
     /// Finds a group by its id, or by a name that only one has. One that is open goes before
     /// those that are not any more.
-    async fn find(work: &Work, named: &str) -> Result<Group, Vec<Refusal>> {
+    pub(super) async fn find(work: &Work, named: &str) -> Result<Group, Vec<Refusal>> {
         let (named, by) = (named.trim(), WhatsAppBy::Person);
         let by_id = work.db.whatsapp_row::<WhatsAppGroup>(by, &[named]).await;
         let row = match by_id.map_err(broke)? {
@@ -79,7 +79,7 @@ impl Group {
     }
 
     /// Why the group isn't one that somebody could join or write in.
-    fn over(&self, stands: &Stands) -> Vec<Refusal> {
+    pub(super) fn over(&self, stands: &Stands) -> Vec<Refusal> {
         let mut found: Vec<Refusal> = stands.ended(&self.row).into_iter().collect();
         if self.row.state == "failed" {
             found.extend(self.row.why.clone().map(Refusal::new));
@@ -89,7 +89,7 @@ impl Group {
     }
 
     /// Waits until Meta has made the group, which takes a moment, and gives Meta's id of it.
-    async fn made(&mut self, work: &Work) -> Result<String, Vec<Refusal>> {
+    pub(super) async fn made(&mut self, work: &Work) -> Result<String, Vec<Refusal>> {
         let id = self.row.id.clone();
         self.row = heard(work, &id, |row| row.state != "making").await?;
         match (&self.row.meta_id, &self.row.why) {

@@ -130,9 +130,15 @@ impl Stands {
 
     /// What stops every message to them, whatever it is.
     pub(super) fn in_the_way(&self, whom: &Whom) -> Vec<Refusal> {
+        let found = self.of_number(&whom.number).into_iter();
+        let found = found.map(|(_, why)| why);
+        found.chain(self.of_chat(whom)).collect()
+    }
+
+    /// The same without what stops everything that the number sends.
+    pub(super) fn of_chat(&self, whom: &Whom) -> Vec<Refusal> {
         let (Whom { chat, number, .. }, clock) = (whom, &self.clock);
-        let found = self.of_number(number).into_iter();
-        let mut found: Vec<Refusal> = found.map(|(_, why)| why).collect();
+        let mut found = Vec::new();
         if let Some(at) = chat.blocked_at {
             found.push(chats::blocked(at, &number.name, clock));
         }

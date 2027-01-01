@@ -20,6 +20,7 @@ mod add;
 mod again;
 mod ask;
 mod draft;
+mod group_link;
 mod maps;
 mod message;
 mod people;
@@ -37,6 +38,7 @@ mod why;
 
 pub(super) use again::send_again;
 use ask::Going;
+pub(super) use group_link::send_group_link;
 pub(super) use message::send_message;
 pub(super) use people::{count_again, people_left};
 pub(super) use person::change_person;

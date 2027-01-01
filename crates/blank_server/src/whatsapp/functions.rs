@@ -129,6 +129,7 @@ functions! {
     blank_whatsapp::SaveTemplate => super::templates::save::save_template,
     blank_whatsapp::SaveTemplateGroup => super::templates::groups::save_template_group,
     blank_whatsapp::SendAgain => super::send::send_again,
+    blank_whatsapp::SendGroupLink => super::send::send_group_link,
     blank_whatsapp::SendMessage => super::send::send_message,
     blank_whatsapp::SendRest => super::campaigns::send_rest,
     blank_whatsapp::SendTemplate => super::send::send_template,

@@ -69,7 +69,7 @@ fn quality(said: &str) -> Option<Quality> {
 }
 
 /// A file that is known only by where it lies.
-fn file_at(path: &str) -> FileRef {
+pub(super) fn file_at(path: &str) -> FileRef {
     FileRef {
         path: Some(path.to_string()),
         name: path.rsplit('/').next().unwrap_or_default().to_string(),
