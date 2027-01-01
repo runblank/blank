@@ -9,6 +9,7 @@ use gpui::{
     px, quad, size, svg, transparent_black,
 };
 
+use crate::field::FieldSize;
 use crate::motion::GlideValue;
 use crate::sizes::{CONTROL_HEIGHT, CORNER_CONTROL};
 use crate::{PickChoice, TextStyles, TooltipExt};
@@ -175,6 +176,14 @@ pub struct Segmented {
     small: bool,
     /// The icons in front of choices' words, by choice key.
     icons: Vec<(SharedString, &'static [u8])>,
+    /// The quiet counts behind choices' words, by choice key.
+    counts: Vec<(SharedString, SharedString)>,
+    /// The choices that can't be picked, by key.
+    off: Vec<SharedString>,
+    /// Whether it looks like a field: on the ground of one, with every word in ink.
+    field: bool,
+    /// Whether it is as high as the fields of a form with sections.
+    tall: bool,
     /// Whether the choices show only their icons, with their words as tooltips.
     icon_only: bool,
     /// Whether the next change of choice should glide rather than snap.
@@ -191,6 +200,10 @@ impl Segmented {
             full: false,
             small: false,
             icons: Vec::new(),
+            counts: Vec::new(),
+            off: Vec::new(),
+            field: false,
+            tall: false,
             icon_only: false,
             animate_choice: false,
         }
@@ -226,6 +239,38 @@ impl Segmented {
         self.icons.retain(|(known, _)| known != &key);
         self.icons.push((key, icon));
         self
+    }
+
+    /// Builder: makes it look like a field, for the line over a list and for a form: on the
+    /// ground of a field, with every word in ink and the icon of the chosen one in blue.
+    pub fn like_field(mut self) -> Self {
+        self.field = true;
+        self
+    }
+
+    /// Builder: makes the control 30 px high, for a form with sections.
+    pub fn tall(mut self) -> Self {
+        self.tall = true;
+        self
+    }
+
+    /// Writes a quiet count behind the word of the choice with `key`, or takes it away.
+    pub fn set_count(
+        &mut self,
+        key: impl Into<SharedString>,
+        count: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let key = key.into();
+        self.counts.retain(|(known, _)| known != &key);
+        self.counts.extend(count.map(|count| (key, count)));
+        cx.notify();
+    }
+
+    /// Lets nobody pick the choices with these keys. The chosen one stays chosen.
+    pub fn set_off(&mut self, keys: Vec<SharedString>, cx: &mut Context<Self>) {
+        self.off = keys;
+        cx.notify();
     }
 
     /// Builder: shows only the icons, with each choice's word in a tooltip.
@@ -266,6 +311,9 @@ impl Segmented {
 
     /// Chooses the word and tells the caller it was clicked.
     fn pick(&mut self, key: SharedString, eases: bool, cx: &mut Context<Self>) {
+        if self.off.contains(&key) {
+            return;
+        }
         self.selected = Some(key.clone());
         self.animate_choice = eases;
         cx.emit(SegmentedEvent::Picked(key));
@@ -331,7 +379,22 @@ impl Render for Segmented {
             .enumerate()
             .map(|(index, choice)| {
                 let chosen = self.selected.as_deref() == Some(choice.key.as_ref());
-                let color = if chosen { colors.ink } else { colors.soft };
+                let off = !chosen && self.off.contains(&choice.key);
+                let color = match (off, chosen || self.field) {
+                    (true, _) => colors.off,
+                    (false, true) => colors.ink,
+                    (false, false) => colors.soft,
+                };
+                let icon_color = match (self.field && !off, chosen) {
+                    (true, true) => colors.wait,
+                    (true, false) => colors.soft,
+                    (false, _) => color,
+                };
+                let count = self
+                    .counts
+                    .iter()
+                    .find(|(key, _)| key == &choice.key)
+                    .map(|(_, count)| count.clone());
                 let icon = self
                     .icons
                     .iter()
@@ -382,7 +445,7 @@ impl Render for Segmented {
                             .data(icon)
                             .flex_none()
                             .size(px(14.0))
-                            .text_color(color),
+                            .text_color(icon_color),
                     );
                 }
                 if show_word {
@@ -390,7 +453,13 @@ impl Render for Segmented {
                 } else if !choice.label.is_empty() {
                     word = word.with_tooltip(choice.label.clone());
                 }
-                if !chosen {
+                word = word.children(count.map(|count| {
+                    div()
+                        .ml(px(if icon.is_some() { 6.0 } else { 12.0 }))
+                        .text_color(colors.soft)
+                        .child(count)
+                }));
+                if !chosen && !off {
                     word = word.hover(move |style| style.bg(colors.btn_over));
                 }
                 word
@@ -403,7 +472,12 @@ impl Render for Segmented {
             .when(self.full, |this| this.w_full())
             .children(words);
         let track = div()
-            .h(px(if small { 24.0 } else { CONTROL_HEIGHT }))
+            .h(match (small, self.tall) {
+                (true, _) => px(24.0),
+                (false, true) => FieldSize::Tall.height(),
+                (false, false) => px(CONTROL_HEIGHT),
+            })
+            .when(self.field, |this| this.bg(colors.field))
             .when(self.full, |this| this.w_full())
             .when(!self.full, |this| this.w_auto())
             .border_1()
