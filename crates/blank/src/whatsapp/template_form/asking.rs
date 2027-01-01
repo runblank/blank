@@ -7,7 +7,7 @@ use gpui::Context;
 
 use crate::whatsapp::Frame;
 
-/// How long after a try that failed Meta is asked again.
+/// How long after a try that failed it is asked again.
 pub const TRY_AGAIN: Duration = Duration::from_secs(15);
 
 /// Asks one of the calls of WhatsApp. `then` hears the answer. Nothing happens when none comes:
@@ -49,8 +49,7 @@ pub fn try_to_ask<M: Method, V: 'static>(
     .detach();
 }
 
-/// Asks like [`ask`] for something that is read from Meta, again and again until it comes or
-/// the view is gone.
+/// Asks like [`ask`], again and again until the answer comes or the view is gone.
 pub fn ask_until_it_comes<M: Method, V: 'static>(
     frame: &Frame,
     with: M::Params,

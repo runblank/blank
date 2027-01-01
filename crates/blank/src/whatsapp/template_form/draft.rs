@@ -14,7 +14,12 @@ use blank_whatsapp::{
 };
 use gpui::{App, Context, Entity, Task};
 
-use super::{TemplateForm, asking::ask, kind_words::OF_KIND, merge::merge};
+use super::{
+    TemplateForm,
+    asking::{ask, ask_until_it_comes},
+    kind_words::OF_KIND,
+    merge::merge,
+};
 use crate::{
     store::Store,
     whatsapp::{TemplateKey, TemplateStart, leaving::keep_trying},
@@ -168,7 +173,20 @@ impl TemplateForm {
     pub(super) fn begin(&mut self, start: &TemplateStart, cx: &mut Context<Self>) {
         match start {
             TemplateStart::New => self.look_for_written(cx),
-            TemplateStart::Edit(key) => self.read_draft(key.clone(), cx),
+            TemplateStart::Edit(key) => {
+                // An empty form under "Edit template" would be taken for an empty template.
+                let (asked, key) = (template_of(key), key.clone());
+                ask_until_it_comes::<call::WhatsAppTemplate, _>(
+                    &self.frame,
+                    asked,
+                    cx,
+                    |this, found, cx| {
+                        if this.draft.key.is_none() {
+                            this.take_found(key, found, cx);
+                        }
+                    },
+                );
+            }
             TemplateStart::Copy(key) => {
                 let asked = template_of(key);
                 ask::<call::WhatsAppTemplate, _>(&self.frame, asked, cx, |this, found, cx| {
@@ -207,11 +225,20 @@ impl TemplateForm {
     fn read_draft(&mut self, key: TemplateKey, cx: &mut Context<Self>) {
         let asked = template_of(&key);
         ask::<call::WhatsAppTemplate, _>(&self.frame, asked, cx, |this, found, cx| {
-            let busy = this.draft.keeping.is_some();
-            if let Some(found) = found.filter(|_| !busy) {
-                this.take(key, found, cx);
-            }
+            this.take_found(key, found, cx);
         });
+    }
+
+    fn take_found(
+        &mut self,
+        key: TemplateKey,
+        found: Option<TemplateFound>,
+        cx: &mut Context<Self>,
+    ) {
+        let busy = self.draft.keeping.is_some();
+        if let Some(found) = found.filter(|_| !busy) {
+            self.take(key, found, cx);
+        }
     }
 
     fn take(&mut self, key: TemplateKey, found: TemplateFound, cx: &mut Context<Self>) {
