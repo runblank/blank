@@ -61,10 +61,13 @@ impl TemplateChooser {
                 self.refused.extend(judged);
             }
         }
+        // Nobody expects a field that may stay empty to stand in the way, so it says so at once.
+        let slots = self.open.as_ref().map(template_slots).unwrap_or_default();
+        let optional = |at: &String| slots.iter().any(|slot| slot.optional && slot.key == *at);
         let refused = self.refused.iter();
         let said = refused.filter(|refusal| {
             let at = refusal.at.as_ref();
-            at.is_some_and(|at| self.touched.contains(at))
+            at.is_some_and(|at| self.touched.contains(at) || optional(at))
         });
         let said: Vec<Refusal> = said.cloned().collect();
         self.values
