@@ -2,11 +2,17 @@
 
 use blank_core::ListSummary;
 use blank_protocol::whatsapp::{CatalogFrom, CatalogNumber, CatalogSetup, ProductColumns};
+use blank_theme::ActiveTheme;
+use blank_ui::TextStyles;
 use blank_whatsapp::{CatalogColumns, SetCatalog};
-use gpui::{App, Entity, FocusHandle, Focusable, SharedString, Window, prelude::*};
+use gpui::{App, Div, Entity, FocusHandle, Focusable, SharedString, Window, div, prelude::*, px};
 
 use super::choice::Choice;
-use crate::whatsapp::parts::{Mistakes, Switch};
+use crate::whatsapp::parts::{FormCell, Mistakes, Switch, form_section};
+
+/// How wide the columns of the switches are.
+const SHOWS_WIDTH: f32 = 112.0;
+const CART_WIDTH: f32 = 44.0;
 
 /// What a product has, each by the name its mistakes go by and with its label. The last two can
 /// be left out.
@@ -18,6 +24,9 @@ pub const COLUMNS: [(&str, &str); 6] = [
     ("columns.description", "Description"),
     ("columns.stock", "In stock"),
 ];
+
+/// How many of them a product can't be without.
+pub const NEEDED: usize = 4;
 
 /// What customers see in a chat with one number.
 pub struct NumberSwitches {
@@ -199,5 +208,57 @@ impl SetupFields {
             show_on: on(|it| &it.shows),
             cart_on: on(|it| &it.cart),
         }
+    }
+
+    /// Where products come from and orders go.
+    pub fn lists(&self, cx: &App) -> Div {
+        form_section(true, cx)
+            .child(FormCell::new("Products come from").child(self.list.clone()))
+            .child(FormCell::new("Save orders in").child(self.orders.clone()))
+    }
+
+    /// Which column holds what.
+    pub fn columns(&self, mistakes: &Mistakes, cx: &App) -> Div {
+        let columns = COLUMNS.iter().zip(&self.columns).enumerate();
+        let cells = columns.map(|(at, ((name, label), field))| {
+            let cell = FormCell::new(*label).small().columns(1);
+            let cell = if at < NEEDED { cell } else { cell.optional() };
+            cell.mistakes(mistakes.at(name)).child(field.clone())
+        });
+        let grid = div().grid().grid_cols(2).gap_x(px(16.0)).gap_y(px(12.0));
+        let columns = FormCell::new("Columns").columns(4);
+        form_section(false, cx).child(columns.child(grid.children(cells)))
+    }
+
+    /// What each number shows.
+    pub fn numbers(&self, cx: &App) -> Div {
+        let row = |name: Div, shows: Div, cart: Div| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(16.0))
+                .min_h(px(20.0))
+                .child(name.flex_1().min_w_0())
+                .child(shows.flex_none().w(px(SHOWS_WIDTH)))
+                .child(cart.flex_none().w(px(CART_WIDTH)))
+        };
+        let quiet = |words: &'static str| {
+            let words = div().text_meta().child(words);
+            words.text_color(cx.theme().colors.soft)
+        };
+        let head = row(
+            div().text_button().child("Numbers"),
+            quiet("Show catalog"),
+            quiet("Cart"),
+        );
+        let numbers = self.numbers.iter().map(|it| {
+            row(
+                div().truncate().child(it.number.clone()),
+                div().child(it.shows.clone()),
+                div().child(it.cart.clone()),
+            )
+        });
+        let rows = div().col_span(4).flex().flex_col().gap(px(12.0));
+        form_section(false, cx).child(rows.child(head).children(numbers))
     }
 }
