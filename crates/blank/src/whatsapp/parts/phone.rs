@@ -13,6 +13,9 @@ use super::{
     when::{When, day_after, day_begins},
 };
 
+/// How wide the choice under a phone is.
+const CHOICE_WIDTH: f32 = 268.0;
+
 /// Gives the picture behind a file, when it is there.
 pub type Pictures = Rc<dyn Fn(&FileRef, &App) -> Option<ImageSource>>;
 
@@ -37,17 +40,37 @@ pub fn phone(id: impl Into<ElementId>, business: impl Into<SharedString>) -> Pho
 
 /// The column beside a form in which `phone` shows what is filled in.
 pub fn phone_side(phone: Phone, cx: &App) -> Div {
+    side(cx).py(px(14.0)).child(phone)
+}
+
+/// That column with a choice of what the phone shows under it.
+pub fn phone_side_over(phone: Phone, choice: impl IntoElement, cx: &App) -> Div {
+    side(cx)
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .pt(px(14.0))
+        .pb(px(8.0))
+        .child(div().flex_1().min_h_0().child(phone))
+        .child(
+            div()
+                .flex_none()
+                .w(px(CHOICE_WIDTH))
+                .mx_auto()
+                .child(choice),
+        )
+}
+
+fn side(cx: &App) -> Div {
     let colors = cx.theme().colors;
     div()
         .flex_none()
         .w(px(SIDE_PANEL_WIDTH))
         .h_full()
-        .py(px(14.0))
         .border_l_1()
         .border_color(colors.line)
         .bg(colors.band)
         .overflow_hidden()
-        .child(phone)
 }
 
 /// That phone with `template` in it, and its samples in the places of its variables.
