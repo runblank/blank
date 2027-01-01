@@ -29,6 +29,9 @@ pub struct Words {
     pub day: fn(i64) -> String,
 }
 
+/// Is told which screen of a flow a person goes to, or that they close it.
+pub(super) type OnScreen = Rc<dyn Fn(Option<usize>, &mut Window, &mut App)>;
+
 /// What every part of the chat needs to draw itself.
 #[derive(Clone)]
 pub(super) struct Brush {
@@ -40,6 +43,8 @@ pub(super) struct Brush {
     pub(super) catalog: Rc<[Product]>,
     /// The flow that opens from a button in the chat.
     pub(super) flow: Option<Rc<Flow>>,
+    /// Who decides which screen of the flow is open, when the phone doesn't.
+    pub(super) on_screen: Option<OnScreen>,
     pub(super) touched: Entity<Touched>,
     /// Which message of the chat is drawn, counted from the top.
     pub(super) message: usize,

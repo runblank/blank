@@ -9,7 +9,7 @@ use gpui::{
 
 use super::{
     Said, Words,
-    brush::{Brush, Pictures},
+    brush::{Brush, OnScreen, Pictures},
     colors,
     flow::{flow_screen, response_sent},
     touched::Touched,
@@ -42,6 +42,9 @@ pub struct Phone {
     pictures: Option<Pictures>,
     catalog: Rc<[Product]>,
     flow: Option<Rc<Flow>>,
+    /// The open screen of the flow and who is told to change it, when the phone doesn't
+    /// decide itself.
+    screen: Option<(Option<usize>, OnScreen)>,
 }
 
 impl Phone {
@@ -60,6 +63,7 @@ impl Phone {
             pictures: None,
             catalog: Rc::new([]),
             flow: None,
+            screen: None,
         }
     }
 
@@ -96,9 +100,23 @@ impl Phone {
         self
     }
 
+    /// Opens the flow at `screen`, or shows the chat. `act` hears where a person goes from
+    /// there and has to draw the phone again. Without it the phone keeps the screen itself.
+    pub fn screen(
+        mut self,
+        screen: Option<usize>,
+        act: impl Fn(Option<usize>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.screen = Some((screen, Rc::new(act)));
+        self
+    }
+
     /// The open screen of the flow.
     fn open_screen(&self, brush: &Brush, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-        let at = brush.touched.read(cx).screen;
+        let at = match &self.screen {
+            Some((at, _)) => *at,
+            None => brush.touched.read(cx).screen,
+        };
         flow_screen(self.flow.as_ref()?, at?, brush, window, cx)
     }
 
@@ -248,6 +266,7 @@ impl RenderOnce for Phone {
                 pictures: self.pictures.clone(),
                 catalog: self.catalog.clone(),
                 flow: self.flow.clone(),
+                on_screen: self.screen.as_ref().map(|(_, act)| act.clone()),
                 touched: touched.clone(),
                 message: 0,
             };

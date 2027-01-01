@@ -19,11 +19,14 @@ const OPTIONAL: &str = " (optional)";
 
 impl Brush {
     /// Goes to a screen of the flow, or back to the chat.
-    fn go_to(&self, screen: Option<usize>, cx: &mut App) {
-        self.touched.update(cx, |touched, cx| {
-            touched.screen = screen;
-            cx.notify();
-        });
+    fn go_to(&self, screen: Option<usize>, window: &mut Window, cx: &mut App) {
+        match &self.on_screen {
+            Some(act) => act(screen, window, cx),
+            None => self.touched.update(cx, |touched, cx| {
+                touched.screen = screen;
+                cx.notify();
+            }),
+        }
     }
 
     /// The button under a message that opens the flow.
@@ -34,8 +37,8 @@ impl Brush {
         }
         let brush = self.clone();
         let id = format!("opens-flow-{}", self.message);
-        self.taps(id, button, move |_, cx| {
-            brush.go_to(Some(0), cx);
+        self.taps(id, button, move |window, cx| {
+            brush.go_to(Some(0), window, cx);
         })
         .into_any_element()
     }
@@ -117,8 +120,8 @@ fn head(screen: &FlowScreen, brush: &Brush) -> Div {
         .items_center()
         .h(zoom.px(46.0))
         .px(zoom.px(12.0))
-        .child(brush.taps("flow-cross", cross, move |_, cx| {
-            closes.go_to(None, cx);
+        .child(brush.taps("flow-cross", cross, move |window, cx| {
+            closes.go_to(None, window, cx);
         }))
         .child(
             div()
@@ -152,12 +155,12 @@ fn foot(flow: &Flow, at: usize, brush: &Brush, cx: &App) -> Div {
     let button = green_button(words.to_owned(), zoom);
     let button = if ready {
         brush
-            .taps("flow-button", button, move |_, cx| {
+            .taps("flow-button", button, move |window, cx| {
                 if last {
                     goes.touched
                         .update(cx, |touched, _| touched.answered = true);
                 }
-                goes.go_to((!last).then_some(at + 1), cx);
+                goes.go_to((!last).then_some(at + 1), window, cx);
             })
             .into_any_element()
     } else {
