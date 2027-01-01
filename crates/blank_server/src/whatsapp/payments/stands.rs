@@ -3,14 +3,19 @@
 //! answer a second time changes nothing.
 
 use blank_db::WhatsAppPayment;
-use blank_whatsapp::{PaymentAtMeta, Went};
+use blank_whatsapp::{PaymentAtMeta, RefundAtMeta, Went};
+
+use super::refunds::{RefundStands, Refunded, Refunds};
 
 const MINUTE: i64 = 60;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 
-/// How long Blank asks about a payment without an end.
+/// How long Blank asks about a payment without an end, and about a refund.
 const ASKS_FOR: i64 = 90 * DAY;
+
+/// How long a refund may be missing at Meta until it is sure that Meta never took it.
+const REFUND_SHOWS: i64 = 5 * MINUTE;
 
 /// What Meta said about an order when it was asked.
 pub(super) enum Answer {
@@ -26,6 +31,7 @@ impl Answer {
     pub(super) fn settle(&self, payment: &mut WhatsAppPayment, now: i64) {
         if let Answer::Stands(at_meta) = self {
             pay(payment, at_meta, now);
+            give_back(payment, &at_meta.refunds, now);
         }
         // It is only over when Meta surely knows of no payment.
         let over = payment.pay_until.filter(|until| *until <= now);
@@ -83,6 +89,67 @@ fn with(method: &str) -> String {
     }
 }
 
+/// Takes in how the refunds stand.
+fn give_back(payment: &mut WhatsAppPayment, at_meta: &[RefundAtMeta], now: i64) {
+    let mut kept = Refunds::of(payment);
+    for refund in at_meta {
+        let known = kept
+            .iter()
+            .position(|kept| kept.id.as_ref() == Some(&refund.id));
+        // One whose answer got lost has no id yet.
+        let lost = || {
+            let mut kept = kept.iter();
+            kept.rposition(|kept| kept.id.is_none() && Some(kept.amount) == refund.amount)
+        };
+        match known.or_else(lost) {
+            Some(place) => told(&mut kept[place], refund, now),
+            // Somebody did it at the payment company.
+            None => {
+                let Some(amount) = refund.amount else {
+                    continue;
+                };
+                let at = refund.at.unwrap_or(now);
+                let mut new = Refunded {
+                    amount,
+                    state: RefundStands::OnItsWay,
+                    at,
+                    id: None,
+                    instant: refund.instant,
+                    asked_at: at,
+                };
+                told(&mut new, refund, now);
+                kept.push(new);
+            }
+        }
+    }
+    for refund in &mut kept {
+        let never_came = refund.id.is_none() && now - refund.asked_at >= REFUND_SHOWS;
+        if refund.is_on_its_way() && never_came {
+            (refund.state, refund.at) = (RefundStands::Failed, now);
+        }
+    }
+    Refunds::keep(payment, &kept);
+    if payment.state == "paid" && payment.refunded >= payment.amount {
+        payment.state = "refunded".to_string();
+        let last = kept.iter().map(|refund| refund.at).max();
+        payment.state_at = last.unwrap_or(now);
+    }
+}
+
+/// Takes in what Meta said about one refund.
+pub(super) fn told(kept: &mut Refunded, refund: &RefundAtMeta, now: i64) {
+    let state = match refund.went {
+        Went::Through => RefundStands::Refunded,
+        Went::NotYet => RefundStands::OnItsWay,
+        Went::Wrong => RefundStands::Failed,
+    };
+    if kept.state != state || kept.id.is_none() {
+        (kept.state, kept.at) = (state, refund.at.unwrap_or(now));
+    }
+    kept.id = Some(refund.id.clone());
+    kept.instant = refund.instant;
+}
+
 /// The same for a payment that Meta can't be asked about. When it goes to a UPI ID, only the
 /// owner's bank knows whether it came, so Blank says nothing of it. When its account is gone,
 /// nobody can pay it any more.
@@ -101,6 +168,12 @@ pub(super) fn alone(payment: &mut WhatsAppPayment, by_upi: bool, now: i64) {
 /// When Meta is asked again. Soon after something began, and less and less often after that.
 fn ask_at(payment: &WhatsAppPayment, now: i64) -> Option<i64> {
     let after = |begun: i64, soon: i64, late: i64| now + (now - begun).clamp(soon, late);
+    let refunds = Refunds::of(payment);
+    let refund = refunds.iter().find(|refund| refund.is_on_its_way());
+    if let Some(refund) = refund {
+        let asks = now - refund.asked_at < ASKS_FOR;
+        return asks.then(|| after(refund.asked_at, MINUTE, 6 * HOUR));
+    }
     match payment.state.as_str() {
         "waiting" | "failed" => {
             let next = after(payment.at, 5 * MINUTE, 12 * HOUR);
@@ -202,5 +275,64 @@ mod tests {
         let paid = says("captured", tried("success", ASKED + 5, json!([])));
         paid.settle(&mut order, ASKED + 9);
         assert_eq!(order.state, "waiting");
+    }
+
+    #[test]
+    fn refunds_come_back_once() {
+        let mut order = order();
+        says("captured", tried("success", ASKED + 5, json!([]))).settle(&mut order, ASKED + 9);
+        // Blank asked for one, and the answer got lost.
+        let asked = Refunded {
+            amount: 6_800,
+            state: RefundStands::OnItsWay,
+            at: ASKED + 100,
+            id: None,
+            instant: false,
+            asked_at: ASKED + 100,
+        };
+        Refunds::keep(&mut order, &[asked]);
+        let refund = |id: &str, value: i64, status: &str| {
+            json!({
+                "id": id, "status": status, "updated_timestamp": ASKED + 130,
+                "amount": { "value": value, "offset": 100 }, "speed_processed": "normal",
+            })
+        };
+        let one = json!([refund("R1", 6_800, "pending")]);
+        says("captured", tried("success", ASKED + 5, one)).settle(&mut order, ASKED + 200);
+        assert_eq!(Refunds::of(&order).len(), 1);
+        assert_eq!(Refunds::of(&order)[0].id.as_deref(), Some("R1"));
+        assert!(order.ask_at.is_some() && order.refunded == 0);
+
+        let both = [
+            refund("R1", 6_800, "completed"),
+            refund("R2", 10_000, "completed"),
+        ];
+        let whole = says("captured", tried("success", ASKED + 5, json!(both)));
+        whole.settle(&mut order, ASKED + 300);
+        assert_eq!((&*order.state, order.refunded), ("refunded", 16_800));
+        let before = order.clone();
+        whole.settle(&mut order, ASKED + 900);
+        assert!(order == before && order.ask_at.is_none());
+    }
+
+    #[test]
+    fn a_refund_that_meta_never_took_failed() {
+        let mut order = order();
+        let paid = says("captured", tried("success", ASKED + 5, json!([])));
+        paid.settle(&mut order, ASKED + 9);
+        let asked = Refunded {
+            amount: 16_800,
+            state: RefundStands::OnItsWay,
+            at: ASKED + 100,
+            id: None,
+            instant: false,
+            asked_at: ASKED + 100,
+        };
+        Refunds::keep(&mut order, &[asked]);
+        paid.settle(&mut order, ASKED + 160);
+        assert!(Refunds::of(&order)[0].is_on_its_way());
+        paid.settle(&mut order, ASKED + 100 + REFUND_SHOWS);
+        assert_eq!(Refunds::of(&order)[0].state, RefundStands::Failed);
+        assert_eq!((&*order.state, order.refunded), ("paid", 0));
     }
 }
