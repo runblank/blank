@@ -1,7 +1,7 @@
 //! WhatsApp in Settings: the numbers and what belongs to all of them.
 
 mod account_rows;
-mod attempt;
+pub(super) mod attempt;
 pub mod blocked;
 pub mod connect;
 pub(in crate::whatsapp) mod doing;

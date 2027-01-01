@@ -5,14 +5,17 @@ use blank_protocol::{
     whatsapp::{ByName, Part, PhoneSystem as Connected, WhatsAppNews},
 };
 use blank_theme::ActiveTheme;
-use blank_ui::TextStyles;
+use blank_ui::{Button, TextStyles};
+use blank_whatsapp::{PhoneSystemStands, Refusal, SetPhoneSystem, rules::numbers::is_phone_system};
 use gpui::{
-    Context, Div, Entity, IntoElement, Render, Subscription, Task, Window, div, prelude::*, px,
+    App, Context, Div, Entity, IntoElement, Render, SharedString, Subscription, Task, Window, div,
+    prelude::*, px,
 };
 
 use crate::whatsapp::{
     Frame, PlaceView,
     parts::{FormFieldEvent, FormText, ask},
+    settings::attempt::DID_NOT_WORK,
 };
 
 /// How wide the page is, its field for the port, and how high the fields are.
@@ -32,6 +35,10 @@ pub struct PhoneSystem {
     /// The fields, once the server has said what stands in them.
     fields: Option<Fields>,
     was_read: bool,
+    refused: Option<SharedString>,
+    /// The server that was entered is being tried.
+    checking: bool,
+    leaving: bool,
     _reading: Option<Task<()>>,
 }
 
@@ -49,6 +56,9 @@ impl PhoneSystem {
             now: None,
             fields: None,
             was_read: false,
+            refused: None,
+            checking: false,
+            leaving: false,
             _reading: None,
         };
         this.read(cx);
@@ -112,6 +122,92 @@ impl PhoneSystem {
             _heard: heard,
         }
     }
+
+    /// The phone system as it is entered.
+    fn entered(&self, cx: &App) -> Option<SetPhoneSystem> {
+        let fields = self.fields.as_ref()?;
+        let text = |field: &Entity<FormText>| field.read(cx).text(cx).trim().to_string();
+        Some(SetPhoneSystem {
+            number: self.number.clone(),
+            server: Some(text(&fields.server)),
+            port: text(&fields.port).parse().ok(),
+        })
+    }
+
+    /// Runs the function. `then` hears how the phone system stands, or what was in the way.
+    fn set(
+        &mut self,
+        with: &SetPhoneSystem,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Result<PhoneSystemStands, Refusal>, &mut Context<Self>) + 'static,
+    ) {
+        let store = self.frame.store().map(|store| store.read(cx));
+        let done = store.and_then(|store| store.whatsapp_do::<SetPhoneSystem>(with, cx));
+        cx.spawn(async move |this, cx| {
+            let done = match done {
+                Some(done) => done.await.ok(),
+                None => None,
+            };
+            let stands = match done {
+                Some(done) => match done.gave {
+                    Some(stands) => Ok(stands),
+                    None => Err(done.refused.into_iter().next()),
+                },
+                None => Err(None),
+            };
+            let stands = stands.map_err(|no| no.unwrap_or_else(|| Refusal::new(DID_NOT_WORK)));
+            this.update(cx, |this, cx| {
+                then(this, stands, cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn connect(&mut self, cx: &mut Context<Self>) {
+        let Some(with) = self.entered(cx).filter(is_phone_system) else {
+            return;
+        };
+        self.checking = true;
+        self.refused = None;
+        let entered = with.server.clone().zip(with.port);
+        self.set(&with, cx, move |this, stands, _| {
+            this.checking = false;
+            match stands {
+                Ok(_) => {
+                    let port = entered
+                        .as_ref()
+                        .and_then(|(_, port)| u16::try_from(*port).ok());
+                    this.now = entered.zip(port).map(|((server, _), port)| Connected {
+                        server: server.to_lowercase(),
+                        port,
+                    });
+                }
+                Err(refused) => this.refused = Some(refused.why.into()),
+            }
+        });
+    }
+
+    /// Lets the calls ring in Blank again.
+    fn disconnect(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.leaving, true) {
+            return;
+        }
+        let with = SetPhoneSystem {
+            number: self.number.clone(),
+            server: None,
+            port: None,
+        };
+        self.set(&with, cx, |this, stands, cx| {
+            this.leaving = false;
+            match stands {
+                Ok(_) => this.frame.back(cx),
+                Err(refused) => this.refused = Some(refused.why.into()),
+            }
+        });
+    }
 }
 
 /// The name of a server without what stands before it in an address.
@@ -123,7 +219,7 @@ fn without_start(server: &str) -> &str {
 
 impl PlaceView for PhoneSystem {
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
-        if news.parts.contains(&Part::Number) {
+        if news.parts.contains(&Part::Number) && !self.checking && !self.leaving {
             self.read(cx);
         }
     }
@@ -160,6 +256,36 @@ impl Render for PhoneSystem {
             .child(cell("Server", &fields.server).flex_1().min_w_0())
             .child(cell("Port", &fields.port).flex_none().w(px(PORT_WIDTH)));
         self.fields = Some(fields);
-        page.child(entry)
+        let connected = self.now.is_some();
+        let (words, possible) = match self.checking {
+            true => ("Checking", true),
+            false => {
+                let possible = self
+                    .entered(cx)
+                    .is_some_and(|with| with.port.is_some() && is_phone_system(&with));
+                (if connected { "Save" } else { "Connect" }, possible)
+            }
+        };
+        let connect = Button::new("connect-phone-system", words)
+            .working(self.checking)
+            .disabled(!possible)
+            .on_click(cx.listener(|this, _, _, cx| this.connect(cx)));
+        let disconnect = connected.then(|| {
+            Button::new("disconnect-phone-system", "Disconnect")
+                .plain()
+                .on_click(cx.listener(|this, _, _, cx| this.disconnect(cx)))
+        });
+        let refused = self.refused.clone().map(|why| {
+            let line = div().mt(px(8.0)).text_meta().text_color(colors.bad);
+            line.child(why)
+        });
+        page.child(entry).children(refused).child(
+            div()
+                .flex()
+                .gap(px(8.0))
+                .mt(px(20.0))
+                .child(connect)
+                .children(disconnect),
+        )
     }
 }

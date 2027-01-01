@@ -23,7 +23,7 @@ const ASKS_EVERY: Duration = Duration::from_secs(2);
 const MOST_MISSES: usize = 5;
 
 /// What is said when a try fails for a reason nobody gave.
-pub(super) const DID_NOT_WORK: &str = "That didn't work. Try again.";
+pub(in crate::whatsapp) const DID_NOT_WORK: &str = "That didn't work. Try again.";
 
 /// How a try ended.
 #[derive(Clone, PartialEq, Eq)]
