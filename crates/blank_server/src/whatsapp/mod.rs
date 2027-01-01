@@ -29,6 +29,7 @@ mod news;
 pub(crate) mod outbox;
 mod profile;
 mod reading;
+#[allow(dead_code)]
 mod send;
 mod service;
 mod set_up;
