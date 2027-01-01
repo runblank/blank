@@ -47,6 +47,9 @@ pub struct Draft {
     pub kept: Flow,
     /// People can open it already, so it changes only when somebody says so.
     is_out: bool,
+    /// Meta had it before, also when what was changed since isn't published yet. `None` until
+    /// it was read.
+    pub was_out: Option<bool>,
     /// Somebody changed something in the form that was not saved with a button since.
     pub touched: bool,
     /// The wait before it is kept.
@@ -114,6 +117,7 @@ impl Draft {
             name: None,
             kept,
             is_out: false,
+            was_out: None,
             touched: false,
             pause: None,
             keeping: None,
@@ -173,7 +177,7 @@ impl FlowForm {
         match self.start.clone() {
             FlowStart::New => self.look_for_written(cx),
             FlowStart::Edit(name) => {
-                // An empty form under "Edit flow" would be taken for an empty flow.
+                // An empty form would be taken for an empty flow.
                 let asked = ByName { name };
                 ask_until_it_comes::<call::WhatsAppFlow, _>(
                     &self.frame,
@@ -249,6 +253,7 @@ impl FlowForm {
             return;
         }
         self.draft.is_out = found.state != FlowState::Draft;
+        self.draft.was_out = Some(found.was_out);
         self.draft.name = Some(found.flow.name.clone());
         self.draft
             .take_not_asked_for(&found.flow, found.not_asked_for);

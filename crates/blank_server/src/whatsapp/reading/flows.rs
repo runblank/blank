@@ -86,6 +86,7 @@ pub(in crate::whatsapp) async fn one(
         answered: whole(flow.answered),
         edited_at: flow.edited_at,
         fixed: flow.fixed,
+        was_out: state(flow.state_at_meta.as_ref().unwrap_or(&flow.state)) != FlowState::Draft,
         flow: flow_of(&flow),
     }))
 }

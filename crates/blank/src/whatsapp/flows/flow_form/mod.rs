@@ -269,6 +269,13 @@ impl FlowForm {
 }
 
 impl PlaceView for FlowForm {
+    fn title(&self, _cx: &App) -> Option<SharedString> {
+        Some(match self.draft.was_out? {
+            true => "Edit flow".into(),
+            false => "Create flow".into(),
+        })
+    }
+
     fn buttons(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let show = cx.listener(|this, _, _, cx| this.show_first(cx));
         let to_fix = to_fix(self.mistakes.to_fix(), show, cx);

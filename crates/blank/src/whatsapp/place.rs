@@ -537,6 +537,7 @@ impl Place {
             | Self::CampaignForm {
                 start: CampaignStart::Edit(_),
             }
+            | Self::FlowForm { flow: Some(_) }
             | Self::Product { .. }
             | Self::GroupInfo { .. } => SharedString::default(),
             Self::Connect { .. } => "Connect WhatsApp".into(),
@@ -558,8 +559,7 @@ impl Place {
                 form(greeting.is_some(), "Edit ad greeting", "Create ad greeting")
             }
             Self::CopyGreeting { .. } => "Create ad greeting".into(),
-            Self::FlowForm { flow } => form(flow.is_some(), "Edit flow", "Create flow"),
-            Self::CopyFlow { .. } => "Create flow".into(),
+            Self::FlowForm { .. } | Self::CopyFlow { .. } => "Create flow".into(),
             Self::CatalogSetup => "Catalog".into(),
             Self::BusinessDetails => "Business details".into(),
             Self::Profile { number } => format!("Business profile of {number}").into(),

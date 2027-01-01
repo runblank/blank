@@ -53,6 +53,9 @@ pub struct FlowFound {
     /// changed.
     #[serde(default)]
     pub fixed: bool,
+    /// It was published before, also when what was changed since isn't.
+    #[serde(default)]
+    pub was_out: bool,
     pub sent: u64,
     pub answered: u64,
     pub edited_at: i64,
