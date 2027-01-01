@@ -24,6 +24,7 @@ mod calls;
 mod came;
 mod campaign_results;
 mod campaigns;
+mod catalog;
 pub(crate) mod chat_readings;
 mod chats;
 pub(crate) mod choices;
@@ -69,6 +70,7 @@ pub use calls::{WhatsAppCall, WhatsAppCalls, WhatsAppWith};
 pub use came::WhatsAppMoved;
 pub use campaign_results::WhatsAppCampaignCounted;
 pub use campaigns::{WhatsAppCampaign, WhatsAppCampaignPerson, WhatsAppCampaigns};
+pub use catalog::{WhatsAppInCatalog, WhatsAppProductPicture};
 pub use chats::{WhatsAppChat, WhatsAppChatLine, WhatsAppChats};
 pub use days::{
     WhatsAppCallDay, WhatsAppCostDay, WhatsAppCounted, WhatsAppDays, WhatsAppMessageDay,
