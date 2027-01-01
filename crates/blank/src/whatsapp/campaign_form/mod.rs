@@ -6,25 +6,32 @@ pub mod chosen;
 pub mod columns;
 mod moment;
 pub mod people_words;
+mod reach;
 pub mod value_field;
 pub mod values;
 mod when;
 pub mod written;
 
+use std::rc::Rc;
+
 use blank_protocol::{
     Nothing, call,
     whatsapp::{Number, Part, WhatsAppNews},
 };
-use gpui::{App, Context, IntoElement, Render, Subscription, Task, Window, div, prelude::*};
+use gpui::{
+    App, Context, Entity, IntoElement, Render, Subscription, Task, Window, div, prelude::*,
+};
 
 use self::{
     about::AboutFields,
+    reach::Reached,
     when::{GoesOut, WhenFields},
     written::Written,
 };
 use crate::whatsapp::{
     CampaignStart, Frame, PlaceView,
-    parts::{ask, form_page, phone, phone_side},
+    chats::files::Files,
+    parts::{Pictures, ask, form_page},
     template_form::beside::business_name,
 };
 
@@ -36,9 +43,12 @@ pub struct CampaignForm {
     frame: Frame,
     written: Written,
     goes_out: GoesOut,
+    reached: Reached,
     /// The name customers see, over the message on the phone.
     business: String,
     account_read: Option<Task<()>>,
+    /// The pictures of the files the workspace has.
+    files: Entity<Files>,
     /// The fields need a window, so they are made when they are first drawn.
     about: Option<AboutFields>,
     when: Option<WhenFields>,
@@ -48,8 +58,9 @@ pub struct CampaignForm {
 impl CampaignForm {
     pub fn new(_start: CampaignStart, frame: Frame, cx: &mut Context<Self>) -> Self {
         let store = frame.store().cloned();
-        let mut heard = Vec::new();
-        // The numbers.
+        let files = cx.new(|_| Files::new(store.clone()));
+        let mut heard = vec![cx.observe(&files, |_, _, cx| cx.notify())];
+        // The numbers, and how many people can be written to today.
         heard.extend(store.map(|store| cx.observe(&store, |_, _, cx| cx.notify())));
         let written = Written {
             from: first_number(&frame, cx),
@@ -59,8 +70,10 @@ impl CampaignForm {
             frame,
             written,
             goes_out: GoesOut::default(),
+            reached: Reached::default(),
             business: String::new(),
             account_read: None,
+            files,
             about: None,
             when: None,
             _heard: heard,
@@ -80,9 +93,16 @@ impl CampaignForm {
         self.account_read = asked;
     }
 
-    /// Somebody changed the campaign: shows it.
+    /// Somebody changed the campaign: looks again who gets it.
     fn changed(&mut self, cx: &mut Context<Self>) {
+        self.read_reach(cx);
         cx.notify();
+    }
+
+    /// The pictures of the files that the workspace has.
+    fn pictures(&self) -> Pictures {
+        let files = self.files.clone();
+        Rc::new(move |file, cx| Files::picture(&files, file, cx))
     }
 }
 
@@ -101,6 +121,11 @@ fn first_number(frame: &Frame, cx: &App) -> String {
 
 impl PlaceView for CampaignForm {
     fn heard(&mut self, news: &WhatsAppNews, cx: &mut Context<Self>) {
+        // Somebody stopped offers, or was written to.
+        let counts = [Part::Chats, Part::Campaigns, Part::Templates];
+        if news.parts.iter().any(|part| counts.contains(part)) {
+            self.read_reach_again(cx);
+        }
         if news.parts.contains(&Part::Number) {
             self.read_business(cx);
         }
@@ -121,6 +146,7 @@ impl Render for CampaignForm {
         if self.written.from.is_empty() {
             // The numbers came after the form was opened.
             self.written.from = first_number(&self.frame, cx);
+            self.read_reach(cx);
         }
         let about = self.about(window, cx);
         let when = self.when(window, cx);
@@ -129,9 +155,6 @@ impl Render for CampaignForm {
             .flex_1()
             .min_h_0()
             .child(form_page().child(about).child(when))
-            .child(phone_side(
-                phone("campaign-phone", self.business.clone()),
-                cx,
-            ))
+            .child(self.phone(cx))
     }
 }
