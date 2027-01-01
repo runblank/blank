@@ -4,13 +4,14 @@
 
 use std::{sync::Arc, time::Duration};
 
-use blank_db::{Database, WhatsAppEvent};
+use blank_db::{Database, WhatsAppBy, WhatsAppEvent, WhatsAppNumber};
 use blank_whatsapp::events::Change;
 use serde_json::{Value, json};
 
 use crate::shared::Shared;
 
 mod apart;
+mod contacts;
 
 /// How many events are read at once.
 const AT_ONCE: u32 = 100;
@@ -20,6 +21,10 @@ const REST: Duration = Duration::from_secs(60 * 60);
 
 /// How long until the events are read again after the database had trouble.
 const AFTER_TROUBLE: Duration = Duration::from_secs(5);
+
+/// How long something waits for what it is about, such as a reaction for its message. Meta
+/// itself tries to deliver an event for seven days.
+const WAITS: i64 = 8 * 24 * 60 * 60;
 
 /// How long what can't be read rests before it is tried again, by a newer Blank perhaps.
 const UNREAD_RESTS: u32 = 24 * 60 * 60;
@@ -33,6 +38,8 @@ type Left = Vec<(Value, Why)>;
 /// Why something of an event is left. None of it says who or what it is about.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Why {
+    /// What it is about isn't here, or not yet.
+    NotHere,
     /// It didn't work, and may the next time.
     Failed,
     /// Blank can't read it.
@@ -42,6 +49,7 @@ enum Why {
 impl Why {
     fn words(self) -> &'static str {
         match self {
+            Why::NotHere => "what it is about is not here yet",
             Why::Failed => "it could not be taken in",
             Why::Unread => "Blank can't read it",
         }
@@ -52,7 +60,8 @@ impl Why {
     fn again_after(self, age: i64) -> Option<u32> {
         let (soon, late) = TRIED_AGAIN;
         match self {
-            Why::Failed => u32::try_from((age / 2).clamp(soon, late)).ok(),
+            Why::NotHere if age > WAITS => None,
+            Why::NotHere | Why::Failed => u32::try_from((age / 2).clamp(soon, late)).ok(),
             Why::Unread => Some(UNREAD_RESTS),
         }
     }
@@ -124,9 +133,24 @@ async fn one(shared: &Arc<Shared>, db: &Database, event: WhatsAppEvent) -> anyho
         let event = json!({ "entry": apart.collect::<Vec<_>>() });
         db.whatsapp_event_came(event).await?;
     }
-    let unread = |change: &Change| (again(change, change.whole.clone()), Why::Unread);
-    let left = changes.iter().map(unread).collect();
+    let mut left = Vec::new();
+    for change in &changes {
+        let rest = take(shared, db, change).await?;
+        left.extend(
+            rest.into_iter()
+                .map(|(rest, why)| (again(change, rest), why)),
+        );
+    }
     keep(db, &event, left).await
+}
+
+/// Takes in one change, by what it is about. Each part of WhatsApp that Meta tells something
+/// has its line here, or in `apart` when Meta has to be asked about it first.
+async fn take(shared: &Arc<Shared>, db: &Database, change: &Change<'_>) -> anyhow::Result<Left> {
+    match change.field {
+        "smb_app_state_sync" => contacts::take(shared, db, change).await,
+        _ => Ok(vec![(change.whole.clone(), Why::Unread)]),
+    }
 }
 
 /// An entry of an event with only this change in it.
@@ -152,4 +176,10 @@ async fn keep(db: &Database, event: &WhatsAppEvent, left: Left) -> anyhow::Resul
     db.whatsapp_event_failed(event.place, rest, why.words(), soonest)
         .await?;
     Ok(false)
+}
+
+/// The name of the number with this id at Meta.
+async fn number(db: &Database, id: &str) -> anyhow::Result<Option<String>> {
+    let number = db.whatsapp_row_of_meta::<WhatsAppNumber>(WhatsAppBy::Blank, id);
+    Ok(number.await?.map(|number| number.name))
 }
