@@ -42,7 +42,7 @@ parts! {
     "groups": ["groups", "group_members"],
     "selling": ["products", "payments"],
     "links": ["links"],
-    "numbers": ["numbers", "costs"],
+    "numbers": ["numbers", "costs", "message_days", "call_days"],
 }
 
 /// What is said of one function.
