@@ -251,6 +251,21 @@ pub(crate) async fn save<T: WhatsAppRow>(
     Ok(())
 }
 
+/// Takes a row out. Gives whether there was one.
+pub(crate) async fn remove<T: WhatsAppRow>(
+    conn: &mut PgConnection,
+    key: &[String],
+) -> anyhow::Result<bool> {
+    let mut sql = QueryBuilder::new(format!("DELETE FROM {} t", T::TABLE));
+    push_key::<T>(&mut sql, key);
+    let gone = sql
+        .build()
+        .execute(conn)
+        .await
+        .with_context(|| format!("take a row out of {}", T::TABLE))?;
+    Ok(gone.rows_affected() > 0)
+}
+
 fn owned(key: &[&str]) -> Vec<String> {
     key.iter().map(|part| part.to_string()).collect()
 }
@@ -362,18 +377,6 @@ impl Database {
         key: &[&str],
     ) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
         let (db, key) = (self.clone(), owned(key));
-        self.run(async move {
-            write(&db, by, async |conn| {
-                let mut sql = QueryBuilder::new(format!("DELETE FROM {} t", T::TABLE));
-                push_key::<T>(&mut sql, &key);
-                let gone = sql
-                    .build()
-                    .execute(conn)
-                    .await
-                    .with_context(|| format!("take a row out of {}", T::TABLE))?;
-                Ok(gone.rows_affected() > 0)
-            })
-            .await
-        })
+        self.run(async move { write(&db, by, async |conn| remove::<T>(conn, &key).await).await })
     }
 }
