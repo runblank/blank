@@ -10,35 +10,46 @@ use super::rows::{EDITED, columns};
 use crate::whatsapp::{
     Frame, Place,
     parts::{
-        FindEvent, FindField, Pages, PagesEvent, Table, TableEvent, amount::count, list_bar,
-        list_count,
+        Filter, FilterEvent, FilterRow, FindEvent, FindField, Pages, PagesEvent, Table, TableEvent,
+        amount::count, list_bar, list_count,
     },
 };
 
 /// How wide the search field is.
 const FIND_WIDTH: f32 = 252.0;
 
-/// The list with its search field and pages.
+/// The list with its search field, filters and pages.
 pub(super) struct FlowList {
     pub(super) frame: Frame,
     pub(super) find: Entity<FindField>,
+    pub(super) filters: Entity<FilterRow>,
     pub(super) pages: Entity<Pages>,
     pub(super) table: Entity<Table>,
     /// The flows of the page shown.
     pub(super) rows: Vec<FlowLine>,
-    /// How many the search leaves. Missing until the first page was read.
+    /// How many the search and the filters leave. Missing until the first page was read.
     total: Option<u64>,
     /// The next page was reached with the keys: whether its first row is marked, or its last.
     pub(super) toward: Option<bool>,
     /// The page that is being read is shown from its top.
     pub(super) from_top: bool,
     pub(super) reading: Option<Task<()>>,
-    _heard: [Subscription; 3],
+    pub(super) values_read: Option<Task<()>>,
+    _heard: [Subscription; 4],
+}
+
+fn filters_offered() -> Vec<Filter> {
+    vec![
+        Filter::values("state", "Status"),
+        Filter::values("answers_go_to", "Answers saved in"),
+        Filter::days(EDITED, "Last edited"),
+    ]
 }
 
 impl FlowList {
     pub(super) fn new(frame: Frame, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let find = cx.new(|cx| FindField::new("Search flows", window, cx).width(FIND_WIDTH));
+        let filters = cx.new(|cx| FilterRow::new(filters_offered(), cx).wraps());
         let pages = cx.new(|cx| Pages::new(window, cx));
         let list = cx.weak_entity();
         let table = cx.new(|cx| {
@@ -55,12 +66,17 @@ impl FlowList {
                     this.search(cx);
                 }
             }),
+            cx.subscribe(&filters, |this, _, event, cx| match event {
+                FilterEvent::Opened(key) => this.read_values(key, cx),
+                FilterEvent::Changed => this.search(cx),
+            }),
             cx.subscribe(&pages, |this, _, _: &PagesEvent, cx| this.read(true, cx)),
             cx.subscribe(&table, |this, _, event, cx| this.asked(event, cx)),
         ];
         let mut this = Self {
             frame,
             find,
+            filters,
             pages,
             table,
             rows: Vec::new(),
@@ -68,6 +84,7 @@ impl FlowList {
             toward: None,
             from_top: false,
             reading: None,
+            values_read: None,
             _heard: heard,
         };
         this.read(true, cx);
@@ -129,7 +146,7 @@ impl FlowList {
         cx.notify();
     }
 
-    /// The line over the list: the search field and how many there are.
+    /// The line over the list: the search field, the filters and how many there are.
     fn bar(&self, cx: &Context<Self>) -> Div {
         // The line with the pages says it too.
         let shown = self.pages.read(cx).is_shown();
@@ -139,6 +156,7 @@ impl FlowList {
         });
         list_bar()
             .child(self.find.clone())
+            .child(self.filters.clone())
             .children(words.map(|words| list_count(words, cx)))
     }
 }

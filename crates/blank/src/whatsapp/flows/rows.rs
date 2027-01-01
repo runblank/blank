@@ -2,18 +2,27 @@
 
 use blank_protocol::whatsapp::{FlowLine, FlowState};
 use blank_theme::ActiveTheme;
-use gpui::{AnyElement, App, Div, FontWeight, div, prelude::*};
+use gpui::{AnyElement, App, Div, FontWeight, SharedString, div, prelude::*};
 
 use super::list::FlowList;
 use crate::whatsapp::parts::{
-    ColumnWidth, StateMark, StateTone, TableColumn, When, amount::count, found,
+    ColumnWidth, FilterValue, StateMark, StateTone, TableColumn, When, amount::count, found,
 };
 
 /// The column the list is in the order of at first, the newest first.
 pub(super) const EDITED: &str = "edited_at";
 
 /// What stands in place of a list when the answers are saved in none.
-const ONLY_IN_CHAT: &str = "Only in the chat";
+pub(super) const ONLY_IN_CHAT: &str = "Only in the chat";
+
+/// The ways a flow can stand, in the order they are offered.
+const STATES: [FlowState; 5] = [
+    FlowState::Published,
+    FlowState::SlowedDown,
+    FlowState::Stopped,
+    FlowState::Draft,
+    FlowState::Deprecated,
+];
 
 /// The columns.
 pub(super) fn columns() -> Vec<TableColumn> {
@@ -49,6 +58,28 @@ fn state_name(state: FlowState) -> &'static str {
         FlowState::Stopped => "Stopped",
         FlowState::Draft => "Draft",
         FlowState::Deprecated => "Deprecated",
+    }
+}
+
+/// The words for a value of the filter `key`.
+pub(super) fn value_name(key: &str, value: &str) -> SharedString {
+    let state = STATES.into_iter().map(state_name);
+    let mut state = state.filter(|name| name.to_lowercase() == value);
+    match key {
+        "state" => state.next().map_or(value.to_string().into(), Into::into),
+        _ if value.is_empty() => ONLY_IN_CHAT.into(),
+        _ => value.to_string().into(),
+    }
+}
+
+/// Puts the values of the filter `key` in the order they are offered in.
+pub(super) fn put_in_order(key: &str, values: &mut [FilterValue]) {
+    if key == "state" {
+        let place = |value: &FilterValue| {
+            let mut states = STATES.iter();
+            states.position(|state| value.words == state_name(*state))
+        };
+        values.sort_by_key(place);
     }
 }
 
