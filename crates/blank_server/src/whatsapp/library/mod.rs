@@ -3,4 +3,5 @@
 //! the buttons call, and through nothing else.
 #![allow(dead_code)]
 
+mod call;
 mod words;

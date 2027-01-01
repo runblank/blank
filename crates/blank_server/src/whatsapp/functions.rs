@@ -68,6 +68,9 @@ pub(super) type Answer<F> = Result<(Came<<F as Function>::Gives>, Vec<Refusal>),
 /// [`Step::Check`] it stops there.
 macro_rules! functions {
     ($($function:ty => $run:path,)*) => {
+        /// The functions that run, by name. An agent is told of these and no others.
+        pub(super) const RUNS: &[&str] = &[$(<$function as Function>::NAME,)*];
+
         /// Runs one function for a person: looks whether they may, checks it, and does it.
         pub(super) async fn run(
             work: &Work,
