@@ -17,7 +17,7 @@ use crate::{
     whatsapp::{
         Frame, Place, Somebody,
         call_sound::CallSound,
-        parts::{When, amount::price, popup_under, popup_words, pressed_at},
+        parts::{When, amount::charged, popup_under, popup_words, pressed_at},
         write::{choose_template::ChooseTemplate, send::did_not_work},
     },
 };
@@ -233,10 +233,10 @@ fn choose_template(frame: &Frame, whom: &Whom, cx: &mut App) {
 /// answer.
 fn about(chat: &Chat) -> Vec<Div> {
     let number = &chat.number;
-    let costs = chat.call_price.as_ref().filter(|costs| costs.amount > 0);
-    let costs = costs.map(|costs| {
-        let costs = price(costs.amount, &costs.currency);
-        format!(" Meta charges about {costs} a minute.")
+    let costs = chat.call_price.as_ref().map(|costs| {
+        let about = if costs.amount == 0 { "" } else { "about " };
+        let costs = charged(costs.amount, &costs.currency);
+        format!(" Meta charges {about}{costs} a minute.")
     });
     let from = format!("From {number}.{}", costs.unwrap_or_default());
     let strong = HighlightStyle {
