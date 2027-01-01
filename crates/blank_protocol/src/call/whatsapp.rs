@@ -369,6 +369,15 @@ impl Method for WhatsAppConnectCancel {
     type Answer = Nothing;
 }
 
+/// Takes the number with this name out of use in Blank. Its chats stay.
+pub struct WhatsAppDisconnect;
+
+impl Method for WhatsAppDisconnect {
+    const NAME: &'static str = "whatsapp_disconnect";
+    type Params = Named;
+    type Answer = Nothing;
+}
+
 /// Somebody looked at a chat, so its messages count as seen.
 pub struct WhatsAppSeen;
 
