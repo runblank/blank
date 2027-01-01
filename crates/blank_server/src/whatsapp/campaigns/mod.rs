@@ -3,6 +3,7 @@
 #![allow(dead_code)]
 
 mod audience;
+mod change;
 mod chosen_by_meta;
 mod columns;
 mod draft;
@@ -17,6 +18,7 @@ mod stops;
 mod values;
 
 pub(super) use audience::{audience, lists};
+pub(super) use change::{change_campaign, end_campaign};
 pub(super) use first::first_message;
 pub(super) use kept::saved;
 pub(super) use save::save_campaign;

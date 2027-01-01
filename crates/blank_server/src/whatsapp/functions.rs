@@ -104,11 +104,13 @@ macro_rules! functions {
 
 functions! {
     blank_whatsapp::AskPerson => super::ask_person::ask_person,
+    blank_whatsapp::ChangeCampaign => super::campaigns::change_campaign,
     blank_whatsapp::ChangePerson => super::send::change_person,
     blank_whatsapp::ChangeTemplate => super::templates::change::change_template,
     blank_whatsapp::CompareTemplates => super::templates::compare::compare_templates,
     blank_whatsapp::DeleteTemplate => super::templates::delete::delete_template,
     blank_whatsapp::DeleteTemplateGroup => super::templates::groups::delete_template_group,
+    blank_whatsapp::EndCampaign => super::campaigns::end_campaign,
     blank_whatsapp::FindReadyTemplate => super::templates::library::find_ready_template,
     blank_whatsapp::MarkMessage => super::mark::mark_message,
     blank_whatsapp::PublishFlow => super::flows::publish::publish_flow,

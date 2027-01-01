@@ -2,10 +2,11 @@
 //! have a life of their own at Meta: what starts, changes and ends them belongs here, and the
 //! rest of a campaign is the same for both.
 
-use blank_db::WhatsAppCampaign;
+use blank_db::{StoredObject, WhatsAppCampaign};
 use blank_protocol::whatsapp::{LooksFor, MetaChooses};
 use blank_whatsapp::{
-    BudgetIs, LooksFor as Looks, MetaChooses as Asked, Money, Refusal, StartCampaign,
+    BudgetIs, CampaignAction, ChangeCampaign, EndCampaign, LooksFor as Looks, MetaChooses as Asked,
+    Money, Refusal, StartCampaign,
 };
 
 use crate::whatsapp::{functions::Answer, send::Stands};
@@ -50,4 +51,23 @@ fn not_yet<T>() -> Result<T, Vec<Refusal>> {
 /// Hands it to Meta, which looks at it before it goes out. `at` is missing for now.
 pub(super) fn start(_row: &WhatsAppCampaign, _at: Option<i64>) -> Answer<StartCampaign> {
     not_yet()
+}
+
+/// Pauses it at Meta, or lets it go on.
+pub(super) fn change(_row: &WhatsAppCampaign, _to: CampaignAction) -> Answer<ChangeCampaign> {
+    not_yet()
+}
+
+/// Ends it at Meta for good.
+pub(super) fn end(_row: &WhatsAppCampaign) -> Answer<EndCampaign> {
+    not_yet()
+}
+
+/// The same for a campaign that is made from another one: nothing of it is spent.
+pub(super) fn anew(kept: StoredObject) -> StoredObject {
+    let mut kept = kept;
+    if let Some(spent) = kept.0.get_mut("spent") {
+        spent["amount"] = 0.into();
+    }
+    kept
 }
