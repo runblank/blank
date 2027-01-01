@@ -2,16 +2,22 @@
 //! and leaves.
 
 use anyhow::Context;
+use serde_json::json;
 use sqlx::{AssertSqlSafe, PgConnection};
 
 use super::members::{self, ASKED, IN, LEFT, REMOVED, TOOK_IT_BACK, TURNED_AWAY};
 use super::people;
 use crate::Database;
 use crate::whatsapp::kept::{add_many, save, select};
-use crate::whatsapp::{WhatsAppBy, WhatsAppGroup, WhatsAppMember, WhatsAppRow, write};
+use crate::whatsapp::{
+    Stored, WhatsAppBy, WhatsAppGroup, WhatsAppMember, WhatsAppMessage, WhatsAppRow, write,
+};
 
 /// What stands for what Meta was asked until it gave an id for it.
 const ASKED_META: &str = "asked";
+
+/// The kind of a line about the group itself.
+const GROUP_NEWS: &str = "group_news";
 
 /// One thing Meta reports about a group. It has no `Debug`, because of the names and phone
 /// numbers in it.
@@ -88,10 +94,13 @@ impl Database {
                     return Ok(None);
                 };
                 let mut group = before.clone();
-                hear(&mut group, &report);
+                let what = hear(&mut group, &report);
                 let key = std::slice::from_ref(&before.id);
                 save(&mut *conn, key, &before, &group).await?;
                 let mut changed = group != before;
+                if let Some(what) = what {
+                    changed |= line(&mut *conn, &group, report.at, (what, None)).await?;
+                }
                 changed |= people_of(&mut *conn, &group, &report).await?;
                 Ok(Some(WhatsAppGroupTold { group, changed }))
             })
@@ -130,8 +139,8 @@ async fn find(
         .context("look for a group")
 }
 
-/// Takes in what is said about the group itself.
-fn hear(group: &mut WhatsAppGroup, report: &WhatsAppGroupReport) {
+/// Takes in what is said about the group itself, and gives what the line in its chat says.
+fn hear(group: &mut WhatsAppGroup, report: &WhatsAppGroupReport) -> Option<&'static str> {
     let at = report.at;
     let answers = group.request.is_some()
         && (group.request == report.request || group.request.as_deref() == Some(ASKED_META));
@@ -147,6 +156,7 @@ fn hear(group: &mut WhatsAppGroup, report: &WhatsAppGroupReport) {
                 group.approves = made.approves;
                 answered(group, None);
             }
+            return Some("made");
         }
         WhatsAppGroupSaid::NotMade { why, .. } => {
             if group.state == "making" {
@@ -159,6 +169,7 @@ fn hear(group: &mut WhatsAppGroup, report: &WhatsAppGroupReport) {
                 stand(group, "deleted", at);
                 answered(group, None);
             }
+            return Some("deleted");
         }
         WhatsAppGroupSaid::NotDeleted { why } if answers => {
             if group.state == "deleting" {
@@ -174,7 +185,7 @@ fn hear(group: &mut WhatsAppGroup, report: &WhatsAppGroupReport) {
         } => {
             let late = group.changed_at > Some(at);
             if gone || late {
-                return;
+                return None;
             }
             group.changed_at = Some(at);
             group.name = name.clone().unwrap_or_else(|| group.name.clone());
@@ -190,6 +201,7 @@ fn hear(group: &mut WhatsAppGroup, report: &WhatsAppGroupReport) {
             if at >= group.state_at {
                 stand(group, "closed", at);
             }
+            return Some("closed");
         }
         WhatsAppGroupSaid::OpenAgain if !gone && at >= group.state_at => {
             // Also when it stands open: that it was closed may be told later.
@@ -197,6 +209,7 @@ fn hear(group: &mut WhatsAppGroup, report: &WhatsAppGroupReport) {
         }
         _ => {}
     }
+    None
 }
 
 fn stand(group: &mut WhatsAppGroup, state: &str, at: i64) {
@@ -218,14 +231,14 @@ async fn people_of(
 ) -> anyhow::Result<bool> {
     use WhatsAppGroupSaid as Said;
     let one = std::slice::from_ref;
-    let (people, state) = match &report.what {
-        Said::Joined(people) => (&people[..], IN),
-        Said::Asked(person) => (one(person), ASKED),
-        Said::TookItBack(person) => (one(person), TOOK_IT_BACK),
-        Said::TurnedAway(person) => (one(person), TURNED_AWAY),
+    let (people, state, what) = match &report.what {
+        Said::Joined(people) => (&people[..], IN, Some("joined")),
+        Said::Asked(person) => (one(person), ASKED, None),
+        Said::TookItBack(person) => (one(person), TOOK_IT_BACK, None),
+        Said::TurnedAway(person) => (one(person), TURNED_AWAY, None),
         Said::Went { who, removed, .. } => match removed {
-            true => (&who[..], REMOVED),
-            false => (&who[..], LEFT),
+            true => (&who[..], REMOVED, Some("removed")),
+            false => (&who[..], LEFT, Some("left")),
         },
         _ => return Ok(false),
     };
@@ -241,6 +254,9 @@ async fn people_of(
             now.person = people::called(&mut *conn, &group.number, told).await?;
         }
         changed |= keep(&mut *conn, &before, &now).await?;
+        if let Some(what) = what {
+            changed |= line(&mut *conn, group, report.at, (what, Some(&now))).await?;
+        }
     }
     if let Said::Went { stay, .. } = &report.what {
         for told in stay {
@@ -298,6 +314,55 @@ async fn keep(
     }
     save(conn, &[before.place.to_string()], before, now).await?;
     Ok(now != before)
+}
+
+/// Writes a line about the group into its chat, unless it stands there already.
+async fn line(
+    conn: &mut PgConnection,
+    group: &WhatsAppGroup,
+    at: i64,
+    (what, who): (&str, Option<&WhatsAppMember>),
+) -> anyhow::Result<bool> {
+    let mut content = json!({ "kind": GROUP_NEWS, "what": what });
+    let id = who.and_then(|who| who.meta_id.as_ref().or(who.phone.as_ref()));
+    if let Some(who) = who {
+        // Somebody without a name is called by their number, and may have one the next time.
+        let name = match who.person.is_empty() {
+            true => who.phone.clone().unwrap_or_default(),
+            false => who.person.clone(),
+        };
+        content["person"] = name.into();
+        content["who"] = json!(id);
+    }
+    let there: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM whatsapp.messages \
+                         WHERE chat = $1 AND kind = $2 AND at = to_timestamp($3) \
+                           AND content->>'what' = $4 \
+                           AND content->>'who' IS NOT DISTINCT FROM $5)",
+    )
+    .bind(&group.id)
+    .bind(GROUP_NEWS)
+    .bind(at)
+    .bind(what)
+    .bind(id)
+    .fetch_one(&mut *conn)
+    .await
+    .context("look for a line in the chat of a group")?;
+    if there {
+        return Ok(false);
+    }
+    let row = WhatsAppMessage {
+        chat: group.id.clone(),
+        number: group.number.clone(),
+        // Only what goes out to them has a state.
+        from_customer: true,
+        kind: GROUP_NEWS.to_string(),
+        at,
+        content: Stored(content.as_object().cloned().unwrap_or_default()),
+        ..WhatsAppMessage::default()
+    };
+    add_many(conn, &[row], false).await?;
+    Ok(true)
 }
 
 #[cfg(test)]
