@@ -12,6 +12,7 @@ pub mod picture;
 pub mod product;
 pub mod read_products;
 pub mod rows;
+pub mod sections;
 pub mod setup;
 pub mod setup_fields;
 
