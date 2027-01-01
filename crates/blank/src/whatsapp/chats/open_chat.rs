@@ -206,6 +206,9 @@ impl OpenChat {
             (Some(changed), Some(Who::Chat(open))) => changed == open,
             _ => true,
         };
+        if news.parts.contains(&Part::Catalog) {
+            self.shop.update(cx, ShopHere::read_again);
+        }
         let parts = [Part::Chats, Part::Messages];
         if about_it && news.parts.iter().any(|part| parts.contains(part)) {
             self.read(cx);

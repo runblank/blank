@@ -249,6 +249,10 @@ pub fn said(content: &Content, around: &Around, window: &Window, cx: &App) -> Ve
             pieces.extend(small_words(small, cx));
             pieces.push(one_button(icons::STORE, "View catalog".to_string(), cx));
         }
+        Content::Order(order) => {
+            pieces.push(sold::order(order, around, cx));
+            pieces.extend(written(&order.text, cx));
+        }
         Content::Deleted => pieces.push(instead("They deleted this message.", cx)),
         Content::Unsupported => pieces.push(instead(CANT_SHOW, cx)),
         _ => {}

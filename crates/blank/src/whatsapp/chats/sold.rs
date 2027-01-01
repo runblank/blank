@@ -1,23 +1,34 @@
-//! What a message shows of the catalog: products the business sent, and a question about one.
+//! What a message shows of the catalog: products the business sent, a question about one, and an
+//! order.
 
+use std::{collections::HashMap, rc::Rc};
+
+use blank_protocol::whatsapp::ProductLine;
 use blank_theme::ActiveTheme;
-use blank_whatsapp::{FileRef, Product};
+use blank_whatsapp::{FileRef, Order, OrderItem, Product};
 use gpui::{AnyElement, App, Div, FontWeight, SharedString, div, prelude::*, px};
 
 use super::{Around, pieces::picture};
-use crate::whatsapp::{catalog::rows::price, parts::amount::count};
+use crate::whatsapp::{
+    catalog::rows::{SOLD_OUT, price},
+    parts::amount::count,
+};
 
-/// How large the picture beside the name of a product is.
+/// How large the picture beside the name of a product is, and in a line of an order.
 const PICTURE: f32 = 44.0;
+const SMALL: f32 = 28.0;
 
-/// How wide the box with a product is at least.
+/// How wide the box with a product and an order are at least.
 const BOX_WIDTH: f32 = 250.0;
+const ORDER_WIDTH: f32 = 372.0;
 
 /// What the chat knows of the catalog beside what stands in its messages.
 #[derive(Clone, Default)]
 pub struct Shop {
     /// The name customers see above the chat.
     pub business: SharedString,
+    /// The ordered products as they are in the catalog now, by their codes.
+    pub products: Rc<HashMap<String, ProductLine>>,
 }
 
 /// How many products there are.
@@ -83,4 +94,74 @@ pub fn asked_about(asked: &Product, around: &Around, cx: &App) -> AnyElement {
         .rounded(px(4.0))
         .bg(colors.bg)
         .into_any_element()
+}
+
+/// The products somebody ordered, and what they cost together.
+pub fn order(order: &Order, around: &Around, cx: &App) -> AnyElement {
+    let colors = cx.theme().colors;
+    let title = div().mt(px(1.0)).mb(px(4.0));
+    let total = div()
+        .flex()
+        .justify_between()
+        .mt(px(5.0))
+        .mb(px(4.0))
+        .pt(px(7.0))
+        .pb(px(2.0))
+        .border_t_1()
+        .border_color(colors.edge)
+        .font_weight(FontWeight::SEMIBOLD)
+        .child("Total")
+        .child(price(&order.total));
+    div()
+        .min_w(px(ORDER_WIDTH))
+        .child(
+            title
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("Order from the catalog"),
+        )
+        .children(order.items.iter().map(|item| ordered(item, around, cx)))
+        .child(total)
+        .into_any_element()
+}
+
+/// One line of an order, and in red how many are left when it wants more.
+fn ordered(item: &OrderItem, around: &Around, cx: &App) -> Div {
+    let colors = cx.theme().colors;
+    let now = item.code.as_ref();
+    let now = now.and_then(|code| around.shop.products.get(code));
+    // Meta only says the code of what was ordered.
+    let unnamed = item.code.as_ref() == Some(&item.name);
+    let name = now.filter(|_| unnamed).map_or(&item.name, |now| &now.name);
+    let file = item.picture.as_ref();
+    let file = file.or_else(|| now.and_then(|now| now.picture.as_ref()));
+    let left = now.and_then(|now| now.in_stock);
+    let too_few = match left {
+        Some(left) if left <= 0 => Some(SOLD_OUT.to_string()),
+        Some(left) if left < i64::from(item.quantity) => Some(format!("{left} in stock")),
+        _ => None,
+    };
+    let source = file.and_then(|file| (around.picture)(file));
+    div()
+        .flex()
+        .items_center()
+        .gap(px(9.0))
+        .min_h(px(34.0))
+        .child(picture(source, SMALL, SMALL, cx).my_0())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::MEDIUM)
+                .child(name.clone()),
+        )
+        .children(too_few.map(|words| {
+            let words = div().flex_none().text_size(px(12.0)).child(words);
+            words.text_color(colors.bad)
+        }))
+        .child(div().flex_none().text_color(colors.soft).child(format!(
+            "{} × {}",
+            item.quantity,
+            price(&item.price)
+        )))
 }
