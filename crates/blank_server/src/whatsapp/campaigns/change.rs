@@ -38,6 +38,7 @@ pub(in crate::whatsapp) async fn change_campaign(
             },
             Step::Do => change(work, &row.name, to_drafts).await?,
         },
+        CampaignAction::MoveToDrafts if row.state == "finished" => return Err(vec![is_over()]),
         CampaignAction::MoveToDrafts => return Err(vec![going_out()]),
         CampaignAction::Pause | CampaignAction::Resume if row.meta_chooses.is_some() => {
             return chosen_by_meta::change(work, row, with.action, step).await;
@@ -88,13 +89,18 @@ fn waits(row: &WhatsAppCampaign) -> bool {
     not_begun(row) || never_began(row) || is_at_meta(row) && row.started_at.is_none()
 }
 
-/// A campaign that Blank sends can't be paused once it goes out.
+/// A campaign that Blank sends can't be paused.
 fn only_by_meta(row: &WhatsAppCampaign) -> Refusal {
-    match waits(row) {
-        true => Refusal::at("do", "Only a campaign where Meta chooses can be paused.")
-            .next("move to drafts"),
-        false => going_out(),
-    }
+    let why = "Only a campaign where Meta chooses who gets it can be paused.";
+    Refusal::at("do", why).next(match waits(row) {
+        true => "move to drafts",
+        false => "tell the person",
+    })
+}
+
+/// Everybody got it, or somebody ended it.
+fn is_over() -> Refusal {
+    Refusal::new("This campaign is finished. Duplicate it to send it again.").next("duplicate")
 }
 
 /// Changes a campaign that hasn't begun, or stands still, as the person.
@@ -132,7 +138,7 @@ async fn duplicate(
     let own = own.as_ref().unwrap_or(&work.db);
     let mut name = of.name;
     loop {
-        name += ", again";
+        name += ", copy";
         let taken = own.whatsapp_row::<WhatsAppCampaign>(WhatsAppBy::Blank, &[&name]);
         if taken.await.map_err(broke)?.is_none() {
             break;

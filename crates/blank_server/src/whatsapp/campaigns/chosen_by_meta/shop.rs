@@ -43,10 +43,8 @@ pub(super) async fn pick(
     let has_one = matches!(kind, TemplateKind::ProductCarousel(cards) if cards.website);
     if website.is_none() && !has_one {
         // Every product needs a website to open.
-        return Err(vec![wont_work(
-            "template",
-            &row.template.clone().unwrap_or_default(),
-        )]);
+        let why = Refusal::at("template", "Connect your website at Meta first.");
+        return Err(vec![why.next("another template")]);
     }
     let name = match values_of(row).remove(picks) {
         Some(ValueFrom::Text(name)) if !name.trim().is_empty() => name.trim().to_string(),

@@ -23,8 +23,7 @@ use crate::whatsapp::{
 
 /// What an agent is told when it changes a campaign that somebody had scheduled: whoever said
 /// yes to it hasn't seen it like this.
-const A_DRAFT_NOW: &str =
-    "This campaign was scheduled and is a draft now. It goes out once it is started again.";
+const A_DRAFT_NOW: &str = "This campaign is a draft again. Start it to send it.";
 
 pub(in crate::whatsapp) async fn save_campaign(
     work: &Work,

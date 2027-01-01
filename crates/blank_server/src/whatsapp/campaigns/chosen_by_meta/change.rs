@@ -20,7 +20,6 @@ use crate::{
     shared::unix_secs,
     whatsapp::{
         campaigns::save::to_drafts,
-        files::wont_work,
         functions::{Answer, Came, Step, Work, broke, not_allowed},
         meta::{Meta, MetaError},
         news,
@@ -41,8 +40,9 @@ pub(in crate::whatsapp::campaigns) fn is_at_meta(row: &WhatsAppCampaign) -> bool
 }
 
 /// People get it already, so that only its budget, its end and its people can change.
-fn runs(row: &WhatsAppCampaign) -> Refusal {
-    wont_work("campaign", &row.name)
+fn runs() -> Refusal {
+    Refusal::new("Only the budget, the end and who gets it can change while it runs.")
+        .next("end_campaign, then a duplicate with the change")
 }
 
 /// Changes the row as the person, then tells Meta, and puts the row back when Meta says no.
@@ -96,7 +96,7 @@ pub(super) async fn new_start(
         return Err(vec![nobody_waits()]);
     }
     let Some(before) = asked_of(&row).filter(|_| row.started_at.is_none()) else {
-        return Err(vec![runs(&row)]);
+        return Err(vec![runs()]);
     };
     let mut after = before.clone();
     after.starts = at.unwrap_or(stands.now + SOON);
@@ -213,7 +213,7 @@ pub(in crate::whatsapp::campaigns) async fn take_back(
     step: Step,
 ) -> Result<WhatsAppCampaign, Vec<Refusal>> {
     if row.started_at.is_some() {
-        return Err(vec![runs(&row)]);
+        return Err(vec![runs()]);
     }
     if step == Step::Check {
         let state = "draft".to_string();
