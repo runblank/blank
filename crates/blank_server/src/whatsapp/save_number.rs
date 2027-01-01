@@ -125,7 +125,8 @@ async fn ask(
     told.await.map(drop).map_err(|no| vec![no.refusal()])
 }
 
-fn at_meta<'a>(
+/// Meta, spoken to for the account of this number, and Meta's id of the number.
+pub(super) fn at_meta<'a>(
     work: &'a Work,
     number: &'a WhatsAppNumber,
 ) -> Result<(Meta<'a>, &'a str), MetaError> {

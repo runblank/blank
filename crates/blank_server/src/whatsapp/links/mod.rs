@@ -10,6 +10,10 @@ use super::{
 };
 use crate::shared::unix_secs;
 
+mod link;
+
+pub(super) use link::save_link;
+
 /// What stands under a name in one of the lists.
 struct Found {
     /// The one that is changed, and nothing when a new one is made.
