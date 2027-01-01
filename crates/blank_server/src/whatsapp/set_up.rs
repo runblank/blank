@@ -1,7 +1,8 @@
 //! Setting a number up once its key is here: Meta gets this machine's own address, the number
-//! is registered when it is used only in Blank, and it stands in the workspace.
+//! is registered when it is used only in Blank, it stands in the workspace, and its phone is
+//! asked for contacts and old chats.
 
-use std::{path::Path, sync::Arc};
+use std::{path::Path, sync::Arc, time::Duration};
 
 use blank_db::{Database, WhatsAppBy, WhatsAppNumber};
 use blank_whatsapp::{NumberAtMeta, just_connected};
@@ -18,6 +19,14 @@ use crate::shared::{Shared, unix_secs};
 
 /// Meta's number for a PIN that isn't the one the number already has.
 const OTHER_PIN: i64 = 133005;
+
+/// Meta's number for contacts or old chats that were asked for before.
+const ASKED_BEFORE: i64 = 2593108;
+
+/// How often the phone is asked for its contacts and chats before that is given up, and how
+/// long lies between.
+const TRIES: u32 = 4;
+const BETWEEN: Duration = Duration::from_secs(15);
 
 /// What somebody chose before the browser opened.
 pub(super) struct Chosen {
@@ -103,6 +112,9 @@ async fn number(
         None => add(chosen, &known, found, account).await,
     };
     let kept = kept.map_err(|_| "the number could not be kept")?;
+    if kept.on_phone {
+        tokio::spawn(from_the_phone(shared.clone(), kept.clone()));
+    }
     Ok((kept.name, kept.phone))
 }
 
@@ -210,4 +222,40 @@ fn works_again(row: &mut WhatsAppNumber, account: &str) {
     row.stopped_why = None;
     // The old chats are on their way until Meta says otherwise.
     row.history_percent = row.on_phone.then_some(0);
+}
+
+/// Asks a number's phone for its contacts and then for its old chats. Meta takes each of them
+/// once, and only on the first day.
+pub(super) async fn from_the_phone(shared: Arc<Shared>, number: WhatsAppNumber) {
+    let (Some(account), Some(id)) = (&number.account_id, &number.meta_id) else {
+        return;
+    };
+    let path = format!("{id}/smb_app_data");
+    for what in ["smb_app_state_sync", "history"] {
+        let with = json!({ "messaging_product": "whatsapp", "sync_type": what });
+        let mut asked = Err(MetaError::NotReached);
+        for time in 0..TRIES {
+            if time > 0 {
+                tokio::time::sleep(BETWEEN).await;
+            }
+            asked = match Meta::of(&shared, account) {
+                Ok(meta) => meta.ask(Method::POST, &path, &with).await,
+                Err(error) => Err(error),
+            };
+            if !matches!(asked, Err(MetaError::NotReached | MetaError::NoAnswer)) {
+                break;
+            }
+        }
+        let coming = match asked {
+            Ok(_) => true,
+            Err(MetaError::No(no)) => no.sub == Some(ASKED_BEFORE),
+            Err(_) => false,
+        };
+        if what == "history"
+            && !coming
+            && let Err(error) = look::no_old_chats(&shared, id).await
+        {
+            tracing::warn!(reason = %format!("{error:#}"), "a WhatsApp number could not be changed");
+        }
+    }
 }
