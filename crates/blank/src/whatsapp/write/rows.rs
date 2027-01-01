@@ -212,7 +212,7 @@ impl SayDialog {
         let first = self.line(&name, look(LONGEST_OPTION, "Option"), window, cx);
         let second = look(LONGEST_NOTE, "Description, optional");
         let second = self.line(&note, second, window, cx);
-        let cross = self.cross(at, options < 2, cx);
+        let cross = self.cross(at, options < 2, cx).soft();
         let row = div()
             .flex()
             .items_start()
@@ -231,7 +231,7 @@ impl SayDialog {
                     .min_w_0()
                     .child(second),
             )
-            .child(cross);
+            .child(div().flex_none().ml(px(-8.0)).mr(px(8.0)).child(cross));
         let mistakes = [self.mistakes.at(&name), self.mistakes.at(&note)].concat();
         FormCell::new("").mistakes(mistakes).child(row)
     }
