@@ -11,7 +11,7 @@ use super::{
 use crate::shared::unix_secs;
 
 mod code;
-mod greetings;
+pub(super) mod greetings;
 mod link;
 pub(super) mod new_chat;
 

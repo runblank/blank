@@ -1,7 +1,13 @@
 //! What somebody sees first who comes from an ad. Meta has the greetings of an account, and the
 //! person chooses one of them for an ad in Ads Manager.
 
-use blank_db::{WhatsAppLink, WhatsAppLinks};
+use std::sync::{
+    Arc,
+    atomic::{AtomicI64, Ordering},
+};
+
+use anyhow::Context;
+use blank_db::{WhatsAppBy, WhatsAppLink, WhatsAppLinks};
 use blank_protocol::whatsapp::Part;
 use blank_whatsapp::{
     SaveAdGreeting, refusals::numbers::greeting_in_use, rules::links::check_ad_greeting,
@@ -10,14 +16,20 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use super::{Found, account, add, change, now, number};
-use crate::whatsapp::{
-    functions::{Answer, Came, Step, Work, nothing_stops},
-    meta::{Meta, MetaError},
-    news,
+use crate::{
+    shared::Shared,
+    whatsapp::{
+        functions::{Answer, Came, Step, Work, nothing_stops},
+        meta::{Meta, MetaError},
+        news,
+    },
 };
 
 /// Under this word a greeting says whether a running ad uses it.
 const AD_RUNNING: &str = "ad_running";
+
+/// How long it is good enough to know which greetings are in use, in seconds.
+const FRESH: i64 = 60;
 
 /// How many greetings are read at once.
 const AT_ONCE: u32 = 500;
@@ -188,4 +200,56 @@ async fn forget(work: &Work, account: &str, row: &WhatsAppLink) -> Result<(), Me
     let meta = Meta::of(&work.shared, account)?;
     let (path, with) = (path(account), json!({ "sequence_id": id }));
     meta.ask(Method::DELETE, &path, &with).await.map(drop)
+}
+
+/// When Blank last asked which greetings are in use.
+#[derive(Default)]
+pub(in crate::whatsapp) struct Looked(AtomicI64);
+
+/// Somebody looks at the greetings. Ads begin and end at Meta, so Meta is asked again unless
+/// that was done just now.
+pub(in crate::whatsapp) fn opened(shared: &Arc<Shared>) {
+    let (last, now) = (&shared.whatsapp.greetings.0, now());
+    let before = last.load(Ordering::Relaxed);
+    let again = now >= before + FRESH;
+    // Two windows that open at once ask once.
+    let first = || last.compare_exchange(before, now, Ordering::Relaxed, Ordering::Relaxed);
+    if !again || first().is_err() {
+        return;
+    }
+    let shared = shared.clone();
+    tokio::spawn(async move {
+        match look(&shared).await {
+            Ok(true) => news::changed(&shared, &[Part::Links], None),
+            Ok(false) => {}
+            Err(error) => {
+                tracing::info!(reason = %format!("{error:#}"), "the greetings were not read");
+            }
+        }
+    });
+}
+
+/// Keeps which greetings are in use, and gives whether that is something else than before.
+async fn look(shared: &Shared) -> anyhow::Result<bool> {
+    let by = WhatsAppBy::Blank;
+    let db = shared.database().context("the workspace is not open")?;
+    let Some(account) = db.whatsapp_account(by).await? else {
+        return Ok(false);
+    };
+    let no = |_: MetaError| anyhow::anyhow!("Meta did not say which there are");
+    let meta = Meta::of(shared, &account.id).map_err(no)?;
+    let mut changed = false;
+    for (id, used) in listed(&meta, &account.id, None).await.map_err(no)? {
+        let row = db.whatsapp_row_of_meta::<WhatsAppLink>(by, &id).await?;
+        let Some(row) = row.filter(|row| row.kind == "ad greeting" && runs(row) != used) else {
+            continue;
+        };
+        let place = row.place.to_string();
+        let kept = db.change_whatsapp_row::<WhatsAppLink>(by, &[&place], move |row| {
+            row.content.insert(AD_RUNNING.to_string(), used.into());
+            row.is_on = used;
+        });
+        changed |= kept.await?.is_some();
+    }
+    Ok(changed)
 }
