@@ -222,3 +222,6 @@ fn check_footer(template: &Template, wrong: &mut Vec<Refusal>) {
     }
     wrong.extend(too_long(at, footer, LONGEST_FOOTER));
 }
+
+#[cfg(test)]
+mod tests;
