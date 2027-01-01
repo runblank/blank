@@ -108,6 +108,7 @@ pub enum Say {
     AskLocation,
     AskAddress,
     AskNumber,
+    Show(Show),
 }
 
 impl Say {
@@ -124,6 +125,7 @@ impl Say {
             Self::AskLocation => "Ask for a location",
             Self::AskAddress => "Ask for an address",
             Self::AskNumber => "Ask for the phone number",
+            Self::Show(what) => what.name(),
         }
     }
 }

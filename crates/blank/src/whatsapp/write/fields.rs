@@ -79,7 +79,7 @@ impl SayDialog {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let cells = match self.what {
-            Say::AskLocation | Say::AskAddress | Say::AskNumber => {
+            Say::AskLocation | Say::AskAddress | Say::AskNumber | Say::Show(_) => {
                 vec![self.message(LONGEST_BODY, window, cx).into_any_element()]
             }
             Say::Buttons => self.reply_buttons(window, cx),

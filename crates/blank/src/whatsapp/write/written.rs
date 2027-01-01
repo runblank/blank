@@ -2,14 +2,14 @@
 
 use blank_whatsapp::{
     Add, AddLocation, AskedFor, Card, Contact, Content, FileRef, Header, ListOption, ListSection,
-    Location, Refusal, SendMessage,
+    Location, Product, ProductSection, Refusal, SendMessage,
     rules::{
         message::check,
         place::{NOT_A_PLACE, Place, read_place},
     },
 };
 
-use crate::whatsapp::Say;
+use crate::whatsapp::{Say, Show};
 
 /// How long a call button works, in minutes, with the words for it.
 pub const CALL_BUTTON_WORKS: [(u32, &str); 4] = [
@@ -70,6 +70,7 @@ impl Written {
             Say::AskLocation => ask(AskedFor::Location),
             Say::AskAddress => ask(AskedFor::Address),
             Say::AskNumber => ask(AskedFor::PhoneNumber),
+            Say::Show(what) => showing(what),
         };
         Self {
             content,
@@ -95,10 +96,16 @@ impl Written {
                 | Content::Link { text, .. }
                 | Content::CallButton { text, .. }
                 | Content::Cards { text, .. }
-                | Content::AskFor { text, .. },
+                | Content::AskFor { text, .. }
+                | Content::Catalog { text, .. }
+                | Content::Product { text, .. }
+                | Content::Products { text, .. }
+                | Content::ProductCards { text, .. },
                 "text",
             ) => Some(text),
-            (Content::List { header, .. }, "header") => Some(header),
+            (Content::List { header, .. } | Content::Products { header, .. }, "header") => {
+                Some(header)
+            }
             (Content::Buttons { header, .. } | Content::Link { header, .. }, "header") => {
                 match header {
                     Header::Text { text } => Some(text),
@@ -108,7 +115,10 @@ impl Written {
             (
                 Content::Buttons { footer, .. }
                 | Content::List { footer, .. }
-                | Content::Link { footer, .. },
+                | Content::Link { footer, .. }
+                | Content::Catalog { footer, .. }
+                | Content::Product { footer, .. }
+                | Content::Products { footer, .. },
                 "footer",
             ) => Some(footer),
             (Content::List { button, .. }, "button") => Some(button),
@@ -127,6 +137,10 @@ impl Written {
                     "name" => Some(&mut option.name),
                     _ => Some(&mut option.note),
                 }
+            }
+            (Content::Products { sections, .. }, "sections") => {
+                let section = sections.get_mut(next(&mut inner)?)?;
+                (inner.next()? == "title").then_some(&mut section.title)
             }
             (Content::Cards { cards, .. }, "cards") => {
                 let card = cards.get_mut(next(&mut inner)?)?;
@@ -286,6 +300,40 @@ impl Written {
                 ..SendMessage::default()
             },
         }
+    }
+}
+
+/// An empty message that shows something from the catalog.
+fn showing(what: Show) -> Content {
+    let (text, footer) = (String::new(), String::new());
+    match what {
+        Show::Catalog => Content::Catalog {
+            text,
+            footer,
+            product: None,
+            products: 0,
+        },
+        Show::OneProduct => Content::Product {
+            product: Product {
+                code: String::new(),
+                name: String::new(),
+                price: None,
+                description: String::new(),
+                picture: None,
+            },
+            text,
+            footer,
+        },
+        Show::SeveralProducts => Content::Products {
+            header: String::new(),
+            text,
+            footer,
+            sections: vec![ProductSection::default()],
+        },
+        Show::ProductCards => Content::ProductCards {
+            text,
+            products: Vec::new(),
+        },
     }
 }
 
