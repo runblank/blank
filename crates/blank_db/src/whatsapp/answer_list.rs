@@ -61,6 +61,28 @@ pub(super) async fn answer_list(
 }
 
 impl Database {
+    /// Whether the workspace has a list with this id, also one that the person can't see.
+    pub fn whatsapp_list_is_there(
+        &self,
+        id: &str,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
+        let (db, id) = (self.clone(), id.to_string());
+        self.run(async move {
+            read(&db, WhatsAppBy::Blank, async |conn| {
+                sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM pg_class c \
+                      WHERE c.relnamespace = 'org'::regnamespace AND c.relname = $1 \
+                        AND blank.list_settings(obj_description(c.oid, 'pg_class')) IS NOT NULL)",
+                )
+                .bind(&id)
+                .fetch_one(&mut *conn)
+                .await
+                .context("look whether a list is there")
+            })
+            .await
+        })
+    }
+
     /// The list that answers go to, as the person who asks sees it: by its id, or by its name
     /// when no list has the id.
     pub fn whatsapp_answer_list(
