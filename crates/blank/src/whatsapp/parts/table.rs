@@ -9,7 +9,10 @@ use gpui::{
     ScrollStrategy, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 
-use super::column::{TableColumn, TableOrder, cell, cells_line, column_name};
+use super::{
+    column::{TableColumn, TableOrder, cell, cells_line, column_name},
+    tick::{Tick, tick_box},
+};
 
 /// What a [`Table`] tells its owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +21,10 @@ pub enum TableEvent {
     Ordered(TableOrder),
     /// A row was clicked, or reached with the keys. Counted from 0 on the page shown.
     Picked(usize),
+    /// The tick box of a row was clicked, or the row itself. Only with [`Table::ticked`].
+    Ticked(usize),
+    /// The tick box over the rows was clicked.
+    AllTicked,
     /// Nothing is marked anymore: the marked row was clicked again, or Esc was pressed.
     Unmarked,
     /// The keys went past the last row (`true`) or the first one (`false`) of the page.
@@ -27,12 +34,18 @@ pub enum TableEvent {
 /// Draws the cells of one row, one for each column. It is asked only for rows on screen.
 pub type DrawCells = Rc<dyn Fn(usize, &mut Window, &mut App) -> Vec<AnyElement>>;
 
+/// How the tick box of a row stands. It is asked only for rows on screen.
+pub type RowTick = Rc<dyn Fn(usize, &App) -> Tick>;
+
 /// A table over the rows its owner holds. The owner keeps the rows of one page and draws
 /// their cells; the table draws the rest.
 pub struct Table {
     columns: Vec<TableColumn>,
     order: Option<TableOrder>,
     cells: DrawCells,
+    ticks: Option<RowTick>,
+    /// How the tick box over the rows stands.
+    all: Tick,
     /// How many rows the page has. Nothing is said about them until they were read.
     rows: Option<usize>,
     marked: Option<usize>,
@@ -52,6 +65,8 @@ impl Table {
             columns,
             order: None,
             cells: Rc::new(cells),
+            ticks: None,
+            all: Tick::Empty,
             rows: None,
             marked: None,
             row_height: 33.0,
@@ -80,6 +95,19 @@ impl Table {
     pub fn sides(mut self, left: f32, right: f32) -> Self {
         self.sides = (left, right);
         self
+    }
+
+    /// Puts a tick box before each row and one over them. A click on a row ticks it instead of
+    /// marking it, and the words of a row that is off are quiet.
+    pub fn ticked(mut self, tick: impl Fn(usize, &App) -> Tick + 'static) -> Self {
+        self.ticks = Some(Rc::new(tick));
+        self
+    }
+
+    /// Says how the tick box over the rows stands.
+    pub fn set_all_tick(&mut self, all: Tick, cx: &mut Context<Self>) {
+        self.all = all;
+        cx.notify();
     }
 
     /// Shows other columns, such as fewer while a side panel is open.
@@ -153,7 +181,11 @@ impl Table {
 
     fn click(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
-        if self.marked == Some(row) {
+        if let Some(tick) = &self.ticks {
+            if tick(row, cx) != Tick::Off {
+                cx.emit(TableEvent::Ticked(row));
+            }
+        } else if self.marked == Some(row) {
             self.unmark(cx);
         } else {
             self.pick(row, cx);
@@ -161,6 +193,9 @@ impl Table {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.ticks.is_some() {
+            return;
+        }
         let rows = self.rows.unwrap_or(0);
         match (event.keystroke.key.as_str(), self.marked) {
             ("escape", Some(_)) => self.unmark(cx),
@@ -192,12 +227,18 @@ impl Table {
             .h(px(28.0))
             .border_b_1()
             .border_color(colors.edge)
+            .when(self.ticks.is_some(), |this| {
+                let all = tick_box(self.all, cx).id("all-rows").cursor_pointer();
+                this.child(all.on_click(cx.listener(|_, _, _, cx| cx.emit(TableEvent::AllTicked))))
+            })
             .children(names)
     }
 
     fn row(&self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
         let marked = self.marked == Some(at);
+        let tick = self.ticks.as_ref().map(|tick| tick(at, cx));
+        let off = tick == Some(Tick::Off);
         let cells = (self.cells)(at, window, cx);
         let cells = self
             .columns
@@ -210,13 +251,14 @@ impl Table {
             .border_b_1()
             .border_color(colors.line)
             .text_body()
-            .text_color(colors.ink)
-            .cursor_pointer()
+            .text_color(if off { colors.soft } else { colors.ink })
+            .when(!off, |this| this.cursor_pointer())
             .when(marked, |this| this.bg(colors.pick))
             .when(!marked, |this| {
                 this.hover(move |style| style.bg(colors.hover))
             })
             .on_click(cx.listener(move |this, _, window, cx| this.click(at, window, cx)))
+            .children(tick.map(|tick| tick_box(tick, cx)))
             .children(cells)
             .into_any_element()
     }
