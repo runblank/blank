@@ -151,6 +151,7 @@ pub(crate) async fn answer(
             reply::<call::WhatsAppCalls, _>(params, |asked| calls::list(db, asked)).await
         }
         call::WhatsAppTemplates::NAME => {
+            templates::copy::opened(shared);
             reply::<call::WhatsAppTemplates, _>(params, |asked| reading::templates::list(db, asked))
                 .await
         }

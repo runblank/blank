@@ -17,6 +17,7 @@ use super::{
     meta::{Meta, MetaError},
     news,
     service::ServiceError,
+    templates,
 };
 use crate::shared::{Shared, unix_secs};
 
@@ -115,6 +116,7 @@ async fn number(
         None => add(chosen, &known, found, account).await,
     };
     let kept = kept.map_err(|_| "the number could not be kept")?;
+    templates::copy::connected(shared);
     if kept.on_phone {
         tokio::spawn(from_the_phone(shared.clone(), kept.clone(), false));
     }

@@ -16,7 +16,7 @@ use super::{
     meta::{Meta, MetaError},
     news,
     service::Service,
-    set_up,
+    set_up, templates,
 };
 use crate::shared::{Shared, unix_secs};
 
@@ -105,6 +105,7 @@ async fn look(shared: &Arc<Shared>, db: &Database) -> bool {
             went_well = false;
         }
     }
+    templates::copy::opened(shared);
     news::changed(shared, &[Part::Standing, Part::Number], None);
     went_well
 }
