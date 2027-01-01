@@ -126,6 +126,7 @@ impl CallBar {
                 let before = this.shown.clone();
                 this.follow(cx);
                 this.tell_trouble(before, cx);
+                cx.notify();
             }));
         }
         let mut this = Self {
@@ -315,6 +316,12 @@ impl CallBar {
         }
     }
 
+    fn mute(&mut self, cx: &mut Context<Self>) {
+        if let Some(sound) = &self.sound {
+            sound.update(cx, |sound, cx| sound.mute(!sound.is_muted(), cx));
+        }
+    }
+
     fn buttons(&self, shown: &Shown, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if shown.stands == Stands::Rings {
             let decline = Button::new("decline-call", "Decline")
@@ -335,12 +342,26 @@ impl CallBar {
                 .opens("open-call-chat", "Open chat", place)
                 .quiet()
         });
+        let muted = self
+            .sound
+            .as_ref()
+            .is_some_and(|sound| sound.read(cx).is_muted());
+        let (icon, label) = match muted {
+            true => (icons::MIC_OFF, "Unmute"),
+            false => (icons::MIC, "Mute"),
+        };
+        let mute = Button::new("mute-call", label)
+            .plain()
+            .on(muted)
+            .icon(icon)
+            .on_click(cx.listener(|this, _, _, cx| this.mute(cx)));
         let end = Button::new("end-call", "End")
             .variant(ButtonVariant::End)
             .icon(icons::PHONE_OFF)
             .on_click(cx.listener(|this, _, _, cx| this.end(cx)));
         let chat = chat.into_iter().map(IntoElement::into_any_element);
-        chat.chain([end.into_any_element()]).collect()
+        chat.chain([mute.into_any_element(), end.into_any_element()])
+            .collect()
     }
 }
 
