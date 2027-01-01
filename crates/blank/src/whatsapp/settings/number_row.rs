@@ -5,7 +5,7 @@ use blank_protocol::{
     whatsapp::{ByName, Number, NumberState},
 };
 use blank_theme::ActiveTheme;
-use blank_ui::{Button, TextStyles, icons, sizes::CORNER_CONTROL};
+use blank_ui::{Button, TextStyles, icons, sizes::CORNER_CONTROL, whatsapp::blue_tick};
 use gpui::{
     AnyElement, ClickEvent, Context, Div, Entity, Focusable, FontWeight, Render, SharedString,
     Subscription, Window, div, prelude::*, px, svg,
@@ -248,10 +248,13 @@ impl Render for NumberRow {
         let name = match &self.doing {
             Doing::Renaming { name, .. } => div().mb(px(4.0)).child(name.clone()),
             _ => div()
-                .truncate()
+                .flex()
+                .items_center()
+                .gap(px(5.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(colors.ink)
-                .child(number.name.clone()),
+                .child(div().truncate().child(number.name.clone()))
+                .children(number.blue_tick.then(|| blue_tick(px(15.0)))),
         };
         let place = if number.on_phone {
             "also on your phone"

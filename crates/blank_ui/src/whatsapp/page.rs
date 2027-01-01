@@ -1,5 +1,7 @@
 use blank_whatsapp::{FileRef, Product};
-use gpui::{AnyElement, Div, FontWeight, Hsla, ObjectFit, SharedString, div, img, prelude::*, svg};
+use gpui::{
+    AnyElement, Div, FontWeight, Hsla, ObjectFit, Pixels, SharedString, div, img, prelude::*, svg,
+};
 
 use super::{
     Zoom,
@@ -230,8 +232,8 @@ fn profile_page(profile: &Profile, name: &str, round: &SharedString, brush: &Bru
         .child(corners(zoom))
 }
 
-/// A business's blue tick, beside its name.
-fn tick(zoom: Zoom) -> Div {
+/// The blue tick of a business, this large.
+pub fn blue_tick(size: Pixels) -> Div {
     let layer = |drawing: &[u8], color| {
         svg()
             .data(drawing)
@@ -243,10 +245,14 @@ fn tick(zoom: Zoom) -> Div {
     div()
         .relative()
         .flex_none()
-        .size(zoom.px(18.0))
-        .ml(zoom.px(5.0))
+        .size(size)
         .child(layer(TICK, colors::tick()))
         .child(layer(CHECK, colors::paper()))
+}
+
+/// The same beside the name of the business on its page.
+fn tick(zoom: Zoom) -> Div {
+    blue_tick(zoom.px(18.0)).ml(zoom.px(5.0))
 }
 
 /// One of the two ways on from a profile.
