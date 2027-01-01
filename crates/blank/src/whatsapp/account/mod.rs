@@ -1,6 +1,7 @@
 //! The account at Meta: what it allows, how it is paid and how each number stands.
 
 pub mod blue_tick;
+mod people_a_day;
 pub mod pin_and_storage;
 pub mod username;
 
@@ -14,6 +15,7 @@ use gpui::{
     App, Context, Div, FontWeight, IntoElement, Render, SharedString, Task, Window, div, prelude::*,
 };
 
+use self::people_a_day::people_a_day;
 use crate::whatsapp::{
     Frame, PlaceView,
     parts::{Help, When, amount::money, ask},
@@ -133,6 +135,7 @@ impl Render for AccountView {
             return page;
         };
         page.child(self.business(account, cx))
+            .child(setting_row(ROOM, cx).child(people_a_day(account, cx)))
             .child(self.paying(account, cx))
     }
 }
