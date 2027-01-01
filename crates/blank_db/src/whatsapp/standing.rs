@@ -1,7 +1,7 @@
 //! The counts on the tabs, and what becomes of them when somebody looks at a chat.
 
 use anyhow::Context;
-use sqlx::{AssertSqlSafe, Row};
+use sqlx::{AssertSqlSafe, PgConnection, Row};
 
 use super::{WhatsAppBy, WhatsAppNotAllowed, read, write};
 use crate::Database;
@@ -44,6 +44,18 @@ const COUNTED: [(&str, &str); 12] = [
     ("links", "kind = 'sign-up' AND is_on"),
     ("products", "true"),
 ];
+
+async fn newest_of_customer(conn: &mut PgConnection, chat: &str) -> anyhow::Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT meta_id FROM whatsapp.messages \
+          WHERE chat = $1 AND from_customer AND meta_id IS NOT NULL \
+          ORDER BY at DESC, place DESC LIMIT 1",
+    )
+    .bind(chat)
+    .fetch_optional(conn)
+    .await
+    .context("find the newest message of a customer")
+}
 
 impl Database {
     /// The counts on the tabs, as the person asking sees them.
@@ -116,21 +128,27 @@ impl Database {
                 if seen.rows_affected() == 0 {
                     return Ok(None);
                 }
-                sqlx::query_scalar(
-                    "SELECT meta_id FROM whatsapp.messages \
-                      WHERE chat = $1 AND from_customer AND meta_id IS NOT NULL \
-                      ORDER BY at DESC, place DESC LIMIT 1",
-                )
-                .bind(&chat)
-                .fetch_optional(&mut *conn)
-                .await
-                .context("find the newest message of a customer")
+                newest_of_customer(conn, &chat).await
             })
             .await;
             match seen {
                 Err(error) if error.is::<WhatsAppNotAllowed>() => Ok(None),
                 seen => seen,
             }
+        })
+    }
+
+    /// Meta's id of the newest message the customer wrote in a chat.
+    pub fn whatsapp_newest_of_customer(
+        &self,
+        chat: &str,
+    ) -> impl Future<Output = anyhow::Result<Option<String>>> + Send + 'static {
+        let (db, chat) = (self.clone(), chat.to_string());
+        self.run(async move {
+            read(&db, WhatsAppBy::Person, async |conn| {
+                newest_of_customer(conn, &chat).await
+            })
+            .await
         })
     }
 }

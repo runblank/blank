@@ -60,6 +60,7 @@ pub(crate) struct WhatsApp {
     outbox: outbox::Outbox,
     uploads: uploads::Uploads,
     sent: send::Sent,
+    typing: send::Typing,
 }
 
 impl WhatsApp {
@@ -77,6 +78,7 @@ impl WhatsApp {
             outbox: outbox::Outbox::default(),
             uploads: uploads::Uploads::default(),
             sent: send::Sent::default(),
+            typing: send::Typing::default(),
         }
     }
 }
@@ -132,6 +134,13 @@ pub(crate) async fn answer(
         }
         call::WhatsAppSeen::NAME => {
             reply::<call::WhatsAppSeen, _>(params, |asked| seen(shared, db, asked.chat)).await
+        }
+        call::WhatsAppTyping::NAME => {
+            reply::<call::WhatsAppTyping, _>(params, async |asked| {
+                send::typing(shared, db, &asked.chat).await;
+                Ok(Nothing {})
+            })
+            .await
         }
         call::WhatsAppStanding::NAME => {
             reply::<call::WhatsAppStanding, _>(params, |_| standing::standing(shared, db)).await
