@@ -1,9 +1,15 @@
-//! Who filled in a flow, in the owner's lists: what a new row says about them.
+//! Who filled in a flow, in the owner's lists: their row by their phone number, and what a new
+//! row says about them.
 
+use anyhow::Context;
 use blank_core::FieldKind;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
+use sqlx::{AssertSqlSafe, PgConnection};
 
-use crate::edits::{HandColumn, HandDecl};
+use crate::{
+    edits::{HandColumn, HandDecl, link_target, list_declaration, table_key_columns},
+    quote_identifier, quote_literal,
+};
 
 /// Who filled it in. It has no `Debug`, so that it is never printed by accident.
 #[derive(Clone)]
@@ -68,4 +74,126 @@ pub(super) fn fill_in(
         };
         row.insert(column.table_column.clone(), name.into());
     }
+}
+
+/// The key of the person's own row, in a list that has every phone number only once.
+pub(super) async fn only_row(
+    conn: &mut PgConnection,
+    declared: &HandDecl,
+    who: &WhatsAppAnswering,
+    is_theirs: &impl Fn(&str) -> bool,
+) -> anyhow::Result<Option<Value>> {
+    let mut columns = declared.columns.iter();
+    let Some(phone) = columns.find(|column| column.spec.kind == FieldKind::Phone) else {
+        return Ok(None);
+    };
+    let once: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pg_index i \
+           JOIN pg_class c ON c.oid = i.indrelid \
+           JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = $2 \
+          WHERE c.relnamespace = 'org'::regnamespace AND c.relname = $1 \
+            AND i.indisunique AND i.indnkeyatts = 1 AND i.indkey[0] = a.attnum)",
+    )
+    .bind(&declared.table)
+    .bind(&phone.table_column)
+    .fetch_one(&mut *conn)
+    .await
+    .context("ask whether a phone number stands only once in a list")?;
+    match once {
+        true => their_row(conn, &declared.table, &phone.table_column, who, is_theirs).await,
+        false => Ok(None),
+    }
+}
+
+/// The key of the first row of a table with the person's phone number.
+async fn their_row(
+    conn: &mut PgConnection,
+    table: &str,
+    phone: &str,
+    who: &WhatsAppAnswering,
+    is_theirs: &impl Fn(&str) -> bool,
+) -> anyhow::Result<Option<Value>> {
+    let Some(number) = &who.phone else {
+        return Ok(None);
+    };
+    let keys = table_key_columns(&mut *conn, table).await?;
+    let list: Vec<String> = keys
+        .iter()
+        .map(|key| format!("{}, t.{}", quote_literal(key), quote_identifier(key)))
+        .collect();
+    if list.is_empty() {
+        return Ok(None);
+    }
+    let (table, phone) = (quote_identifier(table), quote_identifier(phone));
+    // The same number can be written in many ways, and two numbers can end alike.
+    let sql = format!(
+        "SELECT t.{phone}::text, jsonb_build_object({}) FROM org.{table} t \
+          WHERE right(regexp_replace(t.{phone}::text, '\\D', '', 'g'), 6) = right($1, 6) \
+          ORDER BY 2 LIMIT 100",
+        list.join(", ")
+    );
+    let found: Vec<(String, Value)> = sqlx::query_as(AssertSqlSafe(sql))
+        .bind(number)
+        .fetch_all(conn)
+        .await
+        .context("look for a person by their phone number")?;
+    let mut found = found.into_iter();
+    Ok(found
+        .find(|(written, _)| is_theirs(written))
+        .map(|(_, key)| key))
+}
+
+/// The person that a linked column points at: their row in a list with phone numbers, or a new
+/// one there. Gives the value of the column, and what adds them.
+pub(super) async fn person_behind(
+    conn: &mut PgConnection,
+    declared: &HandDecl,
+    column: &HandColumn,
+    who: &WhatsAppAnswering,
+    is_theirs: &impl Fn(&str) -> bool,
+) -> anyhow::Result<Option<(Value, Option<Value>)>> {
+    let label = column.label.as_deref();
+    let target = link_target(&mut *conn, &declared.table, &column.table_column, label).await?;
+    let (Some(target), true) = (target, who.phone.is_some()) else {
+        return Ok(None);
+    };
+    let lists: Vec<String> = sqlx::query_scalar("SELECT id FROM blank.list_ids()")
+        .fetch_all(&mut *conn)
+        .await
+        .context("read the lists to look for a person")?;
+    for list in lists {
+        let Some(people) = list_declaration(&mut *conn, &list).await? else {
+            continue;
+        };
+        let mut columns = people.columns.iter();
+        let phone = columns.find(|column| column.spec.kind == FieldKind::Phone);
+        let Some(phone) = phone.filter(|_| people.table == target.table) else {
+            continue;
+        };
+        let theirs = their_row(
+            &mut *conn,
+            &people.table,
+            &phone.table_column,
+            who,
+            is_theirs,
+        );
+        if let Some(mut key) = theirs.await? {
+            let key = key[&target.key_column].take();
+            return Ok((!key.is_null()).then_some((key, None)));
+        }
+        if !people.can_add {
+            return Ok(None);
+        }
+        let shown: Vec<String> = sqlx::query_scalar("SELECT name FROM blank.list_columns($1)")
+            .bind(&list)
+            .fetch_all(&mut *conn)
+            .await
+            .context("read the columns of a list of people")?;
+        let mut row = Map::new();
+        fill_in(&people, &shown, who, &mut row);
+        let add = json!({ "op": "insert", "table": people.table, "as": "person", "row": row });
+        let key = json!({ "$ref": format!("person.{}", target.key_column) });
+        return Ok(Some((key, Some(add))));
+    }
+    Ok(None)
 }

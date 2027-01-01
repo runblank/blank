@@ -2,25 +2,35 @@
 //! changes a list by hand, so it stands in the history and can be undone.
 
 use anyhow::{Context, ensure};
+use blank_core::FieldKind;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 
 use super::WhatsAppFlowAnswer;
-use super::answer_person::{WhatsAppAnswering, fill_in};
+use super::answer_person::{WhatsAppAnswering, fill_in, only_row, person_behind};
 use super::answer_value::{WhatsAppAnswerValues, value};
 use super::answers::of_message;
 use crate::Database;
 use crate::edits::{apply_hand_changes_with, list_declaration};
 
+/// What is written into a list.
+struct Plan {
+    changes: Vec<Value>,
+    /// The row that changes, when it is there already.
+    key: Option<Value>,
+}
+
 impl Database {
     /// Writes the answers of a message into a list, once. `values` sorts them by the columns
-    /// of the list. Gives whether the list has them now.
+    /// of the list, and `is_theirs` says whether a phone number is that of the person, as a
+    /// row has it. Gives whether the list has them now.
     pub fn whatsapp_answers_into_list(
         &self,
         message: &str,
         list: &str,
         who: WhatsAppAnswering,
         values: impl FnOnce(&WhatsAppFlowAnswer) -> WhatsAppAnswerValues + Send + 'static,
+        is_theirs: impl Fn(&str) -> bool + Send + Sync + 'static,
     ) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
         let (db, message, list) = (self.clone(), message.to_string(), list.to_string());
         self.run(async move {
@@ -32,15 +42,16 @@ impl Database {
                 return Ok(true);
             }
             let values = values(&kept);
-            let plan =
-                crate::lists::read_only(&db, async |conn| plan(conn, &list, &who, values).await);
-            let Some(changes) = plan.await? else {
+            let plan = crate::lists::read_only(&db, async |conn| {
+                plan(conn, &list, &who, values, &is_theirs).await
+            });
+            let Some(Plan { changes, key }) = plan.await? else {
                 return Ok(false);
             };
             // The row and where it is are kept together, or a second try would add another.
             let done = apply_hand_changes_with(&db, changes, async |conn, undo| {
                 let made = undo.as_array().and_then(|undo| undo.first());
-                let key = made.map(|made| made["key"].clone());
+                let key = key.or_else(|| Some(made?["key"].clone()));
                 let kept = sqlx::query(
                     "UPDATE whatsapp.flow_answers SET row = $2, list = $3 WHERE message = $1",
                 )
@@ -72,7 +83,8 @@ async fn plan(
     list: &str,
     who: &WhatsAppAnswering,
     values: WhatsAppAnswerValues,
-) -> anyhow::Result<Option<Vec<Value>>> {
+    is_theirs: &impl Fn(&str) -> bool,
+) -> anyhow::Result<Option<Plan>> {
     let Some(declared) = list_declaration(&mut *conn, list).await? else {
         return Ok(None);
     };
@@ -85,15 +97,41 @@ async fn plan(
             row.insert(column.table_column.clone(), value);
         }
     }
+    if let Some(key) = only_row(&mut *conn, &declared, who, is_theirs).await? {
+        let row_is_empty = row.is_empty();
+        let change = json!({
+            "op": "update", "table": declared.table, "key": key, "set": row,
+        });
+        return Ok((!row_is_empty).then_some(Plan {
+            changes: vec![change],
+            key: Some(key),
+        }));
+    }
+    if !declared.can_add {
+        return Ok(None);
+    }
+    let mut changes = Vec::new();
+    for column in &declared.columns {
+        let linked = column.spec.kind == FieldKind::Link;
+        if linked && !row.contains_key(&column.table_column) {
+            let person = person_behind(&mut *conn, &declared, column, who, is_theirs).await?;
+            if let Some((value, added)) = person {
+                row.insert(column.table_column.clone(), value);
+                changes.extend(added);
+                break;
+            }
+        }
+    }
     let shown: Vec<String> = sqlx::query_scalar("SELECT name FROM blank.list_columns($1)")
         .bind(list)
         .fetch_all(&mut *conn)
         .await
         .context("read the columns of the list for answers")?;
     fill_in(&declared, &shown, who, &mut row);
-    if !declared.can_add || row.is_empty() {
+    if row.is_empty() {
         return Ok(None);
     }
-    let add = json!({ "op": "insert", "table": declared.table, "row": row });
-    Ok(Some(vec![add]))
+    let table = &declared.table;
+    changes.push(json!({ "op": "insert", "table": table, "row": row }));
+    Ok(Some(Plan { changes, key: None }))
 }
