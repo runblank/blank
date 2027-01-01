@@ -4,7 +4,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::{
-    Flow, Refusal, SaveAdGreeting, SaveLink, SaveSignupLink, SetCalls, SetNewChat, SetProfile,
+    Flow, Money, Refusal, SaveAdGreeting, SaveCampaign, SaveLink, SaveSignupLink, SetCalls,
+    SetNewChat, SetOffers, SetProfile,
 };
 
 use super::*;
@@ -170,4 +171,113 @@ fn hours_and_recordings() {
     );
     let long = numbers::wrong_greeting(75).unwrap().why;
     assert!(long.starts_with("This recording is 1:15 long."));
+}
+
+#[test]
+fn campaigns_and_prices() {
+    let campaign = |meta: Value| -> SaveCampaign {
+        read(json!({
+            "name": "New year", "template": "offer", "from": "Sales",
+            "audience": {"list": "Customers"}, "values": {}, "meta_chooses": meta,
+        }))
+    };
+    let known = campaigns::Known {
+        people: 28,
+        now: 1_000,
+        ..campaigns::Known::default()
+    };
+    let everyone = campaign(Value::Null);
+    assert!(campaigns::check(&everyone, &known).is_empty());
+    let late = campaigns::Known {
+        starts: Some(900),
+        ..known.clone()
+    };
+    assert_eq!(
+        said(campaigns::check(&everyone, &late)),
+        ["at: Choose a time in the future."]
+    );
+    let meta = campaign(json!({
+        "looks_for": "most link taps", "budget": 0, "budget_is": "in total",
+    }));
+    assert_eq!(
+        said(campaigns::check(&meta, &known)),
+        [
+            "meta_chooses.budget: Enter an amount, like 1,500.",
+            "meta_chooses.looks_for: This template has no link to tap.",
+            "audience: Meta needs at least 100 people, and this audience has 28.",
+        ]
+    );
+    let prices = |with: Value| said(offers::check_prices(&read::<SetOffers>(with), "INR"));
+    assert!(prices(json!({"highest_price": 0.75, "other_countries": {"Brazil": 7.5}})).is_empty());
+    assert_eq!(
+        prices(json!({"highest_price": 0.75, "other_countries": {"Brazil": 8}})),
+        ["other_countries.Brazil: Meta allows up to 10 times your price, ₹7.50."]
+    );
+}
+
+#[test]
+fn payments() {
+    let asked = |with: Value| {
+        let mut asked = json!({
+            "to": "Dana", "text": "You can pay here.", "order": "1081",
+            "items": [{"name": "Shelf", "quantity": 2, "price": 100}],
+        });
+        for (field, value) in with.as_object().unwrap() {
+            asked[field] = value.clone();
+        }
+        read::<crate::AskForPayment>(asked)
+    };
+    let check = |with: Value| said(selling::check_payment(&asked(with), "INR"));
+    assert!(check(json!({})).is_empty());
+    let sums = asked(json!({"extra": {"tax": 18, "discount": 50}})).sums("INR");
+    assert_eq!(sums.unwrap().total, 16_800);
+    assert_eq!(
+        check(json!({"order": "10/81"})),
+        ["order: Use only letters, numbers, dashes, dots and underscores."]
+    );
+    assert_eq!(
+        check(json!({"items": [{"name": "Shelf", "quantity": 1.5, "price": 100}]})),
+        ["items.0: The quantity has to be a whole number, 1 or more."]
+    );
+    assert_eq!(
+        check(json!({"extra": {"discount": 200}})),
+        ["extra.discount: The discount has to be less than the price of the products."]
+    );
+    assert_eq!(selling::pay_within("3 hours"), Ok(Some(10_800)));
+    assert_eq!(selling::pay_within("no limit"), Ok(None));
+    assert!(selling::pay_within("2 minutes").is_err());
+    let paid = Money::of(13_450.0, "INR").unwrap();
+    assert_eq!(selling::wrong_refund(13_450.0, &paid), None);
+    assert_eq!(
+        said(selling::wrong_refund(13_451.0, &paid)),
+        ["amount: They paid ₹13,450. You can't refund more than that."]
+    );
+}
+
+#[test]
+fn accounts_and_details() {
+    let account = accounts::NewAccount {
+        name: "Online orders",
+        upi_id: Some("shop@bank"),
+        merchant_code: "5712",
+        purpose_code: "00",
+    };
+    assert!(accounts::check_account(&account, false).is_empty());
+    let wrong = accounts::NewAccount {
+        upi_id: Some("shop"),
+        merchant_code: "57",
+        ..account
+    };
+    assert_eq!(
+        said(accounts::check_account(&wrong, true)),
+        [
+            "name: You already have one with this name.",
+            "upi_id: A UPI ID looks like name@bank.",
+            "merchant_code: The code has 4 digits.",
+        ]
+    );
+    let details = read(json!({"legal_name": "A", "kind": "Private company"}));
+    let wrong = said(selling::check_details(&details));
+    assert!(wrong.contains(&"legal_name: Use at least 2 characters.".to_string()));
+    assert!(wrong.contains(&"care.phone: Enter the mobile number.".to_string()));
 }
