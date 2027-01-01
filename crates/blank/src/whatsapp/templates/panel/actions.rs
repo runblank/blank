@@ -95,8 +95,13 @@ impl TemplatePanel {
         let (Some(menu), Some(found)) = (&self.menu, &self.found) else {
             return;
         };
+        let group = match &found.group {
+            Some(group) => MenuChoice::new("open-group", format!("Open {group}")),
+            None => MenuChoice::new("add-to-group", "Add to a group"),
+        };
         let mut lines: Vec<MenuLine> = vec![
             MenuChoice::new("compare", "Compare").into(),
+            group.into(),
             MenuLine::Separator,
         ];
         let disabled = found.state == TemplateState::Disabled;
@@ -108,7 +113,7 @@ impl TemplatePanel {
         menu.update(cx, |menu, cx| menu.toggle(lines, click, window, cx));
     }
 
-    fn taken(&mut self, key: &str, _window: &mut Window, cx: &mut Context<Self>) {
+    fn taken(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(found) = &self.found else {
             return;
         };
@@ -122,8 +127,15 @@ impl TemplatePanel {
                 };
                 self.frame.open(place, cx);
             }
+            "open-group" => {
+                if let Some(name) = found.group.clone() {
+                    self.frame.open(Place::TemplateGroup { name }, cx);
+                }
+            }
+            "add-to-group" => self.offer_groups(window, cx),
             "archive" => self.change(TemplateAction::Archive, cx),
-            _ => self.delete(template, cx),
+            "delete" => self.delete(template, cx),
+            group => self.add_to_group(group, cx),
         }
     }
 

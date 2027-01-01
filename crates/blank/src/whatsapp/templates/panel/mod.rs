@@ -1,13 +1,14 @@
 //! One template beside the list: how it stands, what can be done, and how it looks on a phone.
 
 mod actions;
+mod groups;
 mod stands;
 
 use std::rc::Rc;
 
 use blank_protocol::{
     Nothing, call,
-    whatsapp::{Account, ListOf, Part, TemplateFound, TemplateOf, WhatsAppNews},
+    whatsapp::{Account, ListOf, Part, TemplateFound, TemplateGroup, TemplateOf, WhatsAppNews},
 };
 use blank_whatsapp::{Template, TemplateKind};
 use gpui::{App, Context, Entity, SharedString, Subscription, Task, Window, div, prelude::*, px};
@@ -31,8 +32,11 @@ pub struct TemplatePanel {
     pictures: Pictures,
     /// Meta takes no more templates.
     is_full: bool,
-    /// The menu under the dots.
+    /// The menu under the dots, which also offers the groups.
     menu: Option<Entity<Menu>>,
+    /// The groups the menu offers.
+    groups: Vec<TemplateGroup>,
+    offering: Option<Task<()>>,
     /// What was asked last was not done, and why.
     refused: Option<SharedString>,
     reading: Option<Task<()>>,
@@ -54,6 +58,8 @@ impl TemplatePanel {
             pictures: Rc::new(move |file, cx| Files::picture(&files, file, cx)),
             is_full: false,
             menu: None,
+            groups: Vec::new(),
+            offering: None,
             refused: None,
             reading: None,
             around: Vec::new(),
