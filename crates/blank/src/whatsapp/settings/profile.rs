@@ -41,6 +41,7 @@ const WEBSITES: [&str; 2] = ["profile.websites.0", "profile.websites.1"];
 
 /// What a photo can be, by how its file ends.
 const PHOTO_ENDINGS: [&str; 3] = ["jpg", "jpeg", "png"];
+const NO_PICTURE: &str = "Choose a JPG or PNG picture.";
 
 /// The business profile of one number.
 pub struct ProfileView {
@@ -58,6 +59,8 @@ pub struct ProfileView {
     /// A photo that was chosen for it. Until the workspace has it, it is known by where it
     /// lies on this computer.
     photo: Option<FileRef>,
+    /// The file chosen last isn't a picture. The photo stays as it was.
+    no_picture: Option<Refusal>,
     uploads: Entity<Uploads>,
     /// Where the photo customers see now comes from.
     files: Entity<Files>,
@@ -94,6 +97,7 @@ impl ProfileView {
             waits_for_photo: false,
             refused: Vec::new(),
             photo: None,
+            no_picture: None,
             uploads,
             files,
             _heard: [uploaded, looked, fetched],
@@ -362,7 +366,13 @@ impl ProfileView {
     fn take_photo(&mut self, photo: FileRef, cx: &mut Context<Self>) {
         let ending = photo.name.rsplit_once('.').map(|(_, ending)| ending);
         let fits = |one: &&str| ending.is_some_and(|ending| ending.eq_ignore_ascii_case(one));
-        if self.saving || !PHOTO_ENDINGS.iter().any(fits) {
+        if self.saving {
+            return;
+        }
+        let is_picture = PHOTO_ENDINGS.iter().any(fits);
+        self.no_picture = (!is_picture).then(|| Refusal::new(NO_PICTURE));
+        cx.notify();
+        if !is_picture {
             return;
         }
         self.uploads.update(cx, |uploads, cx| {
@@ -374,7 +384,6 @@ impl ProfileView {
         });
         self.photo = Some(photo);
         self.refused.clear();
-        cx.notify();
     }
 
     /// The workspace has the photo, or could not take it.
@@ -474,7 +483,11 @@ impl ProfileView {
         let choose = cx.listener(|this, _, _, cx| this.choose_photo(cx));
         let photo = FileField::new("profile-photo", choose)
             .empty("No photo yet")
-            .name(chosen.map(|photo| photo.name.clone()));
+            .name(chosen.map(|photo| photo.name.clone()))
+            .bad(self.no_picture.is_some());
+        let photo = FormCell::new("Photo")
+            .mistakes(&self.no_picture)
+            .child(photo);
         [
             form_section(true, cx)
                 .child(
@@ -483,7 +496,7 @@ impl ProfileView {
                         .children(in_review),
                 )
                 .child(FormCell::new("Category").child(form.category.clone()))
-                .child(FormCell::new("Photo").child(photo)),
+                .child(photo),
             form_section(false, cx)
                 .child(
                     FormCell::new("About")
