@@ -62,7 +62,7 @@ fn last_line(last: &server::LastLine) -> LastLine {
             }
         }
         server::LastLine::Message {
-            state: Some(MessageState::Failed | MessageState::Held),
+            state: Some(MessageState::Failed),
             ..
         } => LastLine::Wrong(icons::CIRCLE_ALERT, NOT_DELIVERED.into()),
         server::LastLine::Message { content, .. } => LastLine::Ours(in_short(content)),
@@ -102,11 +102,13 @@ pub fn message(found: server::Message, person: &str, now: i64) -> ChatMessage {
             list: matches!(content, Some(Content::List { .. })),
         }
     });
-    let came = |state| {
-        found
-            .state
-            .is_some_and(|now| now >= state && now <= MessageState::Read)
+    let reached = match found.state {
+        // Meta has it, and looks at its template before it goes on.
+        Some(MessageState::Held) if wrong.is_none() => Some(MessageState::Accepted),
+        state => state,
     };
+    let came =
+        |state| reached.is_some_and(|reached| reached >= state && reached <= MessageState::Read);
     let way = Way {
         sent: came(MessageState::Accepted).then_some(found.at),
         delivered: came(MessageState::Delivered).then(|| found.delivered_at.unwrap_or(found.at)),
@@ -130,13 +132,16 @@ pub fn message(found: server::Message, person: &str, now: i64) -> ChatMessage {
 
 /// Why a message did not arrive, and whether it can be sent once more.
 fn wrong(found: &server::Message, now: i64) -> Option<Wrong> {
-    if !matches!(found.state, Some(MessageState::Failed | MessageState::Held)) {
-        return None;
-    }
+    let held = match found.state {
+        Some(MessageState::Failed) => false,
+        Some(MessageState::Held) => true,
+        _ => return None,
+    };
     // What never left Blank has neither words nor a number of Meta's for what went wrong.
     let why = match (&found.why, found.error) {
         (Some(why), _) => why.as_str(),
         (None, Some(_)) => NOT_DELIVERED,
+        (None, None) if held => return None,
         (None, None) => {
             return Some(Wrong {
                 words: "Not sent".into(),
