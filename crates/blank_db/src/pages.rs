@@ -7,16 +7,21 @@ use sqlx::PgConnection;
 
 /// Reads the workspace's pages, in the order the top bar shows them, on `conn`.
 pub(crate) async fn read_pages(conn: &mut PgConnection) -> anyhow::Result<Vec<PageSummary>> {
-    let rows: Vec<(String, String)> = sqlx::query_as("SELECT id, name FROM blank.pages()")
-        .fetch_all(&mut *conn)
-        .await?;
+    let rows: Vec<(String, String, Option<String>, Option<i64>)> = sqlx::query_as(
+        "SELECT p.id, p.name, b.in_group, b.place \
+           FROM blank.pages() WITH ORDINALITY AS p(id, name, number) \
+           LEFT JOIN blank.sidebar() b ON b.id = p.id AND b.page \
+          ORDER BY p.number",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, name)| PageSummary {
+        .map(|(id, name, group, order)| PageSummary {
             id,
             name,
-            group: None,
-            order: None,
+            group,
+            order,
         })
         .collect())
 }

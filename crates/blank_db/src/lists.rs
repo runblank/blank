@@ -16,6 +16,8 @@ type ListRow = (
     Option<String>,
     Option<i64>,
     Option<String>,
+    Option<String>,
+    Option<i64>,
 );
 
 /// Reads the tiles of a list or of one of its scopes inside a savepoint, so a failed read
@@ -377,10 +379,13 @@ pub(crate) async fn read_list_summaries(
     // of its processes.
     let rows: Vec<ListRow> = sqlx::query_as(
         "WITH l AS MATERIALIZED ( \
-                 SELECT f.id, f.name, f.row_count, f.place, blank.list_aside(f.id) AS aside \
-                   FROM blank.lists() WITH ORDINALITY AS f(id, name, row_count, place)) \
+                 SELECT f.id, f.name, f.row_count, f.place, blank.list_aside(f.id) AS aside, \
+                        b.in_group, b.place AS number \
+                   FROM blank.lists() WITH ORDINALITY AS f(id, name, row_count, place) \
+                   LEFT JOIN blank.sidebar() b ON b.id = f.id AND NOT b.page) \
              SELECT l.id, l.name, l.row_count, l.aside, s.name, s.row_count, \
-                    CASE WHEN s.name IS NOT NULL THEN blank.list_aside(l.id, s.name) END \
+                    CASE WHEN s.name IS NOT NULL THEN blank.list_aside(l.id, s.name) END, \
+                    l.in_group, l.number \
                FROM l \
                LEFT JOIN LATERAL blank.list_scopes(l.id) WITH ORDINALITY \
                     AS s(name, row_count, place) ON true \
@@ -389,7 +394,7 @@ pub(crate) async fn read_list_summaries(
     .fetch_all(&mut *conn)
     .await?;
     let mut lists: Vec<ListSummary> = Vec::new();
-    for (id, name, count, aside, scope, scope_count, scope_aside) in rows {
+    for (id, name, count, aside, scope, scope_count, scope_aside, group, order) in rows {
         if lists.last().is_none_or(|list| list.id != id) {
             lists.push(ListSummary {
                 id,
@@ -399,8 +404,8 @@ pub(crate) async fn read_list_summaries(
                 scopes: Vec::new(),
                 tiles: Vec::new(),
                 views: Vec::new(),
-                group: None,
-                order: None,
+                group,
+                order,
             });
         }
         if let (Some(name), Some(list)) = (scope, lists.last_mut()) {
