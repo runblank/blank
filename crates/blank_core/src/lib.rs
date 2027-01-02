@@ -39,7 +39,7 @@ pub use list::{
 };
 pub use list::{ListLook, LookRefusal};
 pub use sheet::{GroupAdd, Memory, Sheet, SheetField, SheetGroup, SheetRef, SheetRow};
-pub use sidebar::{SidebarGroup, sidebar_groups};
+pub use sidebar::{SidebarChange, SidebarGroup, SidebarMove, move_in_sidebar, sidebar_groups};
 
 pub use block::{
     ActionButton, ActionEmail, ActionTemplate, ActionWhatsApp, AskField, Block, BlockRow,
