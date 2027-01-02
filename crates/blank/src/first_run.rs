@@ -12,7 +12,7 @@ use blank_ui::{
     Button, Logo, LongTextInput, LongTextInputEvent, Mark, MarkKind, ProgressLine, RunningRing,
     Sidebar, SidebarContent, SidebarGroup, SidebarRow, TextStyles, WorkingRing, WorkingRingSize,
     icons,
-    sizes::{CORNER_CONTAINER, CORNER_CONTROL, CORNER_MARK, TOP_BAR_HEIGHT},
+    sizes::{CORNER_CONTAINER, CORNER_CONTROL, CORNER_MARK, STRIP_HEIGHT},
 };
 use gpui::{
     AnyElement, BoxShadow, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
@@ -1083,7 +1083,7 @@ fn room(content: Div) -> Div {
         .overflow_hidden()
         .px(px(24.0))
         .relative()
-        .child(mover(TOP_BAR_HEIGHT).absolute().top_0().left_0())
+        .child(mover(STRIP_HEIGHT).absolute().top_0().left_0())
         .child(content)
 }
 

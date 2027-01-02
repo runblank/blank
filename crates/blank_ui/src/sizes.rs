@@ -18,8 +18,8 @@ pub const CONTROL_HEIGHT: f32 = 28.0;
 /// Height of a list row.
 pub const ROW_HEIGHT: f32 = 34.0;
 
-/// Height of the top bar.
-pub const TOP_BAR_HEIGHT: f32 = 42.0;
+/// Height of the slim strip at the top of a window without its sidebar.
+pub const STRIP_HEIGHT: f32 = 42.0;
 
 /// Height of the bar's field at the bottom.
 pub const BAR_FIELD_HEIGHT: f32 = 38.0;

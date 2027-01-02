@@ -8,7 +8,7 @@ use gpui::{
 
 use super::{Sidebar, SidebarEvent, brand, toggle_button};
 use crate::TextStyles;
-use crate::sizes::TOP_BAR_HEIGHT;
+use crate::sizes::STRIP_HEIGHT;
 
 /// Where the button stands. What is left of it belongs to the window's own buttons.
 const BUTTON_AT: f32 = 82.0;
@@ -26,7 +26,7 @@ fn strip(colors: ThemeColors) -> Div {
         .flex_none()
         .items_center()
         .w_full()
-        .h(px(TOP_BAR_HEIGHT))
+        .h(px(STRIP_HEIGHT))
         .pr(px(16.0))
         .bg(colors.bg)
         .border_b_1()

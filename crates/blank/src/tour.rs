@@ -6,7 +6,7 @@ use std::rc::Rc;
 use blank_core::{Place, TodayItem, Workspace};
 use blank_theme::ActiveTheme;
 use blank_ui::motion::{Appear, GlideValue, OPEN, QUICK};
-use blank_ui::sizes::{CORNER_CONTAINER, CORNER_CONTROL, TOP_BAR_HEIGHT};
+use blank_ui::sizes::{CORNER_CONTAINER, CORNER_CONTROL, STRIP_HEIGHT};
 use blank_ui::{Button, Sidebar, TextStyles, icons};
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, BoxShadow, Context, Div, Entity, EntityId, EventEmitter,
@@ -334,7 +334,7 @@ impl Tour {
                     .top_0()
                     .left_0()
                     .right_0()
-                    .h(px(TOP_BAR_HEIGHT))
+                    .h(px(STRIP_HEIGHT))
                     .window_control_area(WindowControlArea::Drag),
             )
             .when_some(placed, |this, card| this.child(card))

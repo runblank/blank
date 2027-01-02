@@ -6,7 +6,7 @@ use blank_theme::ActiveTheme;
 use blank_ui::{
     Sidebar, SidebarContent, SidebarEvent, SidebarGroup, SidebarNote, SidebarRow, ToastTone, icons,
     motion::{Fade, OPEN, QUICK, Side},
-    sizes::{SIDEBAR_IN_PANE_WIDTH, SIDEBAR_WIDTH, TOP_BAR_HEIGHT},
+    sizes::{SIDEBAR_IN_PANE_WIDTH, SIDEBAR_WIDTH, STRIP_HEIGHT},
 };
 use gpui::{
     AnyElement, App, BoxShadow, Context, Entity, SharedString, Subscription, Task, Window, div,
@@ -478,7 +478,7 @@ impl BlankWindow {
         let strip = (beside < 1.0).then(|| {
             let name = self.lit_name(cx);
             let strip = view.update(cx, |view, cx| view.strip(name, over > 0.0, cx));
-            let high = px(TOP_BAR_HEIGHT * (1.0 - beside));
+            let high = px(STRIP_HEIGHT * (1.0 - beside));
             let strip = div().absolute().bottom_0().left_0().right_0().child(strip);
             let room = div().relative().flex_none().h(high).overflow_hidden();
             room.child(strip).into_any_element()

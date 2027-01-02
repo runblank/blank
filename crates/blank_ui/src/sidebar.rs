@@ -17,7 +17,7 @@ use crate::charts::{BODY, ChartText, META, text_width};
 use crate::motion::{Fade, GLIDE, GlideValue};
 use crate::sizes::{
     CORNER_CONTAINER, CORNER_CONTROL, CORNER_MARK, SIDEBAR_IN_PANE_WIDTH, SIDEBAR_WIDTH,
-    TOP_BAR_HEIGHT,
+    STRIP_HEIGHT,
 };
 use crate::{Button, Logo, RunningRing, TextStyles, TooltipExt, icons};
 
@@ -441,7 +441,7 @@ impl Sidebar {
                     .flex()
                     .items_center()
                     .justify_end()
-                    .h(px(TOP_BAR_HEIGHT))
+                    .h(px(STRIP_HEIGHT))
                     .pr(px(SIDE))
                     .child(self.toggle("Hide sidebar", || SidebarEvent::Hidden, cx)),
             )
