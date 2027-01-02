@@ -599,6 +599,12 @@ impl Shared {
         self.file_turns.lock().unwrap().get(&turn).cloned()
     }
 
+    /// Whether a request that still runs may have the file at `path` open.
+    pub(crate) fn file_in_use(&self, path: &Path) -> bool {
+        let turns = self.file_turns.lock().unwrap();
+        turns.values().any(|turn| turn.uses(path))
+    }
+
     /// Ends the editors of the request with this id, however it ended.
     pub(crate) fn end_file_turn(&self, turn: i64) {
         let state = self.file_turns.lock().unwrap().remove(&turn);

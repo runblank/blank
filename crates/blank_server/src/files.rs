@@ -40,6 +40,8 @@ pub(crate) struct FileTurn {
     row_files: Vec<(SheetRef, String)>,
     /// The files of rows that were found, each with its row and the value that names it.
     found: Mutex<Vec<(PathBuf, SheetRef, String)>>,
+    /// The files its editors were told about, which they may hold open until it is over.
+    used: Mutex<Vec<PathBuf>>,
     stop: AtomicBool,
     starting: Mutex<()>,
     editors: Mutex<HashMap<FileKind, Arc<ToolClient>>>,
@@ -124,6 +126,7 @@ impl FileTurn {
             fresh: None,
             row_files: Vec::new(),
             found: Mutex::new(Vec::new()),
+            used: Mutex::new(Vec::new()),
             stop: AtomicBool::new(false),
             starting: Mutex::new(()),
             editors: Mutex::new(HashMap::new()),
@@ -142,6 +145,27 @@ impl FileTurn {
         let found = lock(&self.found);
         let row = found.iter().find(|(at, _, _)| at == path);
         row.map(|(_, at, value)| (at.clone(), value.clone()))
+    }
+
+    /// Whether an editor of this request may have the file at `path` open.
+    pub(crate) fn uses(&self, path: &Path) -> bool {
+        fs::canonicalize(path).is_ok_and(|path| lock(&self.used).contains(&path))
+    }
+
+    /// Remembers every file these arguments of a tool name.
+    fn note_used(&self, value: &Value) {
+        match value {
+            Value::String(text) if Path::new(text).is_absolute() => {
+                if let Ok(path) = fs::canonicalize(text)
+                    && !lock(&self.used).contains(&path)
+                {
+                    lock(&self.used).push(path);
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| self.note_used(item)),
+            Value::Object(fields) => fields.values().for_each(|item| self.note_used(item)),
+            _ => {}
+        }
     }
 
     /// Remembers a file of a row and lets this request use its folder.
@@ -243,6 +267,7 @@ impl FileTurn {
         arguments: Value,
     ) -> Result<ToolAnswer, FileError> {
         let client = self.ensure_editor(kind)?;
+        self.note_used(&arguments);
         client.call(tool, arguments).map_err(error_of)
     }
 

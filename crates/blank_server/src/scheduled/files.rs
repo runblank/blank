@@ -43,6 +43,10 @@ const MOST_STEPS: usize = 200;
 /// How often a person's windows hear at most how far an edit is.
 const TOLD_EVERY: Duration = Duration::from_secs(1);
 
+/// How long an edit waits at most for the AI to be done with the file, and how often it looks.
+const WAITS_FOR_AI: Duration = Duration::from_secs(60);
+const LOOKS_EVERY: Duration = Duration::from_millis(500);
+
 /// The folders in the workspace's own one: the files from before, by the action's number, and
 /// the copies that are worked on.
 const KEPT: &str = "actions/kept";
@@ -153,8 +157,10 @@ async fn copy_of(
     .context("copy a file")
 }
 
-/// Puts the file at `new` in the place of the one at `path`, when that still holds `held`.
+/// Puts the file at `new` in the place of the one at `path`, when that still holds `held` and
+/// no request to the AI has it open, which would save what it read before over it.
 async fn put_in_place(
+    shared: &Shared,
     new: PathBuf,
     path: PathBuf,
     held: String,
@@ -163,9 +169,22 @@ async fn put_in_place(
     let name = name_of(&path);
     let lock = files_web::file_lock(&path);
     let _writes = lock.lock().await;
+    if shared.file_in_use(&path) {
+        return Err(is_open(&name));
+    }
     let put = tokio::task::spawn_blocking(move || replace(&new, &path, &held, keep.as_deref()));
     let put = put.await.context("write a file")?;
     put.map_err(|ended| from_disk(ended, &name))
+}
+
+/// Waits until the AI is done with the file, or the action is told to stop.
+async fn until_free(shared: &Shared, path: &Path, stop: &Stop) {
+    let free = async {
+        while shared.file_in_use(path) && !*stop.borrow() {
+            tokio::time::sleep(LOOKS_EVERY).await;
+        }
+    };
+    let _ = tokio::time::timeout(WAITS_FOR_AI, free).await;
 }
 
 fn name_of(path: &Path) -> String {
@@ -333,7 +352,13 @@ async fn make_edit(
         due,
         stop,
     };
-    let went = run_steps(kind, &edit.steps, &copy, Some(&action)).await;
+    let mut went = run_steps(kind, &edit.steps, &copy, Some(&action)).await;
+    if went.is_ok() {
+        until_free(shared, &path, &action.stop).await;
+        if *action.stop.borrow() {
+            went = Err(StepEnded::Stopped(of));
+        }
+    }
     went.map_err(|ended| match ended {
         StepEnded::Stopped(done) => {
             whole(format!("You stopped it after {done} of {of} steps."), true)
@@ -349,7 +374,8 @@ async fn make_edit(
     let kept = workspace.join(KEPT);
     private_file::make_folder(&kept).context("make the folder for the files from before")?;
     let keep = kept.join(due.id.to_string());
-    put_in_place(copy.file().to_path_buf(), path, edit.hash, Some(keep)).await?;
+    let new = copy.file().to_path_buf();
+    put_in_place(shared, new, path, edit.hash, Some(keep)).await?;
     Ok(after)
 }
 
@@ -394,7 +420,7 @@ async fn put_back(
     let path = find(shared, person, db, &edit).await?;
     let kept = workspace.join(KEPT).join(id.to_string());
     let after = edit.after.context("what the file held after the edit")?;
-    let put = put_in_place(kept.clone(), path, after, None).await;
+    let put = put_in_place(shared, kept.clone(), path, after, None).await;
     put.map_err(|ended| match ended {
         // Today has its own words for what can't be taken back any more.
         Ended::Refused { again: false, .. } => Ended::Refused {
