@@ -236,7 +236,7 @@ impl CallSettings {
                     list.set_chosen(Some(chosen.into()), cx);
                 }
             });
-            return div().flex_none().w(px(width)).child(list.clone());
+            return div().min_w_0().w(px(width)).child(list.clone());
         }
         let list = cx.new(|cx| {
             let list = PickList::new(window, cx)
@@ -256,7 +256,7 @@ impl CallSettings {
             }
         });
         self.picks.insert(pick, (list.clone(), heard));
-        div().flex_none().w(px(width)).child(list)
+        div().min_w_0().w(px(width)).child(list)
     }
 
     fn picked(&mut self, pick: &Pick, chosen: &str, cx: &mut Context<Self>) {

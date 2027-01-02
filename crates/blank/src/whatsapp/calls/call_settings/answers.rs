@@ -20,6 +20,8 @@ use crate::whatsapp::parts::FileField;
 /// How wide the fields under a setting are, and those of a voicemail.
 const WIDE: f32 = 300.0;
 const WIDER: f32 = 372.0;
+/// The least room for the name of a field, so that the fields stay below each other.
+const NAME: f32 = 80.0;
 
 /// The fields under a setting.
 fn fields() -> Div {
@@ -28,9 +30,10 @@ fn fields() -> Div {
 }
 
 /// One of them, with its name.
-fn field(name: &'static str, field: impl IntoElement, cx: &App) -> Div {
+fn field(words: &'static str, field: impl IntoElement, cx: &App) -> Div {
     let soft = cx.theme().colors.soft;
-    let name = div().flex_1().min_w_0().text_color(soft).child(name);
+    let name = div().flex_grow(1.0).flex_shrink_0().min_w(px(NAME));
+    let name = name.text_color(soft).child(words);
     let line = div().flex().items_center().gap(px(8.0)).min_h(px(FIELD));
     line.text_body().child(name).child(field)
 }
@@ -60,7 +63,7 @@ impl CallSettings {
             let (words, ticked) = (countries_named(&draft.countries), &draft.countries);
             self.countries
                 .update(cx, |menu, cx| menu.show(words, ticked, cx));
-            let menu = div().flex_none().w(px(WIDE)).child(self.countries.clone());
+            let menu = div().min_w_0().w(px(WIDE)).child(self.countries.clone());
             rows.push(
                 fields()
                     .child(field("Countries", menu, cx))
@@ -102,7 +105,7 @@ impl CallSettings {
                     .name(file.map(|file| file.name.clone()))
                     .bad(wrong.is_some())
                     .high(FIELD);
-                field("File", div().flex_none().w(px(WIDER)).child(file), cx)
+                field("File", div().min_w_0().w(px(WIDER)).child(file), cx)
             }
             false => {
                 let language = self.pick(Pick::GreetingLanguage, WIDER, draft, window, cx);
