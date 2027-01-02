@@ -23,8 +23,6 @@ pub mod tick_box;
 pub mod view_header;
 pub mod working_ring;
 
-pub mod badge;
-
 pub mod empty_state;
 
 pub mod level_slider;
@@ -68,8 +66,6 @@ pub use tick_box::{TickBox, TickBoxEvent, bind_control_keys};
 pub use view_header::{HeaderScope, ViewHeader};
 pub use working_ring::{RunningRing, WorkingRing, WorkingRingSize};
 
-pub use badge::{Badge, BadgeTone};
-
 pub use empty_state::EmptyState;
 
 pub use row_menu::{RowMenu, RowMenuEvent, RowMenuItem, bind_row_menu_keys};
@@ -93,10 +89,6 @@ pub use tooltip::{TOOLTIP_DELAY, Tooltip, TooltipExt};
 /// Common UI imports for view crates.
 pub mod prelude {
     pub use crate::{
-        Badge, BadgeTone, EmptyState, RowMenu, RowMenuEvent, RowMenuItem, ShownToast, Toast,
-        ToastEvent, ToastHolder, ToastQueue, ToastTone, Tooltip, TooltipExt, bind_row_menu_keys,
-    };
-    pub use crate::{
         BarChart, ChartColor, ChartSeries, ChartTarget, FigureFormat, LineChart, NumberTile,
         ProgressBar, RingChart, ShareChart, TileTone,
     };
@@ -107,6 +99,10 @@ pub mod prelude {
         bind_field_keys, bind_text_input_keys, field_box, load_fonts, ui_font_features,
     };
     pub use crate::{Chip, ChipTone};
+    pub use crate::{
+        EmptyState, RowMenu, RowMenuEvent, RowMenuItem, ShownToast, Toast, ToastEvent, ToastHolder,
+        ToastQueue, ToastTone, Tooltip, TooltipExt, bind_row_menu_keys,
+    };
     pub use crate::{PickChoice, PickList, PickListEvent, PickListSize};
     pub use crate::{TickBox, TickBoxEvent, bind_control_keys};
     pub use blank_theme::{ActiveTheme, Theme, ThemeMode};

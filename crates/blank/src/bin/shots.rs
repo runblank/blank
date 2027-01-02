@@ -5529,60 +5529,9 @@ mod macos {
     }
 
     use blank_ui::{
-        Badge, BadgeTone, EmptyState, RowMenu, RowMenuItem, TextStyles, Toast, ToastHolder,
-        ToastTone, Tooltip, bind_row_menu_keys,
+        EmptyState, RowMenu, RowMenuItem, TextStyles, Toast, ToastHolder, ToastTone, Tooltip,
+        bind_row_menu_keys,
     };
-
-    /// The count badges shown in the badges picture: a count and its tone.
-    const BADGES: [(u64, BadgeTone); 5] = [
-        (3, BadgeTone::Plain),
-        (3, BadgeTone::Prepared),
-        (12, BadgeTone::Prepared),
-        (120, BadgeTone::Plain),
-        (0, BadgeTone::Plain),
-    ];
-
-    /// One line of counts beside the word `Today`.
-    struct BadgesGallery;
-
-    impl Render for BadgesGallery {
-        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let colors = cx.theme().colors;
-
-            div()
-                .size_full()
-                .bg(colors.bg)
-                .text_color(colors.ink)
-                .font_family(UI_FONT)
-                .text_size(px(14.0))
-                .line_height(px(20.0))
-                .font_features(ui_font_features())
-                .p(px(24.0))
-                .flex()
-                .items_center()
-                .child(
-                    div()
-                        .flex()
-                        .w_full()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(2.0))
-                        .children(BADGES.iter().map(|&(count, tone)| {
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .gap(px(2.0))
-                                .child(div().text_strong().text_color(colors.ink).child("Today"))
-                                .child(Badge::new(count).tone(tone))
-                        })),
-                )
-        }
-    }
-
-    fn badges_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
-        cx.new(|_| BadgesGallery).into()
-    }
 
     /// Two empty states side by side in equal halves with a hairline between.
     struct EmptyStateGallery;
@@ -13774,12 +13723,6 @@ mod macos {
                 name: "window-sign-in-waiting",
                 size: (1440.0, 900.0),
                 build: window_sign_in_waiting,
-                hover: None,
-            },
-            Scene {
-                name: "badges",
-                size: (320.0, 80.0),
-                build: badges_gallery,
                 hover: None,
             },
             Scene {
