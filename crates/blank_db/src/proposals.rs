@@ -241,11 +241,13 @@ async fn record_approve_failure(
     db: &Database,
     id: i64,
     actor: &str,
-    reason: &str,
-    shown: &str,
-    kind: dry_run::RefusalKind,
+    failure: &StepFailure,
 ) -> anyhow::Result<()> {
-    tracing::warn!(kind = kind.as_str(), id, "a proposal could not be approved");
+    tracing::warn!(
+        kind = failure.kind.as_str(),
+        id,
+        "a proposal could not be approved"
+    );
     let mut tx = db
         .core()
         .begin()
@@ -255,7 +257,7 @@ async fn record_approve_failure(
         "UPDATE blank_core.proposals SET status = 'failed', error = $2, decided_at = now(), token = NULL, token_actor = NULL WHERE id = $1 AND status = 'waiting'",
     )
     .bind(id)
-    .bind(shown)
+    .bind(&failure.for_person)
     .execute(&mut *tx)
     .await
     .context("record the failed proposal")?;
@@ -264,13 +266,105 @@ async fn record_approve_failure(
         actor,
         "proposal.failed",
         &format!("proposal:{id}"),
-        Some(reason),
+        Some(&failure.technical),
     )
     .await?;
     tx.commit()
         .await
         .context("commit the failure transaction")?;
     Ok(())
+}
+
+/// A row whose changes may be made now, with the one-time key that records them.
+pub(crate) struct Agreed {
+    pub id: i64,
+    pub actor: String,
+    pub token: String,
+    /// The row changes, as JSON text (a list).
+    pub changes: String,
+    pub migration: Option<i64>,
+}
+
+/// Makes the changes of a row and marks it approved, in one transaction, or keeps why not.
+/// The caller holds the lock for writes.
+pub(crate) async fn carry_out(db: &Database, agreed: &Agreed) -> anyhow::Result<DecisionOutcome> {
+    let (id, actor) = (agreed.id, agreed.actor.as_str());
+    let person = db.person().to_string();
+    let rule: Option<Rule> = match agreed.migration {
+        Some(migration_id) => {
+            let row: Option<(String, String, String)> = sqlx::query_as(
+                "UPDATE blank_core.migrations SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status IN ('proposed', 'undone') RETURNING token::text, up_sql, down_sql",
+            )
+            .bind(migration_id)
+            .bind(actor)
+            .fetch_optional(db.core())
+            .await
+            .context("issue the migration's approve key")?;
+            match row {
+                Some((token, up, down)) => Some(Rule {
+                    id: migration_id,
+                    token,
+                    up,
+                    down,
+                }),
+                None => {
+                    let reason = "The change this row stands for is no longer waiting.".to_string();
+                    let failure = StepFailure::plain(reason.clone());
+                    record_approve_failure(db, id, actor, &failure).await?;
+                    return Ok(DecisionOutcome::failed(reason, vec![person]));
+                }
+            }
+        }
+        None => None,
+    };
+
+    let mut conn = db.org().acquire().await.context("take an org connection")?;
+    let result: anyhow::Result<StepOutcome> = async {
+        let mut tx = sqlx::Connection::begin(&mut *conn)
+            .await
+            .context("begin the approve transaction")?;
+        if rule.is_some() {
+            sqlx::query(
+                "SELECT set_config('role', 'org', true) \
+                 WHERE pg_has_role(session_user, 'org', 'SET')",
+            )
+            .execute(&mut *tx)
+            .await
+            .context("switch to org for the structure work")?;
+        }
+        let steps = approve_in_tx(&mut tx, id, &agreed.token, &agreed.changes, rule.as_ref()).await;
+        match steps {
+            Ok(StepOutcome::Done) => {
+                tx.commit()
+                    .await
+                    .context("commit the approve transaction")?;
+                Ok(StepOutcome::Done)
+            }
+            Ok(StepOutcome::Failed(failure)) => {
+                tx.rollback()
+                    .await
+                    .context("roll back the approve transaction")?;
+                Ok(StepOutcome::Failed(failure))
+            }
+            Err(error) => {
+                let _ = tx.rollback().await;
+                Err(error)
+            }
+        }
+    }
+    .await;
+    crate::close_quietly(conn).await;
+    match result? {
+        StepOutcome::Done => Ok(DecisionOutcome::done(vec![person])),
+        StepOutcome::Failed(failure) => {
+            record_approve_failure(db, id, actor, &failure).await?;
+            if let Some(rule) = &rule {
+                crate::migrations::record_apply_failure(db, rule.id, actor, &failure.technical)
+                    .await?;
+            }
+            Ok(DecisionOutcome::failed(failure.technical, vec![person]))
+        }
+    }
 }
 
 async fn undo_in_tx(
@@ -899,10 +993,9 @@ impl Database {
             if crate::mail_suggestions::is_suggestion(&db, id).await? {
                 return crate::mail_suggestions::approve(&db, id, actor.clone()).await;
             }
-            let person = db.person().to_string();
             let _guard = db.inner.org_writes.lock().await;
             let key: Option<(String, String, Option<i64>)> = sqlx::query_as(
-                "UPDATE blank_core.proposals SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'waiting' AND person = $3 AND function IS NULL RETURNING token::text, changes::text, migration_id",
+                "UPDATE blank_core.proposals SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'waiting' AND run_at IS NULL AND person = $3 AND function IS NULL RETURNING token::text, changes::text, migration_id",
             )
             .bind(id)
             .bind(&actor)
@@ -910,107 +1003,20 @@ impl Database {
             .fetch_optional(db.core())
             .await
             .context("issue the approve key")?;
-            let Some((token, changes, migration_id)) = key else {
+            let Some((token, changes, migration)) = key else {
                 if is_withdrawn(&db, id).await? {
                     anyhow::bail!("proposal {id} was withdrawn and can no longer be approved");
                 }
                 anyhow::bail!("proposal {id} is not waiting for approval");
             };
-            let rule: Option<Rule> = match migration_id {
-                Some(migration_id) => {
-                    let row: Option<(String, String, String)> = sqlx::query_as(
-                        "UPDATE blank_core.migrations SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status IN ('proposed', 'undone') RETURNING token::text, up_sql, down_sql",
-                    )
-                    .bind(migration_id)
-                    .bind(&actor)
-                    .fetch_optional(db.core())
-                    .await
-                    .context("issue the migration's approve key")?;
-                    match row {
-                        Some((token, up, down)) => Some(Rule {
-                            id: migration_id,
-                            token,
-                            up,
-                            down,
-                        }),
-                        None => {
-                            let reason =
-                                "The change this row stands for is no longer waiting.".to_string();
-                            record_approve_failure(
-                                &db,
-                                id,
-                                &actor,
-                                &reason,
-                                &reason,
-                                dry_run::RefusalKind::Other,
-                            )
-                            .await?;
-                            return Ok(DecisionOutcome::failed(reason, vec![person]));
-                        }
-                    }
-                }
-                None => None,
+            let agreed = Agreed {
+                id,
+                actor,
+                token,
+                changes,
+                migration,
             };
-
-            let mut conn = db.org().acquire().await.context("take an org connection")?;
-            let result: anyhow::Result<StepOutcome> = async {
-                let mut tx = sqlx::Connection::begin(&mut *conn)
-                    .await
-                    .context("begin the approve transaction")?;
-                if rule.is_some() {
-                    sqlx::query(
-                        "SELECT set_config('role', 'org', true) \
-                         WHERE pg_has_role(session_user, 'org', 'SET')",
-                    )
-                    .execute(&mut *tx)
-                    .await
-                    .context("switch to org for the structure work")?;
-                }
-                match approve_in_tx(&mut tx, id, &token, &changes, rule.as_ref()).await {
-                    Ok(StepOutcome::Done) => {
-                        tx.commit()
-                            .await
-                            .context("commit the approve transaction")?;
-                        Ok(StepOutcome::Done)
-                    }
-                    Ok(StepOutcome::Failed(failure)) => {
-                        tx.rollback()
-                            .await
-                            .context("roll back the approve transaction")?;
-                        Ok(StepOutcome::Failed(failure))
-                    }
-                    Err(error) => {
-                        let _ = tx.rollback().await;
-                        Err(error)
-                    }
-                }
-            }
-            .await;
-            crate::close_quietly(conn).await;
-            match result? {
-                StepOutcome::Done => Ok(DecisionOutcome::done(vec![person])),
-                StepOutcome::Failed(failure) => {
-                    record_approve_failure(
-                        &db,
-                        id,
-                        &actor,
-                        &failure.technical,
-                        &failure.for_person,
-                        failure.kind,
-                    )
-                    .await?;
-                    if let Some(rule) = &rule {
-                        crate::migrations::record_apply_failure(
-                            &db,
-                            rule.id,
-                            &actor,
-                            &failure.technical,
-                        )
-                        .await?;
-                    }
-                    Ok(DecisionOutcome::failed(failure.technical, vec![person]))
-                }
-            }
+            carry_out(&db, &agreed).await
         })
     }
 
