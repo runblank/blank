@@ -149,12 +149,16 @@ impl Sidebar {
         near.filter(|slot| !slot.own)
     }
 
-    /// The line where the held row goes. The lists follow the pointer at their ends.
-    pub(super) fn drop_line(&mut self, window: &Window, cx: &App) -> Option<AnyElement> {
-        // The mouse was let go somewhere else.
+    /// Forgets the held row when the mouse let it go somewhere else. Comes before the rows
+    /// are drawn, so that it is not drawn pale any more.
+    pub(super) fn forget_lost(&mut self, cx: &App) {
         if !cx.has_active_drag() {
             self.held = None;
         }
+    }
+
+    /// The line where the held row goes. The lists follow the pointer at their ends.
+    pub(super) fn drop_line(&mut self, window: &Window, cx: &App) -> Option<AnyElement> {
         let pointer = self.held.as_ref()?.pointer;
         let room = self.scroll.bounds();
         if room.contains(&pointer) {

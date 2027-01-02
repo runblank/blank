@@ -684,6 +684,7 @@ impl Render for Sidebar {
             .iter()
             .map(|row| self.row(row, false, window, cx))
             .collect();
+        self.forget_lost(cx);
         let (groups, rows) = self.groups(window, cx);
         self.bring_in_sight(&rows, window);
         let drop_line = self.drop_line(window, cx);
