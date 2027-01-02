@@ -5,22 +5,24 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use blank_core::{TurnNewest, TurnPreview, TurnTab};
+use blank_core::{Place, TurnNewest, TurnPreview, TurnTab};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::motion::{Appear, Lit, OPEN, Press, QUICK, Side};
 use blank_ui::{
     Button, Logo, LongTextInput, LongTextInputEvent, Mark, MarkKind, ProgressLine, RunningRing,
-    TextStyles, WorkingRing, WorkingRingSize, icons,
+    Sidebar, SidebarContent, SidebarGroup, SidebarRow, TextStyles, WorkingRing, WorkingRingSize,
+    icons,
     sizes::{CORNER_CONTAINER, CORNER_CONTROL, CORNER_MARK},
 };
 use gpui::{
     AnyElement, BoxShadow, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, Hsla, IntoElement, KeyDownEvent, Render, Subscription, Task, Window, div,
-    prelude::*, px, relative, svg,
+    FontWeight, Hsla, IntoElement, KeyDownEvent, Render, SharedString, Subscription, Task, Window,
+    div, prelude::*, px, relative, svg,
 };
 
 use crate::{
     ai_logo::{ai_logo, ai_name},
+    app::sidebar::row_key,
     bar::Bar,
     setup_preview::{SetupPane, SetupPreview},
 };
@@ -35,20 +37,23 @@ const LOGO_MIN_HEIGHT: f32 = 520.0;
 /// The room around the pane of the Build and Ready screens.
 const PANE_MARGIN: f32 = 16.0;
 
+/// A pane of a workspace that has nothing yet and isn't built now.
+const NOTHING_YET: PaneContent = PaneContent::NothingYet { working: false };
+
 /// The width of the rail at the left of the Build and Ready screens.
 const RAIL_WIDTH: f32 = 264.0;
 
 /// What the pane on the right of the Build and Ready screens shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PaneContent {
-    /// Nothing is built yet: the quiet placeholder bars at 55% opacity, with a turning ring
-    /// in the strip while `working` is true.
+    /// Nothing is built yet: bars without words, and a turning ring in the sidebar while
+    /// `working` is true.
     NothingYet {
-        /// Whether the strip shows a turning ring.
+        /// Whether the build is running.
         working: bool,
     },
-    /// The last turn's preview of the workspace, with a tab for each list and page and the
-    /// newest one marked.
+    /// The last turn's preview of the workspace: a sidebar with each list and page, and the
+    /// newest one open.
     Preview {
         /// How the workspace would look after the parts finished so far.
         preview: TurnPreview,
@@ -256,6 +261,8 @@ pub struct FirstRunView {
     setup_preview: Option<Entity<SetupPreview>>,
     /// Tells when the preview's pane changes, so the view draws it again.
     _setup_preview_observation: Option<Subscription>,
+    /// The sidebar in the pane of a workspace that is built, made on its first drawing.
+    sidebar: Option<Entity<Sidebar>>,
     /// The field for asking for a change on the Ready screen, made on its first drawing.
     field: Option<Entity<LongTextInput>>,
     /// Keeps the field's events connected.
@@ -293,6 +300,7 @@ impl FirstRunView {
             screen_animate: false,
             setup_preview: None,
             _setup_preview_observation: None,
+            sidebar: None,
             field: None,
             _field_events: None,
             focus_ready: false,
@@ -447,6 +455,48 @@ impl FirstRunView {
         self._field_events = Some(events);
     }
 
+    /// The sidebar in the pane, with what of the workspace is built.
+    fn pane_sidebar(&mut self, content: &PaneContent, cx: &mut Context<Self>) -> Entity<Sidebar> {
+        let (preview, working) = match content {
+            PaneContent::NothingYet { working } => (None, *working),
+            PaneContent::Preview { preview, working } => (Some(preview), *working),
+        };
+        let newest = preview.and_then(|preview| preview.newest.as_ref());
+        let open = newest.map(|newest| match newest {
+            TurnNewest::List { id, .. } => Place::List(id.clone()),
+            TurnNewest::Page { id, .. } => Place::Page(id.clone()),
+        });
+        let groups = preview.iter().flat_map(|preview| {
+            preview.sidebar().into_iter().map(|group| SidebarGroup {
+                name: group.name.map(SharedString::from),
+                rows: group
+                    .places
+                    .iter()
+                    .filter_map(|place| {
+                        let name = match place {
+                            Place::List(id) => preview_name(&preview.lists, id),
+                            Place::Page(id) => preview_name(&preview.pages, id),
+                            Place::Today | Place::Scheduled => return None,
+                        };
+                        Some(SidebarRow::new(row_key(place), name))
+                    })
+                    .collect(),
+            })
+        });
+        let shown = SidebarContent {
+            places: vec![SidebarRow::new(row_key(&Place::Today), "Today").icon(icons::SUN)],
+            groups: groups.collect(),
+            coming: working,
+            open: open.as_ref().map(row_key),
+            ..SidebarContent::default()
+        };
+        let sidebar = self
+            .sidebar
+            .get_or_insert_with(|| cx.new(|_| Sidebar::drawing()));
+        sidebar.update(cx, |sidebar, cx| sidebar.show(shown, cx));
+        sidebar.clone()
+    }
+
     /// Whether the screen shows something whose time moves.
     fn needs_clock(&self) -> bool {
         matches!(&self.screen, FirstRunScreen::Build { foot: Some(_), .. })
@@ -488,7 +538,7 @@ impl FirstRunView {
 
     /// The screen for building the workspace while the person waits.
     fn build(
-        &self,
+        &mut self,
         rows: &[FirstRunRow],
         foot: Option<&BuildFoot>,
         content: &PaneContent,
@@ -520,8 +570,11 @@ impl FirstRunView {
             .when_some(foot, |this, foot| {
                 this.child(build_foot(foot, now, colors, cx))
             });
-        let inside = pane_content(content, colors);
-        workspace_screen(rail, pane(colors).child(inside))
+        let sidebar = self.pane_sidebar(content, cx);
+        workspace_screen(
+            rail,
+            pane(colors).child(pane_inside(content, sidebar, colors)),
+        )
     }
 
     /// The screen for approving the workspace once it is ready.
@@ -748,7 +801,12 @@ impl FirstRunView {
             }
         }
         rail = rail.child(list);
-        workspace_screen(rail, preview_pane(shown, pane_fallback, colors))
+        let drawn = match &shown {
+            SetupPane::NotOpened => pane_fallback,
+            SetupPane::Opening | SetupPane::Open(_) => &NOTHING_YET,
+        };
+        let sidebar = self.pane_sidebar(drawn, cx);
+        workspace_screen(rail, preview_pane(shown, pane_fallback, sidebar, colors))
     }
 
     /// The screen for describing the business.
@@ -1214,89 +1272,6 @@ fn clock_text(started: Option<u64>, now: u64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-/// The pane's strip: a tab for each list and page of `preview`, with the newest marked,
-/// followed by the turning ring and quiet bars while the build runs. With no tab and no
-/// ring it holds three quiet bars, so it never stands empty.
-fn pane_strip(preview: Option<&TurnPreview>, working: bool, colors: ThemeColors) -> Div {
-    let mut strip = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .h(px(36.0))
-        .px(px(14.0))
-        .gap(px(18.0))
-        .border_b_1()
-        .border_color(colors.line);
-    if let Some(preview) = preview {
-        let newest_list = match &preview.newest {
-            Some(TurnNewest::List { id, .. }) => Some(id.as_str()),
-            _ => None,
-        };
-        let newest_page = match &preview.newest {
-            Some(TurnNewest::Page { id, .. }) => Some(id.as_str()),
-            _ => None,
-        };
-        for tab in &preview.lists {
-            strip = strip.child(pane_tab(
-                &tab.name,
-                newest_list == Some(tab.id.as_str()),
-                colors,
-            ));
-        }
-        for tab in &preview.pages {
-            strip = strip.child(pane_tab(
-                &tab.name,
-                newest_page == Some(tab.id.as_str()),
-                colors,
-            ));
-        }
-    }
-    if working {
-        strip = strip.child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(6.0))
-                .child(WorkingRing::new(WorkingRingSize::Small))
-                .child(strip_bar(colors)),
-        );
-        strip = strip.child(strip_bar(colors)).child(strip_bar(colors));
-    } else if preview.is_none_or(|preview| preview.lists.is_empty() && preview.pages.is_empty()) {
-        strip = strip
-            .child(strip_bar(colors))
-            .child(strip_bar(colors))
-            .child(strip_bar(colors));
-    }
-    strip
-}
-
-/// One tab in the pane's strip: the name in 13 px on 18, medium, on one line, with the
-/// ink colour and a 2 px line on the strip's bottom edge when it is the newest.
-fn pane_tab(name: &str, newest: bool, colors: ThemeColors) -> Div {
-    div()
-        .relative()
-        .flex()
-        .flex_none()
-        .items_center()
-        .h_full()
-        .text_strong()
-        .text_color(if newest { colors.ink } else { colors.soft })
-        .whitespace_nowrap()
-        .child(name.to_string())
-        .when(newest, |this| {
-            this.child(
-                div()
-                    .absolute()
-                    .left(px(0.0))
-                    .right(px(0.0))
-                    .bottom(px(-1.0))
-                    .h(px(2.0))
-                    .bg(colors.ink),
-            )
-        })
-}
-
 /// The pane on the right: a container with a line around it, over the whole height.
 fn pane(colors: ThemeColors) -> Div {
     div()
@@ -1316,61 +1291,52 @@ fn pane(colors: ThemeColors) -> Div {
         .overflow_hidden()
 }
 
-/// The inside of a pane of build bars: a strip of tabs or quiet bars above the view.
-fn pane_content(content: &PaneContent, colors: ThemeColors) -> Div {
-    let (strip, view, dim) = match content {
-        PaneContent::NothingYet { working } => (
-            pane_strip(None, *working, colors),
-            nothing_yet_view(colors),
-            true,
-        ),
-        PaneContent::Preview { preview, working } => {
-            let strip = pane_strip(Some(preview), *working, colors);
-            match &preview.newest {
-                Some(TurnNewest::List { id, columns }) => {
-                    let name = preview_name(&preview.lists, id);
-                    (strip, newest_list_view(&name, columns, colors), false)
-                }
-                Some(TurnNewest::Page { id, rows }) => {
-                    let name = preview_name(&preview.pages, id);
-                    (strip, newest_page_view(&name, rows, colors), false)
-                }
-                None => (strip, nothing_yet_view(colors), true),
-            }
+/// The inside of a pane while the workspace is built: its sidebar, and the newest list or
+/// page beside it.
+fn pane_inside(content: &PaneContent, sidebar: Entity<Sidebar>, colors: ThemeColors) -> Div {
+    let preview = match content {
+        PaneContent::NothingYet { .. } => None,
+        PaneContent::Preview { preview, .. } => Some(preview),
+    };
+    let newest = preview.and_then(|preview| Some((preview, preview.newest.as_ref()?)));
+    let (view, dim) = match newest {
+        Some((preview, TurnNewest::List { id, columns })) => {
+            let name = preview_name(&preview.lists, id);
+            (newest_list_view(&name, columns, colors), false)
         }
+        Some((preview, TurnNewest::Page { id, rows })) => {
+            let name = preview_name(&preview.pages, id);
+            (newest_page_view(&name, rows, colors), false)
+        }
+        None => (nothing_yet_view(colors), true),
     };
     div()
         .flex()
-        .flex_col()
         .flex_1()
         .min_w_0()
         .min_h_0()
-        .child(strip)
+        .child(sidebar)
         .child(
             div()
-                .flex()
-                .flex_col()
                 .flex_1()
+                .min_w_0()
                 .min_h_0()
                 .overflow_hidden()
-                .pt(px(14.0))
-                .px(px(14.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_hidden()
-                        .when(dim, |this| this.opacity(0.55))
-                        .child(view),
-                ),
+                .py(px(18.0))
+                .px(px(20.0))
+                .when(dim, |this| this.opacity(0.55))
+                .child(view),
         )
 }
 
 /// The Ready screen's pane: the throwaway preview window, or what stands in its place
 /// while it opens or when it could not open.
-fn preview_pane(shown: SetupPane, fallback: &PaneContent, colors: ThemeColors) -> Div {
+fn preview_pane(
+    shown: SetupPane,
+    fallback: &PaneContent,
+    sidebar: Entity<Sidebar>,
+    colors: ThemeColors,
+) -> Div {
     let body: AnyElement = match shown {
         SetupPane::Open(window) => {
             let key = window.entity_id();
@@ -1388,7 +1354,7 @@ fn preview_pane(shown: SetupPane, fallback: &PaneContent, colors: ThemeColors) -
                 .into_any_element()
         }
         SetupPane::Opening => {
-            let placeholder = pane_content(&PaneContent::NothingYet { working: false }, colors);
+            let placeholder = pane_inside(&NOTHING_YET, sidebar, colors);
             div()
                 .relative()
                 .flex()
@@ -1407,7 +1373,7 @@ fn preview_pane(shown: SetupPane, fallback: &PaneContent, colors: ThemeColors) -
                 .into_any_element()
         }
         SetupPane::NotOpened => {
-            let build = pane_content(fallback, colors);
+            let build = pane_inside(fallback, sidebar, colors);
             div()
                 .relative()
                 .flex()
@@ -1582,16 +1548,6 @@ fn nothing_yet_view(colors: ThemeColors) -> Div {
         )
         .child(view_row(26.0, 4, heading, colors))
         .children(view_rows(4, colors))
-}
-
-/// One quiet bar in the pane's strip: 48 by 8 px, the mark corner, in `bone`.
-fn strip_bar(colors: ThemeColors) -> Div {
-    div()
-        .flex_none()
-        .w(px(48.0))
-        .h(px(8.0))
-        .rounded(px(CORNER_MARK))
-        .bg(colors.bone)
 }
 
 /// The centred column everything sits in.
