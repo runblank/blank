@@ -1097,6 +1097,8 @@ impl Render for Today {
                 );
             }
             content = content.child(area);
+        } else {
+            content = content.child(div().h(px(18.0)));
         }
         if let Some(email) = picked.email.clone() {
             content = content.child(email_proof_view(&picked, &email, now, cx));
