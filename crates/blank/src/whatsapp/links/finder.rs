@@ -3,8 +3,7 @@
 use blank_core::ListQuery;
 use blank_protocol::{call, whatsapp::ListName};
 use gpui::{
-    App, Context, Entity, EventEmitter, IntoElement, Render, SharedString, Subscription, Task,
-    Window, div, prelude::*, px,
+    App, Context, Entity, EventEmitter, SharedString, Subscription, Task, Window, prelude::*,
 };
 
 use crate::whatsapp::{
@@ -39,8 +38,8 @@ pub struct FindingChanged;
 pub struct Finder {
     frame: Frame,
     what: Finding,
-    find: Entity<FindField>,
-    filters: Entity<FilterRow>,
+    pub find: Entity<FindField>,
+    pub filters: Entity<FilterRow>,
     reading: Option<Task<()>>,
     _heard: [Subscription; 2],
 }
@@ -49,7 +48,11 @@ impl EventEmitter<FindingChanged> for Finder {}
 
 impl Finder {
     pub fn new(what: Finding, frame: Frame, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let find = cx.new(|cx| FindField::new(what.hint, window, cx).width(FIND_WIDTH));
+        let find = cx.new(|cx| {
+            FindField::new(what.hint, window, cx)
+                .width(FIND_WIDTH)
+                .gives_way()
+        });
         let filters = what.filters.clone();
         let filters = cx.new(|cx| FilterRow::new(filters, cx).wraps());
         let heard = [
@@ -121,18 +124,5 @@ impl Finder {
             filters.update(cx, |filters, cx| filters.set_values(&key, values, cx));
         };
         self.reading = ask::<call::WhatsAppValues, _>(&self.frame, asked, cx, came);
-    }
-}
-
-impl Render for Finder {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_start()
-            .gap(px(8.0))
-            .child(self.find.clone())
-            .child(self.filters.clone())
     }
 }

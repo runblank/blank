@@ -4,13 +4,16 @@
 use blank_protocol::whatsapp::CatalogFrom;
 use blank_theme::ActiveTheme;
 use blank_ui::Button;
-use gpui::{App, Context, Div, FontWeight, div, prelude::*, px};
+use gpui::{App, Context, Div, FontWeight, Window, div, prelude::*, px};
 
 use super::list::{ProductList, STATE};
 use crate::whatsapp::{
     Frame,
-    parts::{Notice, amount::count, list_bar, list_count},
+    parts::{Notice, amount::count, filter_bar, list_count},
 };
+
+/// The room the line over the products needs without how many there are.
+const LINE: f32 = 420.0;
 
 /// Whether the workspace's list with this id is there for the person to open.
 pub(super) fn can_open(frame: &Frame, list: &str, cx: &App) -> bool {
@@ -38,11 +41,10 @@ impl ProductList {
         Some(room.mb(px(12.0)).child(Notice::new(words).button(show)))
     }
 
-    pub(super) fn bar(&self, cx: &App) -> Div {
-        list_bar()
-            .child(self.find().clone())
-            .child(self.filters.clone())
-            .children(self.count(cx))
+    pub(super) fn bar(&self, window: &Window, cx: &App) -> Div {
+        let find = vec![self.find().clone().into_any_element()];
+        let room = self.table.read(cx).width(window);
+        filter_bar(find, &self.filters, self.count(cx), room, LINE)
     }
 
     /// How many products there are, and the list they come from. The line with the pages says

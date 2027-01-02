@@ -19,11 +19,14 @@ use crate::{
         parts::{
             ColumnWidth::{Fixed, Share},
             Filter, FilterEvent, FilterRow, FindEvent, FindField, Pages, PagesEvent, Table,
-            TableColumn, TableEvent, TableOrder, found, list_asked, list_bar, list_count,
+            TableColumn, TableEvent, TableOrder, filter_bar, found, list_asked, list_count,
             query_asked, values_asked, values_offered,
         },
     },
 };
+
+/// The room the line over the list needs without how many there are.
+const LINE: f32 = 500.0;
 
 /// The width of the search field, alone and beside a side panel.
 const FIND_WIDTH: f32 = 252.0;
@@ -65,14 +68,18 @@ impl TemplateLibrary {
     }
 
     fn make(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let find = cx.new(|cx| FindField::new("Search the library", window, cx).width(FIND_WIDTH));
+        let find = cx.new(|cx| {
+            FindField::new("Search the library", window, cx)
+                .width(FIND_WIDTH)
+                .gives_way()
+        });
         let filters = [
             ("topic", "Topic"),
             ("use_case", "Use case"),
             ("industries", "Industry"),
         ];
         let filters = filters.map(|(key, title)| Filter::values(key, title));
-        let filters = cx.new(|cx| FilterRow::new(filters.to_vec(), cx));
+        let filters = cx.new(|cx| FilterRow::new(filters.to_vec(), cx).wraps());
         let this = cx.weak_entity();
         let table = cx.new(|cx| {
             let cells = move |at, _: &mut Window, cx: &mut App| {
@@ -309,10 +316,9 @@ impl Render for TemplateLibrary {
             .min_w_0()
             .min_h_0()
             .children(self.parts.as_ref().map(|parts| {
-                list_bar()
-                    .child(parts.find.clone())
-                    .child(parts.filters.clone())
-                    .children(self.count(parts, cx))
+                let find = vec![parts.find.clone().into_any_element()];
+                let room = parts.table.read(cx).width(window);
+                filter_bar(find, &parts.filters, self.count(parts, cx), room, LINE)
             }))
             .children(self.again.as_ref().map(|_| {
                 div()

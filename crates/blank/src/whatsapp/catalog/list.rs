@@ -39,7 +39,7 @@ pub(super) struct ProductList {
     find: Entity<FindField>,
     pub(super) filters: Entity<FilterRow>,
     pub(super) pages: Entity<Pages>,
-    table: Entity<Table>,
+    pub(super) table: Entity<Table>,
     files: Entity<Files>,
     /// Where the products come from.
     pub(super) setup: Option<CatalogSetup>,
@@ -57,7 +57,11 @@ pub(super) struct ProductList {
 
 impl ProductList {
     pub(super) fn new(frame: Frame, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let find = cx.new(|cx| FindField::new("Search products", window, cx).width(FIND_WIDTH.0));
+        let find = cx.new(|cx| {
+            FindField::new("Search products", window, cx)
+                .width(FIND_WIDTH.0)
+                .gives_way()
+        });
         let filters = vec![
             Filter::values(STATE, "Status"),
             Filter::values(IN_STOCK, "In stock"),
@@ -316,7 +320,7 @@ impl Focusable for ProductList {
 }
 
 impl Render for ProductList {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
@@ -324,7 +328,7 @@ impl Render for ProductList {
             .min_w_0()
             .min_h_0()
             .children(self.notice(cx))
-            .child(self.bar(cx))
+            .child(self.bar(window, cx))
             .child(self.table.clone())
             .child(self.pages.clone())
     }

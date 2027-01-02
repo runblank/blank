@@ -11,12 +11,15 @@ use crate::whatsapp::{
     Frame, Place,
     parts::{
         Filter, FilterEvent, FilterRow, FindEvent, FindField, Pages, PagesEvent, Table, TableEvent,
-        amount::count, list_bar, list_count,
+        amount::count, filter_bar, list_count,
     },
 };
 
 /// How wide the search field is, alone and with a side panel beside the list.
 const FIND_WIDTH: (f32, f32) = (252.0, 204.0);
+
+/// The room the line over the list needs without how many there are.
+const LINE: f32 = 575.0;
 
 /// The list with its search field, filters and pages.
 pub(super) struct FlowList {
@@ -55,7 +58,7 @@ impl FlowList {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let find = cx.new(|cx| FindField::new("Search flows", window, cx));
+        let find = cx.new(|cx| FindField::new("Search flows", window, cx).gives_way());
         let filters = cx.new(|cx| FilterRow::new(filters_offered(), cx).wraps());
         let pages = cx.new(|cx| Pages::new(window, cx));
         let list = cx.weak_entity();
@@ -183,17 +186,17 @@ impl FlowList {
     }
 
     /// The line over the list: the search field, the filters and how many there are.
-    fn bar(&self, cx: &Context<Self>) -> Div {
+    fn bar(&self, window: &Window, cx: &Context<Self>) -> Div {
         // The line with the pages says it too.
         let shown = self.pages.read(cx).is_shown();
         let words = self.total.filter(|_| !shown).map(|total| match total {
             1 => "1 flow".to_string(),
             total => format!("{} flows", count(total)),
         });
-        list_bar()
-            .child(self.find.clone())
-            .child(self.filters.clone())
-            .children(words.map(|words| list_count(words, cx)))
+        let find = vec![self.find.clone().into_any_element()];
+        let words = words.map(|words| list_count(words, cx));
+        let room = self.table.read(cx).width(window);
+        filter_bar(find, &self.filters, words, room, LINE)
     }
 }
 
@@ -204,14 +207,14 @@ impl Focusable for FlowList {
 }
 
 impl Render for FlowList {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
             .size_full()
             .min_w_0()
             .min_h(px(0.0))
-            .child(self.bar(cx))
+            .child(self.bar(window, cx))
             .child(self.table.clone())
             .child(self.pages.clone())
     }

@@ -5,8 +5,8 @@ use blank_core::ListQuery;
 use blank_protocol::whatsapp::{Listed, Part, WhatsAppNews};
 use blank_ui::Segmented;
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, Subscription,
-    Task, Window, div, prelude::*,
+    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, IntoElement, Render,
+    Subscription, Task, Window, div, prelude::*,
 };
 
 use super::{
@@ -15,8 +15,13 @@ use super::{
 };
 use crate::whatsapp::{
     Frame,
-    parts::{Pages, PagesEvent, Table, TableEvent, ask, list_asked, list_bar, list_count},
+    parts::{
+        Pages, PagesEvent, Table, TableEvent, ask, filter_bar, list_asked, list_bar, list_count,
+    },
 };
+
+/// The room the line over a list needs without how many there are.
+const LINE: f32 = 725.0;
 
 /// One list of the Links tab.
 pub struct KeptList<K: Kept> {
@@ -198,10 +203,27 @@ impl<K: Kept> KeptList<K> {
 
     /// How many rows there are. The line with the pages says it too, so it shows only without
     /// that line.
-    fn count(&self, cx: &App) -> Option<impl IntoElement + use<K>> {
+    fn count(&self, cx: &App) -> Option<Div> {
         let (finder, read) = (self.finder.as_ref()?, self.read.as_ref()?);
         let words = finder.read(cx).count(read.total, read.all);
         (!self.pages.read(cx).is_shown()).then(|| list_count(words, cx))
+    }
+}
+
+impl<K: Kept> KeptList<K> {
+    /// The line over the list: the choice between the lists, the search and the filters.
+    fn bar(&self, window: &Window, cx: &App) -> Div {
+        let switch = div().flex_none().child(self.switch.clone());
+        let Some(finder) = &self.finder else {
+            return list_bar().child(switch).children(self.count(cx));
+        };
+        let finder = finder.read(cx);
+        let first = vec![
+            switch.into_any_element(),
+            finder.find.clone().into_any_element(),
+        ];
+        let room = self.table.read(cx).width(window);
+        filter_bar(first, &finder.filters, self.count(cx), room, LINE)
     }
 }
 
@@ -212,19 +234,14 @@ impl<K: Kept> Focusable for KeptList<K> {
 }
 
 impl<K: Kept> Render for KeptList<K> {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .child(
-                list_bar()
-                    .child(div().flex_none().child(self.switch.clone()))
-                    .children(self.finder.clone())
-                    .children(self.count(cx)),
-            )
+            .child(self.bar(window, cx))
             .child(self.table.clone())
             .child(self.pages.clone())
     }
