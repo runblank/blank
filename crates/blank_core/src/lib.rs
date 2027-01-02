@@ -164,12 +164,15 @@ impl std::fmt::Debug for ListSummary {
     }
 }
 
-/// Where a window is: on Today, on one of the pages or in one of the lists.
+/// Where a window is: on Today, on the scheduled actions, on one of the pages or in one of
+/// the lists.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Place {
     #[default]
     Today,
+    /// The actions that run at a time of their own.
+    Scheduled,
     /// The id of a list.
     List(String),
     /// The id of a page.

@@ -55,6 +55,7 @@ use crate::{
         self, CopyDisplay, CopyDownload, CopyProblem, CopyTarget, DataState, DownloadPurpose,
     },
     room::Room,
+    scheduled::ScheduledView,
     settings::{
         AccountDetails, AiDetails, CodeBox, SettingsEvent, SettingsPart, SettingsValues,
         SettingsView, SetupFailure, SetupFailureReason, SetupStep, failure_line, state_line,
@@ -225,6 +226,7 @@ pub struct BlankWindow {
     today: Entity<Today>,
     _today_subscription: Subscription,
     _today_decisions: Subscription,
+    scheduled: Entity<ScheduledView>,
     /// The first-run screen shown in place of Today and the lists while a workspace is on its
     /// first run.
     first_run: Entity<FirstRunView>,
@@ -528,6 +530,7 @@ impl BlankWindow {
             today,
             _today_subscription: today_subscription,
             _today_decisions: today_decisions,
+            scheduled: cx.new(ScheduledView::new),
             first_run,
             first_run_preview: None,
             shown_step: None,
@@ -3759,7 +3762,7 @@ impl BlankWindow {
         match self.current_place() {
             Place::Today => names.extend(self.today.read(cx).names_in_sight()),
             Place::List(_) => names.extend(self.list.read(cx).names_in_sight()),
-            Place::Page(_) => {}
+            Place::Scheduled | Place::Page(_) => {}
         }
         crate::voice::clean_hints(names)
     }
@@ -3802,6 +3805,7 @@ impl BlankWindow {
                     context.push(row);
                 }
             }
+            Place::Scheduled => {}
             Place::Page(page) => {
                 context.push(ContextItem::Page { page });
             }
@@ -4154,6 +4158,7 @@ impl BlankWindow {
                 .map(|page| page.name.clone())
                 .unwrap_or_else(|| "Today".to_string()),
             Place::Today => "Today".to_string(),
+            Place::Scheduled => "Scheduled".to_string(),
         }
     }
 
@@ -4162,7 +4167,7 @@ impl BlankWindow {
     pub fn aside(&self) -> Option<String> {
         match self.current_place() {
             Place::Today => self.workspace.day.clone(),
-            Place::Page(_) => None,
+            Place::Scheduled | Place::Page(_) => None,
             Place::List(id) => {
                 // The filter row shows the count at its right when it is on, so the header
                 // does not say it a second time.
@@ -4265,6 +4270,7 @@ impl BlankWindow {
         let pages = self.workspace.pages.len();
         match place {
             Place::Today => 0,
+            Place::Scheduled => pages + self.workspace.lists.len() + 1,
             Place::Page(id) => self
                 .workspace
                 .pages
@@ -5133,6 +5139,7 @@ impl BlankWindow {
             Place::Page(id) if self.workspace.pages.iter().any(|page| &page.id == id) => {
                 self.place.clone()
             }
+            Place::Scheduled => Place::Scheduled,
             _ => Place::Today,
         }
     }
@@ -5372,6 +5379,7 @@ impl BlankWindow {
             Place::List(_) => self.list.update(cx, |list, cx| list.move_cursor(by, cx)),
             Place::Page(_) => self.page.update(cx, |page, cx| page.scroll_step(by, cx)),
             Place::Today => self.today.update(cx, |today, cx| today.move_cursor(by, cx)),
+            Place::Scheduled => {}
         }
     }
 
@@ -5398,6 +5406,7 @@ impl BlankWindow {
             Place::Today => self
                 .today
                 .update(cx, |today, cx| today.move_cursor_page(down, cx)),
+            Place::Scheduled => {}
         }
     }
 
@@ -5426,6 +5435,7 @@ impl BlankWindow {
             Place::Today => self
                 .today
                 .update(cx, |today, cx| today.move_cursor_to_end(last, cx)),
+            Place::Scheduled => {}
         }
     }
 
@@ -5449,7 +5459,7 @@ impl BlankWindow {
         }
         match self.current_place() {
             Place::List(_) => self.list.update(cx, |list, cx| list.open_cursor(cx)),
-            Place::Page(_) => {}
+            Place::Scheduled | Place::Page(_) => {}
             Place::Today => self.today.update(cx, |today, cx| today.toggle_cursor(cx)),
         }
     }
@@ -5900,7 +5910,7 @@ impl Render for BlankWindow {
         }
         let place = self.current_place();
         let active_list = match &place {
-            Place::Today | Place::Page(_) => None,
+            Place::Today | Place::Scheduled | Place::Page(_) => None,
             Place::List(id) => self.workspace.lists.iter().find(|list| &list.id == id),
         };
         let active_page = matches!(&place, Place::Page(_));
@@ -5984,6 +5994,10 @@ impl Render for BlankWindow {
                 };
                 top_bar = top_bar.mark(mark);
             }
+            let scheduled = TopBarMark::new("top-bar-scheduled", "Scheduled")
+                .active(place_shows && matches!(&place, Place::Scheduled))
+                .on_click(cx.listener(|this, _, _, cx| this.go_to_tab(Place::Scheduled, cx)));
+            top_bar = top_bar.mark(scheduled);
             if !self.preview && !self.settings.is_open() && self.file.is_none() {
                 if let Some(notice) = self.cloud_notice(cx) {
                     match notice {
@@ -6187,7 +6201,7 @@ impl Render for BlankWindow {
                 }));
             header = header.action(filter);
         }
-        if !matches!(&place, Place::Today)
+        if !matches!(&place, Place::Today | Place::Scheduled)
             && let Some(aside) = self.aside()
         {
             header = header.aside(aside);
@@ -6333,6 +6347,7 @@ impl Render for BlankWindow {
         } else if pane_sheet.is_some() {
             ElementId::from(match &place {
                 Place::Today => "place-today".to_string(),
+                Place::Scheduled => "place-scheduled".to_string(),
                 Place::List(id) => format!("place-list:{id}"),
                 Place::Page(id) => format!("place-page:{id}"),
             })
@@ -6341,6 +6356,7 @@ impl Render for BlankWindow {
         } else {
             ElementId::from(match &place {
                 Place::Today => "place-today".to_string(),
+                Place::Scheduled => "place-scheduled".to_string(),
                 Place::List(id) => format!("place-list:{id}"),
                 Place::Page(id) => format!("place-page:{id}"),
             })
@@ -6378,13 +6394,15 @@ impl Render for BlankWindow {
         } else if let Some(open) = self.sheets.last() {
             screen = screen.child(open.view.clone().cached(sheet_style()));
         } else {
-            if !matches!(&place, Place::Today) {
+            if !matches!(&place, Place::Today | Place::Scheduled) {
                 screen = screen.child(header);
             }
             if active_list.is_some() {
                 screen = screen.child(self.list.clone().cached(list_style()));
             } else if active_page {
                 screen = screen.child(self.page.clone().cached(page_style()));
+            } else if matches!(&place, Place::Scheduled) {
+                screen = screen.child(self.scheduled.clone());
             } else if let Some(opening) = opening_screen {
                 screen = screen.child(opening);
             } else {

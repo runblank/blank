@@ -44,6 +44,7 @@ pub mod quote;
 pub mod reduce_motion;
 pub mod restore;
 mod room;
+pub mod scheduled;
 pub mod settings;
 pub mod settings_cloud;
 pub mod setup_preview;

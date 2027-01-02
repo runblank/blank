@@ -163,6 +163,7 @@ pub fn first_run_cards(
 fn mark_index(workspace: &Workspace, place: &Place) -> Option<usize> {
     match place {
         Place::Today => Some(0),
+        Place::Scheduled => Some(1 + workspace.pages.len() + workspace.lists.len()),
         Place::Page(id) => workspace
             .pages
             .iter()

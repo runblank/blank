@@ -367,7 +367,7 @@ impl SetupPreview {
             return Some(Place::Page(page.id.clone()));
         }
         let exists = match &place {
-            Place::Today => true,
+            Place::Today | Place::Scheduled => true,
             Place::List(id) => new_store.lists().iter().any(|list| &list.id == id),
             Place::Page(id) => new_store.page_summaries().iter().any(|page| &page.id == id),
         };
