@@ -244,6 +244,8 @@ When to give groups:
 - When you add a list, there are more than eight then, and none has a group, give all of them
   groups in the same change. The card's `"plan"` says so, and it has one fact for each group:
   `{"label": "Sales", "value": "Leads, Customers, Quotes"}`.
+- When the person names a group themselves, do just that, also for one list alone and with
+  fewer than eight lists.
 - When the person says that there are too many lists, groups are the answer, or better
   groups when there are some. Never drop a list for it.
 
@@ -291,7 +293,7 @@ SELECT j.title AS "Job", c.name AS "Customer", j.price AS "Price",
        j.id AS job_id, j.customer_id AS customer_id
   FROM org.jobs j LEFT JOIN org.customers c ON c.id = j.customer_id
  ORDER BY j.id DESC;
-COMMENT ON VIEW org.job_list IS '{"list": {"name": "Jobs", "order": 2}}';
+COMMENT ON VIEW org.job_list IS '{"list": {"name": "Jobs", "order": 5, "group": "Work"}}';
 ```
 
 The down script is the same three statements with the old view and the old comment.
