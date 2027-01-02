@@ -80,6 +80,8 @@ pub enum DueWork {
     Changes,
     /// It runs a function, kept as JSON text (an object).
     Function(String),
+    /// It edits a file, kept as JSON text (an object).
+    File(String),
 }
 
 /// How a due action ended that wasn't a change in the database.
@@ -170,6 +172,8 @@ type ActionDbRow = (
     Option<i64>,
     Option<String>,
 );
+
+type DueDbRow = (i64, String, String, Option<String>, Option<String>);
 
 fn row_of(row: ActionDbRow) -> anyhow::Result<ActionRow> {
     let (id, name, status, running, at, late, progress) = row;
@@ -378,25 +382,26 @@ impl Database {
     ) -> impl Future<Output = anyhow::Result<Option<DueAction>>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
-            let due: Option<(i64, String, String, Option<String>)> = sqlx::query_as(
+            let due: Option<DueDbRow> = sqlx::query_as(
                 "UPDATE blank_core.proposals \
                     SET token = gen_random_uuid(), token_actor = person, \
                         started_at = date_trunc('second', now()) \
                   WHERE id = (SELECT id FROM blank_core.proposals \
                                WHERE status = 'scheduled' AND token IS NULL AND run_at <= now() \
                                ORDER BY run_at, id LIMIT 1 FOR UPDATE SKIP LOCKED) \
-                  RETURNING id, person, token::text, function::text",
+                  RETURNING id, person, token::text, function::text, file::text",
             )
             .fetch_optional(db.core())
             .await
             .context("take the next action")?;
-            Ok(due.map(|(id, person, key, function)| DueAction {
+            Ok(due.map(|(id, person, key, function, file)| DueAction {
                 id,
                 person,
                 key,
-                work: match function {
-                    Some(function) => DueWork::Function(function),
-                    None => DueWork::Changes,
+                work: match (function, file) {
+                    (Some(function), _) => DueWork::Function(function),
+                    (None, Some(file)) => DueWork::File(file),
+                    (None, None) => DueWork::Changes,
                 },
             }))
         })
