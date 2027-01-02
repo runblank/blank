@@ -369,6 +369,8 @@ impl Sidebar {
         let name = group.and_then(|group| group.name.clone());
         if let Some(name) = name.filter(|name| self.folded.contains(name)) {
             self.fold(&name, cx);
+            // At once, so that the row stands in its place when the sidebar scrolls to it.
+            self.folds.remove(&name);
         }
         self.revealed = Some(key.clone());
         cx.notify();
@@ -400,7 +402,8 @@ impl Sidebar {
         self.revealed = None;
         let top = -self.scroll.offset().y.as_f32();
         if *y < top || y + ROW > top + high {
-            let top = (y - high / 2.0).clamp(0.0, self.scroll.max_offset().y.as_f32());
+            // How far it can scroll is known once it is drawn, and it stops there by itself.
+            let top = (y - high / 2.0).max(0.0);
             self.scroll.set_offset(point(px(0.0), px(-top)));
         }
     }
