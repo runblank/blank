@@ -935,6 +935,12 @@ impl Render for ScheduledView {
         let clock = ActionClock::now(zone.as_deref());
         let side = self.side(&clock, window, cx);
         let row = self.opened_row().cloned();
+        let has_menu = |row: &ScheduledRow| row.state == ScheduledState::Scheduled;
+        if !row.as_ref().is_none_or(has_menu) && self.menu.focus_handle(cx).is_focused(window) {
+            // The menu went, and the button that stands there now has the keyboard.
+            let button = self.button_focus.clone();
+            window.defer(cx, move |window, cx| button.focus(window, cx));
+        }
         page.child(side)
             .children(row.map(|row| self.pane(&row, &clock, cx)))
     }
