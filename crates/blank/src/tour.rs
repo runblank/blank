@@ -378,10 +378,13 @@ impl Tour {
                             .child(card.title.clone()),
                     )
                     .child(
-                        Button::new(("tour-close", entity), "")
-                            .quiet()
-                            .icon_only(icons::X)
-                            .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                        // The title says how high this line is, not the button.
+                        div().my(px(-6.0)).mr(px(-7.0)).child(
+                            Button::new(("tour-close", entity), "")
+                                .quiet()
+                                .icon_only(icons::X)
+                                .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                        ),
                     ),
             )
             .child(
