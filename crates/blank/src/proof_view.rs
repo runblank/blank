@@ -155,7 +155,13 @@ fn changes_table(table: &ProofTable, cx: &App) -> Div {
     }
     div()
         .max_w(px(620.0))
-        .child(shown)
+        .child(
+            div()
+                .id("changes-table")
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis()
+                .child(shown),
+        )
         .children(table.more.clone().map(|more| {
             div()
                 .pt(px(8.0))
