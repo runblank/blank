@@ -46,10 +46,21 @@ const TALL_BLOCK_HEIGHT: f32 = 280.0;
 const BOARD_BLOCK_HEIGHT: f32 = 420.0;
 /// The height of a calendar block, frame included, enough for a month of six weeks.
 const CALENDAR_BLOCK_HEIGHT: f32 = 700.0;
-/// The narrowest a block of a page may be.
+/// The narrowest most blocks of a page may be.
 const MIN_BLOCK_WIDTH: f32 = 240.0;
 /// How far the Up and Down keys scroll a page.
 const SCROLL_STEP: f32 = 40.0;
+
+/// The narrowest a growing block may be and still be read: the names in a calendar, and the
+/// three texts of a row.
+fn least_width(block: &Block) -> f32 {
+    match block {
+        Block::Calendar { .. } => 560.0,
+        Block::Timeline { .. } => 480.0,
+        Block::Board { .. } | Block::Rows { .. } => 380.0,
+        _ => MIN_BLOCK_WIDTH,
+    }
+}
 
 /// Splits a row's blocks into the lines they fit on in `available` pixels, keeping their
 /// order. Each width is a block's fixed width, or the narrowest a growing block may be.
@@ -1028,11 +1039,13 @@ impl Render for PageView {
                     .iter()
                     .enumerate()
                     .map(|(row_index, row)| {
-                        let widths: Vec<f32> = (0..row.len())
-                            .map(|block_index| {
+                        let widths: Vec<f32> = row
+                            .iter()
+                            .enumerate()
+                            .map(|(block_index, block)| {
                                 page.layout_of(row_index, block_index)
                                     .and_then(|layout| layout.width_px())
-                                    .unwrap_or(MIN_BLOCK_WIDTH)
+                                    .unwrap_or(least_width(block))
                             })
                             .collect();
                         lines_of_widths(&widths, available)
@@ -1107,7 +1120,8 @@ impl Render for PageView {
                                 None => cell
                                     .flex_grow(layout.grow_share())
                                     .flex_shrink(1.0)
-                                    .flex_basis(relative(0.0)),
+                                    .flex_basis(relative(0.0))
+                                    .min_w(px(least_width(block).min(available))),
                             };
                             line = line.child(cell.child(block_cell(
                                 block,
