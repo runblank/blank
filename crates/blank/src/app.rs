@@ -10,7 +10,10 @@ use blank_core::{
     SetupStep as CoreSetupStep, SheetRef, TodayItem, Turn, TurnFailure, TurnState, Workspace,
     WorkspaceSession,
 };
-use blank_protocol::{AccountStanding, Changed, ContextItem, MailFolder, MailStanding, Mailbox};
+use blank_protocol::{
+    AccountStanding, Changed, ContextItem, MailFolder, MailStanding, Mailbox, ScheduledOf,
+    ScheduledPart,
+};
 use blank_theme::ActiveTheme;
 use blank_ui::{
     BackLink, Button, HeaderScope, TextStyles, Toast, ToastEvent, ToastHolder, ToastTone, UI_FONT,
@@ -315,6 +318,10 @@ pub struct BlankWindow {
     file_work_active: bool,
     /// The file view the running request locked, when one was shown.
     file_work: Option<WeakEntity<FileView>>,
+    /// Whether an action with a time edits a file now.
+    timed_edit: bool,
+    /// The question which actions with a time run.
+    timed_edit_asked: Option<Task<()>>,
     /// The sign-in screen shown in place of the whole window while nobody is signed in.
     sign_in: Entity<SignInView>,
     /// The sign-in screen the picture tool put a window without a store on.
@@ -590,6 +597,8 @@ impl BlankWindow {
             next_ask_wait: 0,
             file_work_active: false,
             file_work: None,
+            timed_edit: false,
+            timed_edit_asked: None,
             sign_in,
             sign_in_preview: None,
             _sign_in_events: sign_in_events,
@@ -726,6 +735,8 @@ impl BlankWindow {
         self.file = None;
         self.file_work = None;
         self.file_work_active = false;
+        self.timed_edit = false;
+        self.timed_edit_asked = None;
         self.pending_ask = None;
         self.pending_completion = None;
         self.completion_watch = None;
@@ -3104,8 +3115,61 @@ impl BlankWindow {
             return;
         }
         self.file_work_active = false;
+        if self.timed_edit {
+            return;
+        }
         if let Some(view) = self.file_work.take().and_then(|view| view.upgrade()) {
             view.update(cx, |view, cx| view.end_file_work(cx));
+        }
+    }
+
+    /// Keeps the open file hands off while an action with a time edits a file, as while the AI
+    /// does. Files on Cloud are kept apart by their versions.
+    fn follow_timed_edits(&mut self, cx: &mut Context<Self>) {
+        let on_computer = |open: &ShownFile| open.view.read(cx).row_file().is_none();
+        let shown = self.file.as_ref().is_some_and(on_computer) && !self.is_on_cloud(cx);
+        if !shown && !self.timed_edit {
+            return;
+        }
+        let running = ScheduledOf {
+            part: ScheduledPart::Running,
+            find: String::new(),
+            after: None,
+            limit: 20,
+        };
+        let store = self.store.as_ref().map(|store| store.read(cx));
+        let Some(asked) = store.and_then(|store| store.scheduled_rows(running, cx)) else {
+            return;
+        };
+        self.timed_edit_asked = Some(cx.spawn(async move |this, cx| {
+            let Ok(found) = asked.await else {
+                return;
+            };
+            // Only an edit to a file says how far it is.
+            let edits = found.rows.iter().any(|row| row.progress.is_some());
+            this.update(cx, |this, cx| this.set_timed_edit(edits, cx))
+                .ok();
+        }));
+    }
+
+    /// Saves and locks the shown file when an edit with a time begins, and reads it again when
+    /// it is over.
+    fn set_timed_edit(&mut self, edits: bool, cx: &mut Context<Self>) {
+        let edited = std::mem::replace(&mut self.timed_edit, edits);
+        let Some(view) = self.file.as_ref().map(|open| open.view.clone()) else {
+            return;
+        };
+        if edits {
+            if !edited && view.read(cx).needs_save() {
+                view.update(cx, |view, cx| view.save_now(cx));
+            }
+            self.lock_shown_file(cx);
+        } else if !self.file_work_active {
+            self.file_work = None;
+            view.update(cx, |view, cx| {
+                view.end_file_work(cx);
+                view.read_if_changed(cx);
+            });
         }
     }
 
@@ -3855,8 +3919,10 @@ impl BlankWindow {
     /// Takes what the store says about the request this window sent for the AI.
     fn store_event(&mut self, event: &StoreEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            // WhatsApp's own view and the Scheduled page hear these.
-            StoreEvent::Changed | StoreEvent::Scheduled | StoreEvent::WhatsApp(_) => {}
+            // The Scheduled page hears these as well.
+            StoreEvent::Changed | StoreEvent::Scheduled => self.follow_timed_edits(cx),
+            // WhatsApp's own view hears this.
+            StoreEvent::WhatsApp(_) => {}
             StoreEvent::NotDone(words) => {
                 self.show_toast(words.clone(), ToastTone::Bad, None, cx);
             }

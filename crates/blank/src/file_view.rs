@@ -1354,6 +1354,19 @@ impl FileView {
         cx.notify();
     }
 
+    /// Has the editor read the open file again when something else changed it on disk, as long
+    /// as nothing typed here is unsaved. Otherwise its next save would undo that change.
+    pub fn read_if_changed(&mut self, cx: &mut Context<Self>) {
+        if self.cloud.is_some() || !self.is_open() || self.hands_off() || self.needs_save() {
+            return;
+        }
+        let now = self.stamp_now();
+        if self.seen_file.is_some() && now.is_some() && now != self.seen_file {
+            self.reloading = self.send_input(ToEditor::Reload);
+            cx.notify();
+        }
+    }
+
     /// Takes every event from the connected editor program until its ending.
     fn drain_events(&mut self, mut events: Events, session_id: u64, cx: &mut Context<Self>) {
         self.events_task = Some(cx.spawn(async move |this, cx| {
