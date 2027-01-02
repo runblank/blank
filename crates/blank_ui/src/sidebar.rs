@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::f32::consts::FRAC_PI_2;
 
-use blank_theme::ActiveTheme;
+use blank_theme::{ActiveTheme, ThemeColors};
 use gpui::{
     AnyElement, App, Context, Div, ElementId, EventEmitter, FontWeight, IntoElement, KeyBinding,
     MouseButton, NoAction, Render, ScrollHandle, SharedString, Stateful, Transformation, Window,
@@ -15,6 +15,10 @@ use crate::charts::{BODY, ChartText, META, text_width};
 use crate::motion::{Fade, GLIDE, GlideValue};
 use crate::sizes::{CORNER_CONTROL, SIDEBAR_WIDTH, TOP_BAR_HEIGHT};
 use crate::{Button, Logo, TextStyles, TooltipExt, icons};
+
+mod strip;
+
+pub use strip::logo_strip;
 
 /// The height of the logo: 18 px, so each cell of the mark is 3 px.
 const LOGO_HEIGHT: f32 = 18.0;
@@ -102,6 +106,8 @@ pub enum SidebarEvent {
     Opened(SharedString),
     /// The button that hides the sidebar was pressed.
     Hidden,
+    /// The button that shows it again was pressed.
+    Shown,
     /// A group was folded or opened. These are folded now.
     Folded(BTreeSet<SharedString>),
 }
@@ -169,6 +175,16 @@ impl OpenMark {
 pub fn bind_sidebar_keys(cx: &mut App) {
     // Enter presses the row that has the keyboard, whatever it does elsewhere in the window.
     cx.bind_keys([KeyBinding::new("enter", NoAction, Some("Sidebar"))]);
+}
+
+/// The logo with what stands beside it.
+fn brand(colors: ThemeColors) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .child(Logo::new().height(LOGO_HEIGHT))
+        .child(div().text_body().text_color(colors.soft).child("(beta)"))
 }
 
 /// Something in the sidebar that can be pressed, also with the keyboard. Its line shows where
@@ -297,17 +313,6 @@ impl Sidebar {
     /// logo. The window is moved by it.
     fn top(&self, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
-        let button = Button::new("sidebar-hide-button", "")
-            .quiet()
-            .soft()
-            .icon_only(icons::PANEL_LEFT);
-        let hide = pressable("sidebar-hide", cx)
-            .m(px(-RING))
-            .rounded(px(CORNER_CONTROL + RING))
-            .with_tooltip("Hide sidebar")
-            .occlude()
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::Hidden)))
-            .child(button);
         div()
             .flex_none()
             .window_control_area(WindowControlArea::Drag)
@@ -318,20 +323,36 @@ impl Sidebar {
                     .justify_end()
                     .h(px(TOP_BAR_HEIGHT))
                     .pr(px(SIDE))
-                    .child(hide),
+                    .child(self.toggle("Hide sidebar", || SidebarEvent::Hidden, cx)),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
+                brand(colors)
                     .h(px(30.0))
                     .pt(px(1.0))
                     .pb(px(10.0))
-                    .px(px(16.0))
-                    .child(Logo::new().height(LOGO_HEIGHT))
-                    .child(div().text_body().text_color(colors.soft).child("(beta)")),
+                    .px(px(16.0)),
             )
+    }
+
+    /// The button that hides the sidebar, or shows it again.
+    fn toggle(
+        &self,
+        words: &'static str,
+        event: fn() -> SidebarEvent,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let button = Button::new("sidebar-toggle-button", "")
+            .quiet()
+            .soft()
+            .icon_only(icons::PANEL_LEFT);
+        pressable("sidebar-toggle", cx)
+            .flex_none()
+            .m(px(-RING))
+            .rounded(px(CORNER_CONTROL + RING))
+            .with_tooltip(words)
+            .occlude()
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(event())))
+            .child(button)
     }
 
     /// Whether the place of this row is open.

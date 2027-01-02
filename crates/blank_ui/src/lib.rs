@@ -60,7 +60,7 @@ pub use mark::{Mark, MarkKind};
 pub use number_field::{NumberField, NumberFieldEvent};
 pub use pick_list::{PickChoice, PickList, PickListEvent, PickListSize};
 pub use sidebar::{
-    Sidebar, SidebarContent, SidebarEvent, SidebarGroup, SidebarRow, bind_sidebar_keys,
+    Sidebar, SidebarContent, SidebarEvent, SidebarGroup, SidebarRow, bind_sidebar_keys, logo_strip,
 };
 pub use text::TextStyles;
 pub use text_input::{TextInput, TextInputEvent, bind_text_input_keys, field_box};
