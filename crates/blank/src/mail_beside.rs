@@ -5,9 +5,14 @@ use blank_core::{AiState, ItemState, TodayItem};
 use blank_protocol::{MailBeside, MailBesideOf, MailParty, MailReadByAiOf, Mailbox};
 use blank_theme::ActiveTheme;
 use blank_ui::{Button, TextStyles};
-use gpui::{App, Context, Entity, IntoElement, Render, Subscription, Window, div, prelude::*, px};
+use gpui::{
+    App, Context, Entity, IntoElement, Render, Subscription, Window, div, prelude::*, px, relative,
+};
 
 use crate::store::Store;
+
+/// How wide it is beside a letter.
+pub(crate) const WIDTH: f32 = 318.0;
 
 /// One change a suggestion would make, as its label and old and new values.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,9 +158,16 @@ pub struct MailBesideView {
     seen_mailbox: Option<Mailbox>,
     seen_heard: u64,
     seen_today: Vec<TodayItem>,
+    /// Whether it stands under the letter, because there is no room for it beside.
+    under: bool,
 }
 
 impl MailBesideView {
+    /// Puts it under the letter, or beside it again.
+    pub fn set_under(&mut self, under: bool) {
+        self.under = under;
+    }
+
     /// A column with nothing to show yet.
     pub fn new(_cx: &mut Context<Self>) -> Self {
         Self {
@@ -174,6 +186,7 @@ impl MailBesideView {
             seen_mailbox: None,
             seen_heard: 0,
             seen_today: Vec::new(),
+            under: false,
         }
     }
 
@@ -715,10 +728,15 @@ impl Render for MailBesideView {
         div()
             .id("mail-beside")
             .flex_none()
-            .w(px(318.0))
-            .h_full()
+            .map(|this| match self.under {
+                true => this
+                    .w_full()
+                    .max_h(relative(0.45))
+                    .pb(px(18.0))
+                    .border_t_1(),
+                false => this.w(px(WIDTH)).h_full().border_l_1(),
+            })
             .overflow_y_scroll()
-            .border_l_1()
             .border_color(colors.line)
             .px(px(20.0))
             .pt(px(18.0))

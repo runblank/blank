@@ -17,12 +17,13 @@ use gpui::{
     Subscription, Window, div, prelude::*, px,
 };
 
-use crate::mail_beside::MailBesideView;
+use crate::mail_beside::{self, MailBesideView};
 use crate::mail_thread_format::{
     attachment_size, decode_base64, has_more_than_one_other, quoted_start, recipient_rows,
     recipient_summary, safe_file_name, sender_name, time_text,
 };
 use crate::mail_thread_text::MailText;
+use crate::room::Room;
 use crate::store::Store;
 
 /// The room left and right of an open email.
@@ -30,6 +31,10 @@ const SIDE_ROOM: f32 = 26.0;
 
 /// How wide an email's text runs at most, so its lines stay easy to read in a wide window.
 const READING_WIDTH: f32 = 720.0;
+
+/// The least room a letter keeps with the AI's column beside it. Where there is less, the
+/// column stands under the letter.
+const LETTER_LEAST: f32 = 380.0;
 
 /// What the thread view tells whoever shows it.
 #[derive(Clone, PartialEq, Eq)]
@@ -111,6 +116,8 @@ pub struct MailThreadView {
     conv_animate: bool,
     /// Messages that just arrived, so they fade in once.
     fresh: HashSet<i64>,
+    /// The room the letter and the AI's column share.
+    room: Room,
 }
 
 impl MailThreadView {
@@ -141,6 +148,7 @@ impl MailThreadView {
             conv_from: Side::Right,
             conv_animate: false,
             fresh: HashSet::new(),
+            room: Room::new(),
         }
     }
 
@@ -511,6 +519,8 @@ impl MailThreadView {
 impl Render for MailThreadView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.mark_seen(window, cx);
+        let under = self.room.width(window) < LETTER_LEAST + mail_beside::WIDTH;
+        self.beside.update(cx, |beside, _| beside.set_under(under));
         let colors = cx.theme().colors;
         let entity = cx.entity_id();
         let own = self.own_address(cx);
@@ -840,10 +850,12 @@ impl Render for MailThreadView {
             )
             .child(
                 div()
+                    .relative()
                     .flex()
-                    .flex_row()
+                    .when(under, |this| this.flex_col())
                     .flex_1()
                     .min_h_0()
+                    .child(self.room.probe(cx.weak_entity()))
                     .child(
                         div()
                             .relative()
