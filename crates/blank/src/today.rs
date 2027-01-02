@@ -16,7 +16,7 @@ use crate::mail_thread_format::time_text;
 use crate::proof_view::proof_view;
 use crate::quote::quoted;
 use crate::room::Room;
-use crate::scheduled::opened::time_line;
+use crate::scheduled::opened::{time_line, why_box};
 use crate::side_list::{ListMotion, ROW_MARK, SideRow, first_draw, group_title, side_width};
 use crate::whatsapp::step_button;
 
@@ -104,6 +104,8 @@ enum ActionKind {
     /// Opens what only a person can do.
     Step(&'static str),
     Undo,
+    /// Does once more what couldn't be done.
+    Again,
 }
 
 /// An action row that is fading out after being replaced.
@@ -119,6 +121,9 @@ fn old_action_view(old: &ActionOld) -> Div {
     match &old.kind {
         ActionKind::Undo => {
             row = row.child(Button::new(("today-old-undo", old.id as u64), "Undo").quiet());
+        }
+        ActionKind::Again => {
+            row = row.child(Button::new(("today-old-again", old.id as u64), "Try again").plain());
         }
         ActionKind::Step(label) => {
             row = row.child(Button::new(("today-old-step", old.id as u64), *label));
@@ -323,9 +328,12 @@ impl Today {
         self.items.is_empty()
     }
 
-    /// How many rows still ask a person to decide.
+    /// How many rows need a person: those that ask for a decision, and those that couldn't be
+    /// done at their time, when nobody was there to see it.
     pub fn waiting(&self) -> usize {
-        self.items.iter().filter(|item| item.asks()).count()
+        let missed = |item: &TodayItem| item.state == ItemState::Failed && item.at.is_some();
+        let rows = self.items.iter();
+        rows.filter(|item| item.asks() || missed(item)).count()
     }
 
     /// Picks the row. Kept so the old drawer's callers keep working.
@@ -488,11 +496,12 @@ impl Today {
         }
     }
 
-    /// Approves the row. The row changes on screen at once and the decision is passed on to
+    /// Approves the row, or tries one again that couldn't be done. The row changes on screen at once and the decision is passed on to
     /// whoever listens.
     pub fn approve(&mut self, id: i64, cx: &mut Context<Self>) {
         if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
-            if !item.asks() {
+            let again = item.state == ItemState::Failed && item.again;
+            if !item.asks() && !again {
                 return;
             }
             item.state = ItemState::Approved;
@@ -559,15 +568,19 @@ fn email_source_time(time: i64, now: i64) -> String {
     }
 }
 
-/// When the action of this row is to happen, while it waits and has such a time.
+/// When the action of this row is to happen, or couldn't be done, while it has such a time.
 fn open_time(item: &TodayItem) -> Option<i64> {
-    item.at.filter(|_| item.asks())
+    item.at
+        .filter(|_| item.asks() || item.state == ItemState::Failed)
 }
 
 /// A row with a time says it under its name, and one with an email who it is from and when.
 fn row_meta(item: &TodayItem, now: i64, clock: &ActionClock) -> String {
     if let Some(at) = open_time(item) {
-        return clock.in_list(at);
+        return match item.asks() {
+            true => clock.in_list(at),
+            false => format!("Failed {}", clock.in_sentence(at)),
+        };
     }
     if let Some(email) = &item.email {
         return format!(
@@ -804,6 +817,7 @@ impl Render for Today {
                 }
                 ItemState::Approved if picked.for_good => None,
                 ItemState::Approved => Some(ActionKind::Undo),
+                ItemState::Failed if picked.again => Some(ActionKind::Again),
                 ItemState::Held | ItemState::Failed => None,
             };
             let pick_changed = fresh
@@ -955,17 +969,26 @@ impl Render for Today {
             .text_color(plan_color_now)
             .child(plan_text.clone());
         let plan = Appear::new(("today-plan", self.plan_gen), plan).skip(plan_skip);
-        let time = open_time(&picked).map(|at| {
-            let line = time_line(clock.in_full(at), Some(from_now(at, &clock)), cx);
-            line.mt(px(4.0)).text_body()
+        let failed = picked.state == ItemState::Failed;
+        let time = open_time(&picked).map(|at| match failed {
+            true => {
+                let line = time_line(format!("Failed {}", clock.in_sentence(at)), None, cx);
+                line.mt(px(3.0)).text_size(px(15.0)).line_height(px(21.0))
+            }
+            false => {
+                let line = time_line(clock.in_full(at), Some(from_now(at, &clock)), cx);
+                line.mt(px(4.0)).text_body()
+            }
         });
 
         let mut content = div()
             .flex()
             .flex_col()
             .child(title_line)
-            .child(plan)
-            .children(time)
+            .map(|this| match failed {
+                true => this.children(time).child(why_box(&plan_text, cx)),
+                false => this.child(plan).children(time),
+            })
             .when_some(picked.refused.clone(), |this, refused| {
                 this.child(
                     div()
@@ -1015,6 +1038,18 @@ impl Render for Today {
                             if let Some(step) = step.clone() {
                                 cx.emit(TodayEvent::Step(step));
                             }
+                        }))
+                        .into_any_element(),
+                )
+            }
+            Some(ActionKind::Again) => {
+                let id = picked.id;
+                Some(
+                    Button::new(("today-again", id as u64), "Try again")
+                        .plain()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.approve(id, cx);
                         }))
                         .into_any_element(),
                 )
