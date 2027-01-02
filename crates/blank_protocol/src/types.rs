@@ -170,6 +170,9 @@ pub struct TodayRows {
     /// The day as `YYYY-MM-DD`, the database's own day. `None` when it could not be read.
     #[serde(default)]
     pub date: Option<String>,
+    /// The name of the workspace's time zone, in which its times are told.
+    #[serde(default)]
+    pub time_zone: Option<String>,
     pub items: Vec<TodayItem>,
     /// How many of the person's actions wait for their time.
     #[serde(default)]

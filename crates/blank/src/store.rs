@@ -235,6 +235,8 @@ pub struct Store {
     day: Option<String>,
     /// The day as `YYYY-MM-DD`, the workspace's own day. `None` until it has been read.
     date: Option<String>,
+    /// The name of the workspace's time zone. `None` until it has been read.
+    time_zone: Option<String>,
     /// How the AI stands, as the server last said. `None` until the server has said.
     ai: Option<AiStanding>,
     /// Every offered AI with how it stands, as the server last said.
@@ -989,6 +991,7 @@ impl Store {
         self.today.clear();
         self.day = None;
         self.date = None;
+        self.time_zone = None;
         self.ai = None;
         self.ais.clear();
         self.chosen = None;
@@ -1264,6 +1267,7 @@ impl Store {
             today: Vec::new(),
             day: None,
             date: None,
+            time_zone: None,
             ai: None,
             ais: Vec::new(),
             chosen: None,
@@ -1705,9 +1709,7 @@ impl Store {
         match (lists, today) {
             (Ok(lists), Ok(today)) => {
                 self.lists = lists.lists;
-                self.today = today.items;
-                self.day = today.day;
-                self.date = today.date;
+                self.take_today(today, cx);
                 self.pages = match pages {
                     Ok(pages) => pages.pages,
                     Err(_) => {
@@ -1727,6 +1729,25 @@ impl Store {
             }
         }
         cx.notify();
+    }
+
+    /// Takes the rows of Today as they were read last.
+    fn take_today(&mut self, rows: TodayRows, cx: &mut Context<Self>) {
+        let TodayRows {
+            day,
+            date,
+            time_zone,
+            items,
+            scheduled: _,
+        } = rows;
+        let times = (&self.day, &self.date, &self.time_zone) != (&day, &date, &time_zone);
+        if times || self.today != items {
+            self.today = items;
+            self.day = day;
+            self.date = date;
+            self.time_zone = time_zone;
+            cx.notify();
+        }
     }
 
     /// Asks the server to pick the AI named `adapter`. Does nothing while a pick is
@@ -1975,6 +1996,12 @@ impl Store {
     /// The workspace's day as `YYYY-MM-DD`. `None` until it has been read.
     pub fn date(&self) -> Option<&str> {
         self.date.as_deref()
+    }
+
+    /// The name of the workspace's time zone. `None` while it is not known, where this
+    /// computer's own is used.
+    pub fn time_zone(&self) -> Option<&str> {
+        self.time_zone.as_deref()
     }
 
     /// How the AI stands, as the server last said. `None` until the server has said.

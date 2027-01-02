@@ -194,6 +194,7 @@ pub(crate) async fn answer(
                 Ok(TodayRows {
                     day,
                     date,
+                    time_zone: Some(db.time_zone().to_string()),
                     items,
                     scheduled: 0,
                 })
