@@ -1,8 +1,8 @@
 use blank_theme::ActiveTheme;
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, ElementId, Hsla, IntoElement, Pixels, RenderOnce,
-    ScrollHandle, SharedString, Window, canvas, div, fill, linear_color_stop, linear_gradient,
-    point, prelude::*, px, size,
+    ScrollHandle, SharedString, TextRun, Window, canvas, div, fill, linear_color_stop,
+    linear_gradient, point, prelude::*, px, size,
 };
 
 use crate::TextStyles;
@@ -18,6 +18,10 @@ const SCOPE_LIFT: f32 = 1.42;
 
 /// Lifts 12 px text in a 16 px line onto the baseline of 13 px text in an 18 px line.
 const COUNT_LIFT: f32 = 0.63;
+
+/// A line of context that needs more room than this may be cut short. A shorter one shows whole
+/// or not at all, because half a figure says something wrong.
+const ASIDE_LEAST: f32 = 160.0;
 
 /// How wide the edge is at which processes that are cut off fade out.
 const FADE: f32 = 28.0;
@@ -135,16 +139,32 @@ impl RenderOnce for ViewHeader {
                     .child(title),
             )
             .when_some(aside, |this, aside| {
+                let wide = aside_width(&aside, window);
+                // Where the words don't fit beside the empty start of their line, they wrap
+                // onto a second line, which doesn't show.
                 this.child(
                     div()
+                        .flex()
+                        .flex_wrap()
+                        .flex_basis(wide)
+                        .flex_shrink(1000.0)
                         .min_w_0()
+                        .h(px(18.0 + SCOPE_LIFT))
+                        .overflow_hidden()
                         // 12 px from the title, where the rest of the header keeps 20.
                         .ml(px(-8.0))
-                        .pb(px(SCOPE_LIFT))
                         .text_body()
                         .text_color(colors.soft)
-                        .truncate()
-                        .child(aside),
+                        .child(div().flex_none().h_full())
+                        .child(
+                            div()
+                                .flex_grow(1.0)
+                                .flex_shrink(0.0)
+                                .flex_basis(wide.min(px(ASIDE_LEAST)))
+                                .min_w_0()
+                                .truncate()
+                                .child(aside),
+                        ),
                 )
             })
             .when(has_scopes || has_views, |this| {
@@ -191,6 +211,21 @@ impl RenderOnce for ViewHeader {
                 )
             })
     }
+}
+
+/// How wide the line of context is when all of it shows.
+fn aside_width(aside: &SharedString, window: &Window) -> Pixels {
+    let run = TextRun {
+        len: aside.len(),
+        font: window.text_style().font(),
+        color: Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let text = window.text_system();
+    let line = text.shape_line(aside.clone(), px(13.0), &[run], None);
+    line.width().ceil() + px(1.0)
 }
 
 /// A layer over the processes that lets those fade into the ground that are cut off.
