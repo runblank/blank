@@ -5,15 +5,25 @@ pub mod change_time;
 pub mod opened;
 pub mod parts;
 
-use blank_protocol::{ScheduledOf, ScheduledPart, ScheduledRows};
+use blank_protocol::{ScheduledOf, ScheduledPart, ScheduledRow, ScheduledRows, ScheduledState};
 use blank_theme::ActiveTheme;
-use blank_ui::TextStyles;
+use blank_ui::{Mark, MarkKind, RunningRing, TextStyles};
 use gpui::{
-    App, Context, Entity, IntoElement, Render, Subscription, Task, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, IntoElement, Render, ScrollHandle, Subscription, Task,
+    Window, div, prelude::*, px,
 };
 
-use crate::store::{Store, StoreEvent};
-use parts::{PAGE, PARTS, Parts};
+use crate::{
+    action_time::ActionClock,
+    room::Room,
+    side_list::{ListMotion, ROW_MARK, SideRow, first_draw, group_title, side_width},
+    store::{Store, StoreEvent},
+};
+use opened::{progress_line, progress_words, running_since};
+use parts::{Drawn, PAGE, PARTS, PartRows, Parts};
+
+/// How far above and below what is in sight rows are drawn too.
+const NEAR: f32 = 300.0;
 
 /// The page of the actions that run at a time of their own.
 pub struct ScheduledView {
@@ -25,6 +35,11 @@ pub struct ScheduledView {
     /// Whether something changed since the rows were read.
     stale: bool,
     reading: Option<Task<()>>,
+    /// The action that is opened.
+    opened: Option<i64>,
+    scroll: ScrollHandle,
+    motion: ListMotion<ScheduledPart>,
+    room: Room,
 }
 
 impl ScheduledView {
@@ -36,6 +51,10 @@ impl ScheduledView {
             found: false,
             stale: true,
             reading: None,
+            opened: None,
+            scroll: ScrollHandle::new(),
+            motion: ListMotion::default(),
+            room: Room::new(),
         }
     }
 
@@ -56,6 +75,7 @@ impl ScheduledView {
         self.found = false;
         self.stale = true;
         self.reading = None;
+        self.opened = None;
         cx.notify();
     }
 
@@ -93,11 +113,33 @@ impl ScheduledView {
 
     /// Takes the first rows of every part.
     fn take_firsts(&mut self, firsts: [ScheduledRows; 3], cx: &mut Context<Self>) {
-        self.found = true;
+        let anew = !std::mem::replace(&mut self.found, true);
         for (part, rows) in PARTS.into_iter().zip(firsts) {
-            self.parts.part_mut(part).take_first(rows);
+            let known = self.parts.part_mut(part);
+            if anew {
+                *known = PartRows::default();
+                known.add(rows);
+            } else {
+                known.take_first(rows);
+            }
+        }
+        if anew {
+            self.motion.start_anew();
         }
         cx.notify();
+    }
+
+    /// From where to where the list is in sight.
+    fn sight(&self) -> std::ops::Range<f32> {
+        let top = -f32::from(self.scroll.offset().y);
+        let height = f32::from(self.scroll.bounds().size.height);
+        // Before the first drawing its height is not known.
+        top..top + if height > 0.0 { height } else { 1000.0 }
+    }
+
+    fn zone(&self, cx: &App) -> Option<String> {
+        let store = self.store.as_ref()?;
+        store.read(cx).time_zone().map(str::to_string)
     }
 }
 
@@ -116,12 +158,134 @@ fn ask(
     store.scheduled_rows(asked, cx)
 }
 
+fn title(part: ScheduledPart) -> &'static str {
+    match part {
+        ScheduledPart::Running => "Running",
+        ScheduledPart::Scheduled => "Scheduled",
+        ScheduledPart::Completed => "Completed",
+    }
+}
+
+/// The quiet line of a row: how far it is, when it will happen, or how it ended.
+fn row_line(row: &ScheduledRow, clock: &ActionClock) -> String {
+    match row.state {
+        ScheduledState::Running => progress_words(row).unwrap_or_else(|| running_since(row, clock)),
+        ScheduledState::Scheduled => clock.in_list(row.at),
+        ScheduledState::Completed if row.late.is_some() => {
+            format!("{}, late", clock.in_list(row.at))
+        }
+        ScheduledState::Completed => clock.in_list(row.at),
+        ScheduledState::Failed => format!("Failed {}", clock.in_sentence(row.at)),
+    }
+}
+
+impl ScheduledView {
+    /// One row of the list. `ruled` says whether a line stands under it.
+    fn row(
+        &self,
+        row: &ScheduledRow,
+        ruled: bool,
+        clock: &ActionClock,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = row.id;
+        let mark = match row.state {
+            ScheduledState::Running => Some(RunningRing.into_any_element()),
+            ScheduledState::Failed => {
+                Some(Mark::new(MarkKind::Fail).size(ROW_MARK).into_any_element())
+            }
+            ScheduledState::Scheduled | ScheduledState::Completed => None,
+        };
+        let bar = progress_line(row, "row-bar");
+        let bar = bar.map(|bar| div().mt(px(6.0)).child(bar).into_any_element());
+        let drawn = SideRow {
+            id: ("scheduled-row", id.unsigned_abs()).into(),
+            name: row.name.clone().into(),
+            mark,
+            amount: None,
+            meta: row_line(row, clock).into(),
+            picked: self.opened == Some(id),
+            ruled,
+        };
+        let drawn = drawn
+            .draw(bar, cx)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.opened = Some(id);
+                cx.notify();
+            }));
+        self.motion.row(id, drawn, cx)
+    }
+
+    /// The title and the rows of one part, with the room of those that aren't drawn.
+    fn part(&self, drawn: &Drawn, clock: &ActionClock, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let room = |height: f32| div().flex_none().h(px(height)).into_any_element();
+        let rows = &self.parts.part(drawn.part).rows;
+        let heading = group_title(title(drawn.part), cx);
+        let mut children = vec![
+            self.motion
+                .title(drawn.part, drawn.part as u64, heading, cx),
+            room(drawn.before),
+        ];
+        for at in drawn.rows.clone() {
+            let picked = |at: usize| rows.get(at).is_some_and(|row| self.opened == Some(row.id));
+            let ruled = at + 1 < rows.len() && !picked(at) && !picked(at + 1);
+            children.push(self.row(&rows[at], ruled, clock, cx));
+        }
+        children.push(room(drawn.after));
+        children
+    }
+
+    fn side(&mut self, clock: &ActionClock, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let fresh = first_draw("scheduled-shown", window);
+        let sight = self.sight();
+        let in_sight = self.parts.row_at(sight.start)..=self.parts.row_at(sight.end);
+        let rows: Vec<_> = self
+            .parts
+            .rows()
+            .map(|(part, row)| (row.id, part))
+            .collect();
+        self.motion.take(&rows, self.opened, in_sight, fresh, cx);
+        let drawn = self.parts.drawn(sight.start - NEAR..sight.end + NEAR);
+        let children: Vec<AnyElement> = drawn
+            .iter()
+            .flat_map(|part| self.part(part, clock, cx))
+            .collect();
+        let list = div()
+            .id("scheduled-list")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .px(px(8.0))
+            .pb(px(8.0))
+            .children(children);
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(side_width(self.room.width(window))))
+            .min_h_0()
+            .border_r_1()
+            .border_color(colors.line)
+            .child(self.motion.frame(self.scroll.offset(), list))
+    }
+}
+
 impl Render for ScheduledView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.stale && self.reading.is_none() {
             self.read(cx);
         }
-        let page = div().relative().flex().flex_1().min_h_0().size_full();
+        let page = div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .size_full()
+            .child(self.room.probe(cx.entity().downgrade()));
         if !self.found {
             return page;
         }
@@ -142,6 +306,9 @@ impl Render for ScheduledView {
                     ),
             );
         }
-        page
+        let zone = self.zone(cx);
+        let clock = ActionClock::now(zone.as_deref());
+        let side = self.side(&clock, window, cx);
+        page.child(side)
     }
 }
