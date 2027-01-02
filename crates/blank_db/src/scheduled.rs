@@ -581,6 +581,7 @@ impl Database {
             let found = "($2 = '' OR strpos(lower(p.card->>'name'), lower($2)) > 0)";
             let beyond = if order.is_empty() { ">" } else { "<" };
             let (at, id) = after.unzip();
+            let most = i64::from(limit.min(MOST_ROWS));
             let read: Vec<ActionDbRow> = sqlx::query_as(AssertSqlSafe(format!(
                 "SELECT {} FROM blank_core.proposals p \
                   WHERE p.person = $1 AND {rows} AND {found} \
@@ -592,10 +593,17 @@ impl Database {
             .bind(find.trim())
             .bind(at.map(|at| at as f64))
             .bind(id)
-            .bind(i64::from(limit.min(MOST_ROWS)))
+            .bind(most)
             .fetch_all(db.core())
             .await
             .context("read the actions with a time")?;
+            let read: anyhow::Result<Vec<ActionRow>> = read.into_iter().map(row_of).collect();
+            let read = read?;
+            if at.is_none() && read.len() < most as usize {
+                // These are all of them.
+                let count = read.len() as u64;
+                return Ok((read, count));
+            }
             let count: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
                 "SELECT count(*) FROM blank_core.proposals p \
                   WHERE p.person = $1 AND {rows} AND {found}"
@@ -605,8 +613,7 @@ impl Database {
             .fetch_one(db.core())
             .await
             .context("count the actions with a time")?;
-            let read: anyhow::Result<Vec<ActionRow>> = read.into_iter().map(row_of).collect();
-            Ok((read?, count.unsigned_abs()))
+            Ok((read, count.unsigned_abs()))
         })
     }
 
