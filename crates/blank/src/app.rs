@@ -408,7 +408,7 @@ pub struct BlankWindow {
     screen_duration: Duration,
     screen_skip: bool,
     /// The width of the window when it was last drawn.
-    viewport_width: f32,
+    place_width: f32,
     /// The room this window itself has on screen.
     room: Room,
     /// Whether this window lives inside another window's pane as a preview.
@@ -624,7 +624,7 @@ impl BlankWindow {
             screen_distance: 0.0,
             screen_duration: QUICK,
             screen_skip: true,
-            viewport_width: DEFAULT_WINDOW_WIDTH,
+            place_width: DEFAULT_WINDOW_WIDTH,
             room: Room::new(),
             preview: false,
             pane_leave: Leave::new().distance(16.0).appear(24.0, OPEN),
@@ -4239,7 +4239,7 @@ impl BlankWindow {
     fn skip_hidden_pane(&mut self) {
         if self.sheets.last().is_some_and(|open| open.from_list)
             && matches!(self.current_place(), Place::List(_))
-            && self.viewport_width >= 1000.0
+            && self.place_width >= 1000.0
         {
             self.pane_leave.skip_next_appear();
         }
@@ -4774,7 +4774,7 @@ impl BlankWindow {
             || self.moving.is_some()
             || self.mail.is_open()
             || self.whatsapp.is_open()
-            || self.sheet_takes_whole_view(window)
+            || self.sheet_takes_whole_view()
         {
             return;
         }
@@ -4911,7 +4911,7 @@ impl BlankWindow {
         };
         self.sheets.pop();
         let wide_list =
-            matches!(self.current_place(), Place::List(_)) && self.viewport_width >= 1000.0;
+            matches!(self.current_place(), Place::List(_)) && self.place_width >= 1000.0;
         let pane_closed = from_list && wide_list;
         if pane_closed {
             self.pane_leave.close(cx);
@@ -5152,7 +5152,7 @@ impl BlankWindow {
         let list_shows = matches!(self.current_place(), Place::List(_))
             && !self.settings.is_open()
             && !self.whatsapp.is_open()
-            && !self.sheet_takes_whole_view(window);
+            && !self.sheet_takes_whole_view();
         if list_shows && self.list.update(cx, |list, cx| list.dismiss(cx)) {
             return;
         }
@@ -5259,75 +5259,75 @@ impl BlankWindow {
 
     /// Whether an open sheet takes the whole view, leaving no list beside it for the
     /// keyboard to move in. A record open in a pane beside a wide list does not.
-    fn sheet_takes_whole_view(&self, window: &Window) -> bool {
+    fn sheet_takes_whole_view(&self) -> bool {
         self.sheets.last().is_some_and(|open| {
             !(open.from_list
                 && matches!(self.current_place(), Place::List(_))
-                && self.room.width(window) >= 1000.0)
+                && self.place_width >= 1000.0)
         })
     }
 
-    fn move_down(&mut self, _: &MoveDown, window: &mut Window, cx: &mut Context<Self>) {
+    fn move_down(&mut self, _: &MoveDown, _window: &mut Window, cx: &mut Context<Self>) {
         if self.bar.read(cx).reply_scrolls() {
             self.bar
                 .update(cx, |bar, cx| bar.scroll_reply_line(true, cx));
             return;
         }
-        self.move_cursor(1, window, cx);
+        self.move_cursor(1, cx);
     }
 
-    fn move_up(&mut self, _: &MoveUp, window: &mut Window, cx: &mut Context<Self>) {
+    fn move_up(&mut self, _: &MoveUp, _window: &mut Window, cx: &mut Context<Self>) {
         if self.bar.read(cx).reply_scrolls() {
             self.bar
                 .update(cx, |bar, cx| bar.scroll_reply_line(false, cx));
             return;
         }
-        self.move_cursor(-1, window, cx);
+        self.move_cursor(-1, cx);
     }
 
-    fn move_page_down(&mut self, _: &MovePageDown, window: &mut Window, cx: &mut Context<Self>) {
+    fn move_page_down(&mut self, _: &MovePageDown, _window: &mut Window, cx: &mut Context<Self>) {
         if self.bar.read(cx).reply_scrolls() {
             self.bar
                 .update(cx, |bar, cx| bar.scroll_reply_page(true, cx));
             return;
         }
-        self.move_cursor_page(true, window, cx);
+        self.move_cursor_page(true, cx);
     }
 
-    fn move_page_up(&mut self, _: &MovePageUp, window: &mut Window, cx: &mut Context<Self>) {
+    fn move_page_up(&mut self, _: &MovePageUp, _window: &mut Window, cx: &mut Context<Self>) {
         if self.bar.read(cx).reply_scrolls() {
             self.bar
                 .update(cx, |bar, cx| bar.scroll_reply_page(false, cx));
             return;
         }
-        self.move_cursor_page(false, window, cx);
+        self.move_cursor_page(false, cx);
     }
 
-    fn move_to_first(&mut self, _: &MoveToFirst, window: &mut Window, cx: &mut Context<Self>) {
+    fn move_to_first(&mut self, _: &MoveToFirst, _window: &mut Window, cx: &mut Context<Self>) {
         if self.bar.read(cx).reply_scrolls() {
             self.bar
                 .update(cx, |bar, cx| bar.scroll_reply_to_end(false, cx));
             return;
         }
-        self.move_cursor_to_end(false, window, cx);
+        self.move_cursor_to_end(false, cx);
     }
 
-    fn move_to_last(&mut self, _: &MoveToLast, window: &mut Window, cx: &mut Context<Self>) {
+    fn move_to_last(&mut self, _: &MoveToLast, _window: &mut Window, cx: &mut Context<Self>) {
         if self.bar.read(cx).reply_scrolls() {
             self.bar
                 .update(cx, |bar, cx| bar.scroll_reply_to_end(true, cx));
             return;
         }
-        self.move_cursor_to_end(true, window, cx);
+        self.move_cursor_to_end(true, cx);
     }
 
     /// Moves the keyboard's row in the view that is showing. A sheet that takes the whole
     /// view and Settings have none.
-    fn move_cursor(&mut self, by: isize, window: &Window, cx: &mut Context<Self>) {
+    fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
         if self.key_goes_to_whatsapp(cx) {
             return;
         }
-        if self.sheet_takes_whole_view(window)
+        if self.sheet_takes_whole_view()
             || self.settings.is_open()
             || self.moving.is_some()
             || self.mail.is_open()
@@ -5346,11 +5346,11 @@ impl BlankWindow {
 
     /// Moves the keyboard's row a screenful in the view that is showing. A sheet that takes
     /// the whole view and Settings have none.
-    fn move_cursor_page(&mut self, down: bool, window: &Window, cx: &mut Context<Self>) {
+    fn move_cursor_page(&mut self, down: bool, cx: &mut Context<Self>) {
         if self.key_goes_to_whatsapp(cx) {
             return;
         }
-        if self.sheet_takes_whole_view(window)
+        if self.sheet_takes_whole_view()
             || self.settings.is_open()
             || self.moving.is_some()
             || self.mail.is_open()
@@ -5373,11 +5373,11 @@ impl BlankWindow {
 
     /// Puts the keyboard on the first or the last row of the view that is showing. A sheet
     /// that takes the whole view and Settings have none.
-    fn move_cursor_to_end(&mut self, last: bool, window: &Window, cx: &mut Context<Self>) {
+    fn move_cursor_to_end(&mut self, last: bool, cx: &mut Context<Self>) {
         if self.key_goes_to_whatsapp(cx) {
             return;
         }
-        if self.sheet_takes_whole_view(window)
+        if self.sheet_takes_whole_view()
             || self.settings.is_open()
             || self.moving.is_some()
             || self.mail.is_open()
@@ -5409,7 +5409,7 @@ impl BlankWindow {
         if self.key_goes_to_whatsapp(cx) {
             return;
         }
-        if self.sheet_takes_whole_view(window)
+        if self.sheet_takes_whole_view()
             || self.settings.is_open()
             || self.moving.is_some()
             || self.mail.is_open()
@@ -5852,7 +5852,7 @@ impl Focusable for BlankWindow {
 impl Render for BlankWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
-        self.viewport_width = self.room.width(window);
+        self.place_width = self.room.width(window);
         if self.refocus_window {
             self.refocus_window = false;
             self.focus_handle.focus(window, cx);
@@ -5870,10 +5870,6 @@ impl Render for BlankWindow {
                 .into_any_element();
         }
         let place = self.current_place();
-        let active_list = match &place {
-            Place::Today | Place::Scheduled | Place::Page(_) => None,
-            Place::List(id) => self.workspace.lists.iter().find(|list| &list.id == id),
-        };
         let active_page = matches!(&place, Place::Page(_));
         let title = self.place_title();
         let cloud_opening = self.cloud_opening(cx);
@@ -5906,6 +5902,10 @@ impl Render for BlankWindow {
             *self.bar_bounds.borrow_mut() = None;
         }
 
+        let active_list = match &place {
+            Place::Today | Place::Scheduled | Place::Page(_) => None,
+            Place::List(id) => self.workspace.lists.iter().find(|list| &list.id == id),
+        };
         let chosen_scope = self.current_scope();
         let mut header = ViewHeader::new(title);
         // A list split into two or more processes offers them beside its title, unless
@@ -5994,7 +5994,7 @@ impl Render for BlankWindow {
         let file = self.file.as_ref().map(|open| open.view.clone());
         let file_open = file.is_some();
         let pane_sheet = match (&place, self.sheets.last()) {
-            (Place::List(_), Some(open)) if open.from_list && self.viewport_width >= 1000.0 => {
+            (Place::List(_), Some(open)) if open.from_list && self.place_width >= 1000.0 => {
                 Some(open.view.clone())
             }
             _ => None,
@@ -6083,7 +6083,7 @@ impl Render for BlankWindow {
         let pane_show = pane_open_now
             || (self.pane_leaving
                 && matches!(&place, Place::List(_))
-                && self.viewport_width >= 1000.0);
+                && self.place_width >= 1000.0);
         let pane_skip_content = self.pane_opening || !pane_open_now;
         let pane_drawn = if pane_show {
             self.pane_leave
