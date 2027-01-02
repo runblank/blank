@@ -103,7 +103,10 @@ pub struct ScheduledView {
 
 impl ScheduledView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let find = cx.new(|cx| FindField::new("Search", window, cx).without_cross());
+        let find = cx.new(|cx| {
+            let find = FindField::new("Search", window, cx);
+            find.without_cross().with_tab_stop(cx)
+        });
         let find_events = cx.subscribe(&find, |this, _, event, cx| match event {
             FindEvent::Changed => this.read_again(cx),
             FindEvent::Key(FindKey::Down) => this.move_cursor(1, cx),

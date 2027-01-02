@@ -94,6 +94,12 @@ impl FindField {
         self
     }
 
+    /// Lets Tab reach the field.
+    pub fn with_tab_stop(self, cx: &mut Context<Self>) -> Self {
+        self.input.update(cx, |input, _| input.set_tab_stop());
+        self
+    }
+
     /// Changes the width, such as to 204 while a side panel is open.
     pub fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
         if self.width != Some(width) {
