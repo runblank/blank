@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 /// The workspace's pages, lowest `order` first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pages {
-    /// Every page the workspace has, in tab order.
+    /// Every page the workspace has, lowest `order` first.
     #[serde(default)]
     pub pages: Vec<PageSummary>,
 }
