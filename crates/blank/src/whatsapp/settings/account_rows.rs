@@ -1,5 +1,5 @@
 //! What belongs to all numbers, in Settings: the account at Meta, payments, the details of the
-//! business and offers.
+//! business, offers and AI replies, which are coming soon.
 
 use blank_protocol::{
     Nothing,
@@ -7,6 +7,7 @@ use blank_protocol::{
     whatsapp::{BusinessDetails, Offers, Part, PaymentAccounts, Problem, WhatsAppNews},
 };
 use blank_theme::ActiveTheme;
+use blank_ui::sizes::CONTROL_HEIGHT;
 use gpui::{Context, Div, FontWeight, Render, SharedString, Window, div, prelude::*, px};
 
 use super::setting_row;
@@ -118,6 +119,28 @@ impl AccountRows {
             .child(named)
             .child(div().flex_none().min_w(px(64.0)).child(button))
     }
+
+    /// One row whose place at the right says that there is nothing to open yet.
+    fn coming_soon(&self, name: &'static str, words: &'static str, cx: &Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let named = div().flex_1().min_w_0().child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(colors.ink)
+                .child(name),
+        );
+        let soon = div()
+            .flex()
+            .w_full()
+            .items_center()
+            .justify_end()
+            .h(px(CONTROL_HEIGHT))
+            .text_color(colors.soft)
+            .child(words);
+        setting_row(12.0, cx)
+            .child(named)
+            .child(div().flex_none().min_w(px(64.0)).child(soon))
+    }
 }
 
 /// Where payments go, in a few words.
@@ -159,5 +182,6 @@ impl Render for AccountRows {
                 cx,
             ))
             .child(self.row("Offers", no_terms, "Open", Place::Offers, cx))
+            .child(self.coming_soon("AI replies", "Coming soon", cx))
     }
 }
