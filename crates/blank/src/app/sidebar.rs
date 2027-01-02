@@ -1,17 +1,25 @@
 //! The sidebar of a window: what stands in it, and what a press there does.
 
 use blank_core::Place;
+use blank_theme::ActiveTheme;
 use blank_ui::{
     Sidebar, SidebarContent, SidebarEvent, SidebarGroup, SidebarNote, SidebarRow, icons,
-    motion::{OPEN, QUICK, Side},
+    motion::{Fade, OPEN, QUICK, Side},
+    sizes::{SIDEBAR_IN_PANE_WIDTH, SIDEBAR_WIDTH, TOP_BAR_HEIGHT},
 };
-use gpui::{AnyElement, App, Context, Entity, SharedString, Subscription, prelude::*};
+use gpui::{
+    AnyElement, App, BoxShadow, Context, Entity, SharedString, Subscription, Window, div,
+    prelude::*, px,
+};
 
 use super::{BlankWindow, grouped};
 use crate::{cloud::CloudNotice, plan::CloudPlan, settings::SettingsPart, update::UpdatePhase};
 
 const TODAY: &str = "today";
 const SCHEDULED: &str = "scheduled";
+/// Under this width of the window the sidebar is hidden by itself.
+const SMALL_WINDOW: f32 = 800.0;
+
 /// What the sidebar names the row of Email.
 pub const EMAIL: &str = "email";
 const WHATSAPP: &str = "whatsapp";
@@ -81,7 +89,22 @@ impl Notice {
 /// The sidebar as one window has it.
 pub(super) struct WindowSidebar {
     pub(super) view: Entity<Sidebar>,
+    /// Whether the person hid it.
+    hidden: bool,
+    /// Whether the window is too small for it. It opens over the place then.
+    small: bool,
+    over: bool,
+    /// How far it stands beside the place, and how far it is over it, from 0 to 1.
+    shares: [Fade; 2],
     _events: Subscription,
+}
+
+/// The sidebar as it is drawn: beside the place, as the strip over the place, or over all.
+#[derive(Default)]
+pub(super) struct SidebarParts {
+    pub(super) beside: Option<AnyElement>,
+    pub(super) strip: Option<AnyElement>,
+    pub(super) over: Option<AnyElement>,
 }
 
 impl WindowSidebar {
@@ -95,6 +118,10 @@ impl WindowSidebar {
         });
         Self {
             view,
+            hidden: false,
+            small: false,
+            over: false,
+            shares: [Fade::new(1.0), Fade::new(0.0)].map(|share| share.duration(OPEN)),
             _events: events,
         }
     }
@@ -103,19 +130,43 @@ impl WindowSidebar {
 impl BlankWindow {
     fn sidebar_event(&mut self, event: &SidebarEvent, cx: &mut Context<Self>) {
         match event {
-            SidebarEvent::Opened(key) => match key.as_ref() {
-                EMAIL => self.open_mail(cx),
-                WHATSAPP => self.open_whatsapp(cx),
-                SETTINGS => self.open_settings(cx),
-                key => {
-                    if let Some(place) = place_of(key) {
-                        self.go_to_row(place, cx);
+            SidebarEvent::Opened(key) => {
+                self.sidebar.over = false;
+                match key.as_ref() {
+                    EMAIL => self.open_mail(cx),
+                    WHATSAPP => self.open_whatsapp(cx),
+                    SETTINGS => self.open_settings(cx),
+                    key => {
+                        if let Some(place) = place_of(key) {
+                            self.go_to_row(place, cx);
+                        }
                     }
                 }
-            },
-            SidebarEvent::NotePressed => self.notice_pressed(cx),
-            SidebarEvent::Hidden | SidebarEvent::Shown | SidebarEvent::Folded(_) => {}
+            }
+            SidebarEvent::NotePressed => {
+                self.sidebar.over = false;
+                self.notice_pressed(cx);
+            }
+            SidebarEvent::Hidden | SidebarEvent::Shown => {
+                let shown = *event == SidebarEvent::Shown;
+                if self.sidebar.small {
+                    self.sidebar.over = shown;
+                } else {
+                    self.sidebar.hidden = !shown;
+                }
+            }
+            SidebarEvent::Folded(_) => {}
         }
+        cx.notify();
+    }
+
+    /// Closes the sidebar that lies over the place. Returns whether it did.
+    pub(super) fn dismiss_sidebar(&mut self, cx: &mut Context<Self>) -> bool {
+        let was_over = std::mem::take(&mut self.sidebar.over);
+        if was_over {
+            cx.notify();
+        }
+        was_over
     }
 
     /// The one thing the window has to say: the most important, when there are several.
@@ -268,11 +319,107 @@ impl BlankWindow {
         }
     }
 
-    /// The sidebar with what there is to show now.
-    pub(super) fn draw_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The name of what is open, for the strip.
+    fn lit_name(&self, cx: &App) -> SharedString {
+        match self.lit_row(cx).as_ref() {
+            EMAIL => "Email".into(),
+            WHATSAPP => "WhatsApp".into(),
+            SETTINGS => "Settings".into(),
+            _ => self.place_title().into(),
+        }
+    }
+
+    /// The sidebar with what there is to show now. It also finds out how wide the place is.
+    pub(super) fn draw_sidebar(
+        &mut self,
+        still: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> SidebarParts {
         let content = self.sidebar_content(cx);
         let view = self.sidebar.view.clone();
         view.update(cx, |view, cx| view.show(content, cx));
-        view.into_any_element()
+        let width = self.room.width(window);
+        if self.preview {
+            self.place_width = width - SIDEBAR_IN_PANE_WIDTH;
+            return SidebarParts {
+                beside: Some(view.into_any_element()),
+                ..SidebarParts::default()
+            };
+        }
+        // The tour speaks of rows, so they have to be there.
+        let tour = self.tour.as_ref();
+        let needed = tour.is_some_and(|tour| tour.read(cx).speaks_of_a_row());
+        let sidebar = &mut self.sidebar;
+        sidebar.small = width < SMALL_WINDOW;
+        sidebar.over &= sidebar.small;
+        let beside = !sidebar.small && (needed || !sidebar.hidden);
+        let over = sidebar.small && (needed || sidebar.over);
+        self.place_width = if beside { width - SIDEBAR_WIDTH } else { width };
+
+        let now = cx.background_executor().now();
+        let still = still || cx.reduce_motion();
+        let small = sidebar.small;
+        let mut moving = false;
+        let mut share = |which: usize, wanted: bool, still: bool| {
+            let share = &mut sidebar.shares[which];
+            moving |= share.set(if wanted { 1.0 } else { 0.0 }, now, still);
+            share.value(now)
+        };
+        let beside = share(0, beside, still);
+        let over = share(1, over, still || !small);
+        if moving {
+            window.request_animation_frame();
+        }
+        let strip = (beside < 1.0).then(|| {
+            let name = self.lit_name(cx);
+            let strip = view.update(cx, |view, cx| view.strip(name, over > 0.0, cx));
+            let high = px(TOP_BAR_HEIGHT * (1.0 - beside));
+            let strip = div().absolute().bottom_0().left_0().right_0().child(strip);
+            let room = div().relative().flex_none().h(high).overflow_hidden();
+            room.child(strip).into_any_element()
+        });
+        let beside = (beside > 0.0 && over <= 0.0).then(|| {
+            let sidebar = div().absolute().top_0().bottom_0().right_0();
+            let room = div().relative().flex_none().h_full().overflow_hidden();
+            let room = room.w(px(SIDEBAR_WIDTH * beside));
+            room.child(sidebar.child(view.clone())).into_any_element()
+        });
+        let over = (over > 0.0).then(|| self.sidebar_over(over, cx));
+        SidebarParts {
+            beside,
+            strip,
+            over,
+        }
+    }
+
+    /// The sidebar over the place of a small window, as far as it is open.
+    fn sidebar_over(&self, share: f32, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors;
+        let veil = div().absolute().size_full().bg(colors.veil).opacity(share);
+        let sidebar = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(SIDEBAR_WIDTH * (share - 1.0)))
+            .occlude()
+            .shadow(vec![
+                BoxShadow::new(px(0.0), px(0.0), colors.shade).blur_radius(px(26.0)),
+            ])
+            .child(self.sidebar.view.clone());
+        div()
+            .id("sidebar-over")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .overflow_hidden()
+            .occlude()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.dismiss_sidebar(cx);
+            }))
+            .child(veil)
+            .child(sidebar)
+            .into_any_element()
     }
 }

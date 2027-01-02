@@ -420,7 +420,7 @@ impl Sidebar {
                     .justify_end()
                     .h(px(TOP_BAR_HEIGHT))
                     .pr(px(SIDE))
-                    .child(self.toggle("Hide sidebar", || SidebarEvent::Hidden, cx)),
+                    .child(self.toggle(Some("Hide sidebar"), || SidebarEvent::Hidden, cx)),
             )
             .child(
                 brand(colors)
@@ -434,7 +434,7 @@ impl Sidebar {
     /// The button that hides the sidebar, or shows it again.
     fn toggle(
         &self,
-        words: &'static str,
+        tooltip: Option<&'static str>,
         event: fn() -> SidebarEvent,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -446,7 +446,10 @@ impl Sidebar {
             .flex_none()
             .m(px(-RING))
             .rounded(px(CORNER_CONTROL + RING))
-            .with_tooltip(words)
+            .map(|this| match tooltip {
+                Some(words) => this.with_tooltip(words),
+                None => this,
+            })
             .occlude()
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(event())))
             .child(button)

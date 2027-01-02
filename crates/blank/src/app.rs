@@ -5129,7 +5129,7 @@ impl BlankWindow {
             return;
         }
         // Escape leaves what lies over the work before it stops the work.
-        if self.dismiss_in_whatsapp(cx) || self.dismiss_on_sheet(cx) {
+        if self.dismiss_sidebar(cx) || self.dismiss_in_whatsapp(cx) || self.dismiss_on_sheet(cx) {
             return;
         }
         if self.mail.is_open() && !self.settings.is_open() && !self.upgrade.is_open() {
@@ -5890,13 +5890,17 @@ impl Render for BlankWindow {
         // stands at the top.
         let only_logo = moving_open || opening && !first_run_showing && !self.preview;
         let has_sidebar = !only_logo && !first_run_showing;
-        if self.sidebar_snap || !has_sidebar {
+        let still = std::mem::replace(&mut self.sidebar_snap, !has_sidebar);
+        if still {
             self.sidebar
                 .view
                 .update(cx, |sidebar, _| sidebar.stand_still());
         }
-        self.sidebar_snap = !has_sidebar;
-        let sidebar = has_sidebar.then(|| self.draw_sidebar(cx));
+        let sidebar = if has_sidebar {
+            self.draw_sidebar(still, window, cx)
+        } else {
+            sidebar::SidebarParts::default()
+        };
         let ai_allowed = self.ai_allowed(cx);
         if first_run_step.is_some() || !ai_allowed {
             *self.bar_bounds.borrow_mut() = None;
@@ -6296,6 +6300,7 @@ impl Render for BlankWindow {
             .min_w_0()
             .h_full()
             .when(only_logo, |this| this.child(logo_strip(cx)))
+            .children(sidebar.strip)
             .child(
                 div()
                     .relative()
@@ -6438,9 +6443,10 @@ impl Render for BlankWindow {
                 .flex()
                 .size_full()
                 .min_h_0()
-                .children(sidebar)
+                .children(sidebar.beside)
                 .child(column),
         );
+        root = root.children(sidebar.over);
         if let Some(dialog) = self.whatsapp_dialog(window, cx) {
             root = root.child(dialog);
         }

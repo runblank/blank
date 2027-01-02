@@ -102,6 +102,8 @@ pub struct ThemeColors {
     pub shade: Hsla,
     /// The dimming over the window while the tour shows.
     pub scrim: Hsla,
+    /// What lies over the place of a small window while the sidebar is open there.
+    pub veil: Hsla,
     /// What lies over the window while a WhatsApp dialog is open.
     pub dimmed: Hsla,
     /// Quiet text: labels, column names, second lines.
@@ -223,6 +225,7 @@ impl ThemeColors {
             edge_over: rgb(0x70757c).into(),
             shade: rgba(0x0000006b).into(),
             scrim: rgba(0x00000073).into(),
+            veil: rgba(0x00000059).into(),
             dimmed: rgba(0x060a0e8c).into(),
             soft: rgb(0xa0a6ae).into(),
             soft_on: rgb(0xaab0b8).into(),
@@ -304,6 +307,7 @@ impl ThemeColors {
             edge_over: rgb(0x929ba6).into(),
             shade: rgba(0x1e2a3a1f).into(),
             scrim: rgba(0x1e2a3a4d).into(),
+            veil: rgba(0x141c2629).into(),
             dimmed: rgba(0x121a2447).into(),
             soft: rgb(0x5c6674).into(),
             soft_on: rgb(0x55606d).into(),
@@ -403,6 +407,7 @@ impl ThemeColors {
             edge_over,
             shade,
             scrim,
+            veil,
             dimmed,
             soft,
             soft_on,

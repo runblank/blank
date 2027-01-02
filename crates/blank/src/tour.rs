@@ -217,6 +217,12 @@ impl Tour {
         }
     }
 
+    /// Whether the card that shows speaks of a row of the sidebar.
+    pub fn speaks_of_a_row(&self) -> bool {
+        let card = self.cards.get(self.at);
+        card.is_some_and(|card| matches!(card.spot, Spot::Row(_)))
+    }
+
     /// Moves to the next card, or ends the tour after the last one.
     fn next(&mut self, cx: &mut Context<Self>) {
         if self.at + 1 < self.cards.len() {

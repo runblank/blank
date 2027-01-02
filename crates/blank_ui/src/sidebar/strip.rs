@@ -42,13 +42,14 @@ pub fn logo_strip(cx: &App) -> Div {
 
 impl Sidebar {
     /// The strip that stands there while the sidebar is hidden, with the name of the open
-    /// place.
-    pub fn strip(&self, name: SharedString, cx: &mut Context<Self>) -> AnyElement {
+    /// place. It may be `covered` by the sidebar itself.
+    pub fn strip(&self, name: SharedString, covered: bool, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
+        let tooltip = (!covered).then_some("Show sidebar");
         strip(colors)
             .key_context("Sidebar")
             .pl(px(BUTTON_AT))
-            .child(self.toggle("Show sidebar", || SidebarEvent::Shown, cx))
+            .child(self.toggle(tooltip, || SidebarEvent::Shown, cx))
             .child(
                 div()
                     .flex_1()
