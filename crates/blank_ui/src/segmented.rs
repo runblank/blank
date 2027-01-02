@@ -21,8 +21,6 @@ struct GroundState {
     x: GlideValue,
     width: GlideValue,
     chosen: Option<usize>,
-    viewport_width: f32,
-    viewport_height: f32,
 }
 
 /// Paints the chosen ground behind the words, moving it from the last choice to the
@@ -78,9 +76,6 @@ impl<E: IntoElement + 'static> Element for ChoiceGround<E> {
         let _ = child.prepaint(window, cx);
         let now = cx.background_executor().now();
         let reduce = cx.reduce_motion();
-        let viewport = window.viewport_size();
-        let viewport_width = viewport.width.as_f32();
-        let viewport_height = viewport.height.as_f32();
         let geometry = self.geometry.borrow();
         let target = self
             .chosen
@@ -91,15 +86,11 @@ impl<E: IntoElement + 'static> Element for ChoiceGround<E> {
                 x: GlideValue::new(0.0),
                 width: GlideValue::new(0.0),
                 chosen: None,
-                viewport_width,
-                viewport_height,
             });
-            let resized =
-                state.viewport_width != viewport_width || state.viewport_height != viewport_height;
-            state.viewport_width = viewport_width;
-            state.viewport_height = viewport_height;
             let changed = state.chosen != self.chosen;
-            let snap = fresh || resized || reduce || (changed && self.snap_change);
+            // At rest the ground stays under its word, wherever the row moves.
+            let resting = !changed && !state.x.moving() && !state.width.moving();
+            let snap = fresh || reduce || resting || (changed && self.snap_change);
             let mut moving = false;
             let marker = match target {
                 Some(place) => {
