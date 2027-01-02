@@ -1,14 +1,16 @@
 //! The sidebar at the left of a window: the places with what waits there, the lists and pages
 //! under their groups, and Settings. What it shows is given to it, and it says what is pressed.
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::f32::consts::FRAC_PI_2;
+use std::rc::Rc;
 
 use blank_theme::{ActiveTheme, ThemeColors};
 use gpui::{
-    AnyElement, App, Context, Div, ElementId, EventEmitter, FontWeight, IntoElement, KeyBinding,
-    MouseButton, NoAction, Render, ScrollHandle, SharedString, Stateful, Transformation, Window,
-    WindowControlArea, div, point, prelude::*, px, radians, svg,
+    AnyElement, App, Bounds, Context, Div, ElementId, EventEmitter, FontWeight, IntoElement,
+    KeyBinding, MouseButton, NoAction, Pixels, Render, ScrollHandle, SharedString, Stateful,
+    Transformation, Window, WindowControlArea, canvas, div, point, prelude::*, px, radians, svg,
 };
 
 use crate::charts::{BODY, ChartText, META, text_width};
@@ -277,6 +279,10 @@ pub struct Sidebar {
     still: bool,
     /// The open place that was brought in sight last.
     in_sight: Option<SharedString>,
+    /// The row that is to come in sight the next time.
+    revealed: Option<SharedString>,
+    /// Where the rows were drawn last.
+    drawn: Rc<RefCell<HashMap<SharedString, Bounds<Pixels>>>>,
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -318,22 +324,47 @@ impl Sidebar {
         self.still = true;
     }
 
-    /// Scrolls to the open place once after it was opened, when it is out of sight.
-    fn bring_in_sight(&mut self, open: &Option<(SharedString, f32)>, window: &Window) {
-        let Some((key, y)) = open else {
+    /// Where the row with this key was drawn last.
+    pub fn row_bounds(&self, key: &str) -> Option<Bounds<Pixels>> {
+        self.drawn.borrow().get(key).copied()
+    }
+
+    /// Brings the row with this key in sight. Its group opens when it is folded.
+    pub fn reveal(&mut self, key: &SharedString, cx: &mut Context<Self>) {
+        let has = |group: &&SidebarGroup| group.rows.iter().any(|row| &row.key == key);
+        let group = self.content.groups.iter().find(has);
+        let name = group.and_then(|group| group.name.clone());
+        if let Some(name) = name.filter(|name| self.folded.contains(name)) {
+            self.fold(&name, cx);
+        }
+        self.revealed = Some(key.clone());
+        cx.notify();
+    }
+
+    /// Scrolls to the row that is to come in sight, and to the open place once after it was
+    /// opened. `rows` says how far down each row stands.
+    fn bring_in_sight(&mut self, rows: &[(SharedString, f32)], window: &Window) {
+        let open = self.content.open.as_ref();
+        let at = |key: &SharedString| rows.iter().find(|row| &row.0 == key);
+        let open = open.and_then(at);
+        if open.is_none() {
             self.in_sight = None;
+        }
+        let opened = open.filter(|(key, _)| self.in_sight.as_ref() != Some(key));
+        let Some((key, y)) = self.revealed.as_ref().and_then(at).or(opened) else {
+            self.revealed = None;
             return;
         };
-        if self.in_sight.as_ref() == Some(key) {
-            return;
-        }
         let high = self.scroll.bounds().size.height.as_f32();
         if high <= 0.0 {
             // Nothing was drawn yet that says how much room there is.
             window.request_animation_frame();
             return;
         }
-        self.in_sight = Some(key.clone());
+        if opened.is_some_and(|(open, _)| open == key) {
+            self.in_sight = Some(key.clone());
+        }
+        self.revealed = None;
         let top = -self.scroll.offset().y.as_f32();
         if *y < top || y + ROW > top + high {
             let top = (y - high / 2.0).clamp(0.0, self.scroll.max_offset().y.as_f32());
@@ -479,7 +510,21 @@ impl Sidebar {
                     count.text_color(soft)
                 })
             })
+            .when(self.ground == Ground::Window, |this| {
+                this.child(self.record(row.key.clone()))
+            })
             .into_any_element()
+    }
+
+    /// Notes down where the row it lies in was drawn.
+    fn record(&self, key: SharedString) -> impl IntoElement {
+        let drawn = self.drawn.clone();
+        let note = move |bounds, _: &mut Window, _: &mut App| {
+            drawn.borrow_mut().insert(key, bounds);
+        };
+        let at = px(-RING);
+        let canvas = canvas(note, |_, _, _, _| {}).absolute();
+        canvas.top(at).left(at).right(at).bottom(at)
     }
 
     /// A group's name. A press on it folds the group or opens it.
@@ -536,15 +581,15 @@ impl Sidebar {
         placed.child(name).into_any_element()
     }
 
-    /// The groups with their rows, and how far down the open place stands. It stays in sight
-    /// in a group that is folded.
+    /// The groups with their rows, and how far down each row stands. The open place stays in
+    /// sight in a group that is folded.
     fn groups(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> (Vec<AnyElement>, Option<(SharedString, f32)>) {
+    ) -> (Vec<AnyElement>, Vec<(SharedString, f32)>) {
         let mut shown = Vec::new();
-        let mut open_at = None;
+        let mut rows = Vec::new();
         let mut y = 0.0;
         for (index, group) in self.content.groups.iter().enumerate() {
             let share = self.share(group.name.as_ref(), window, cx);
@@ -563,9 +608,7 @@ impl Sidebar {
                 if share <= 0.0 {
                     continue;
                 }
-                if self.is_open(row) {
-                    open_at = Some((row.key.clone(), y));
-                }
+                rows.push((row.key.clone(), y));
                 y += ROW * share;
                 let drawn = div()
                     .flex_none()
@@ -578,7 +621,7 @@ impl Sidebar {
                 });
             }
         }
-        (shown, open_at)
+        (shown, rows)
     }
 }
 
@@ -590,8 +633,10 @@ impl Render for Sidebar {
         let in_places = places.iter().position(|row| self.is_open(row));
         let in_places = in_places.map(|index| (places[index].key.clone(), ROW * index as f32));
         let places: Vec<AnyElement> = places.iter().map(|row| self.row(row, window, cx)).collect();
-        let (groups, in_groups) = self.groups(window, cx);
-        self.bring_in_sight(&in_groups, window);
+        let (groups, rows) = self.groups(window, cx);
+        self.bring_in_sight(&rows, window);
+        let open = self.content.open.as_ref();
+        let in_groups = rows.into_iter().find(|(key, _)| Some(key) == open);
         let in_last = self.content.last.as_ref().filter(|row| self.is_open(row));
         let in_last = in_last.map(|row| (row.key.clone(), OVER_LAST));
         let last = self
