@@ -13,9 +13,8 @@ use blank_core::{
 use blank_protocol::{AccountStanding, Changed, ContextItem, MailFolder, MailStanding, Mailbox};
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    BackLink, Button, HeaderScope, StepState, TextStyles, Toast, ToastEvent, ToastHolder,
-    ToastTone, TopBar, TopBarBounds, TopBarMark, TopBarStep, UI_FONT, ViewHeader, WorkingRing,
-    WorkingRingSize,
+    BackLink, Button, HeaderScope, TextStyles, Toast, ToastEvent, ToastHolder, ToastTone,
+    TopBarBounds, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize, logo_strip,
     motion::{Appear, Leave, OPEN, QUICK, Side},
     ui_font_features,
 };
@@ -424,7 +423,7 @@ pub struct BlankWindow {
     /// Whether the window should take the keys back on the next drawing.
     refocus_window: bool,
     /// Whether the top bar's line and names should stand still on the next drawing.
-    top_bar_snap: bool,
+    sidebar_snap: bool,
 }
 
 impl BlankWindow {
@@ -634,7 +633,7 @@ impl BlankWindow {
             pane_opening: false,
             pane_leaving: false,
             refocus_window: false,
-            top_bar_snap: true,
+            sidebar_snap: true,
         }
     }
 
@@ -692,7 +691,7 @@ impl BlankWindow {
     /// Forgets what the window showed of the business it left and shows Today again.
     fn reset_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.screen_still();
-        self.top_bar_snap = true;
+        self.sidebar_snap = true;
         self.place = Place::Today;
         self.workspace = Workspace::default();
         self.sheets.clear();
@@ -3457,7 +3456,7 @@ impl BlankWindow {
             return;
         }
         let was_open = self.settings.is_open();
-        self.top_bar_snap = true;
+        self.sidebar_snap = true;
         self.open_settings(cx);
         if !was_open && self.settings.is_open() {
             self.settings.skip_next_appear();
@@ -4251,50 +4250,8 @@ impl BlankWindow {
     /// Opens Today, one of the pages or one of the lists at rest.
     pub fn go_to(&mut self, place: Place, cx: &mut Context<Self>) {
         self.screen_still();
-        self.top_bar_snap = true;
+        self.sidebar_snap = true;
         self.go_to_place(place, cx);
-    }
-
-    /// Moves to a section clicked in the top bar, sliding its screen in from the side
-    /// it sits on.
-    fn go_to_tab(&mut self, place: Place, cx: &mut Context<Self>) {
-        let from = self.section_order(&self.current_place());
-        let to = self.section_order(&place);
-        if to > from {
-            self.screen_from(Side::Right, 12.0, OPEN);
-        } else if to < from {
-            self.screen_from(Side::Left, 12.0, OPEN);
-        } else {
-            self.screen_fade(QUICK);
-        }
-        self.go_to_place(place, cx);
-    }
-
-    /// Where a section stands in the row at the top: Today first, then the pages and
-    /// the lists.
-    fn section_order(&self, place: &Place) -> usize {
-        let pages = self.workspace.pages.len();
-        match place {
-            Place::Today => 0,
-            Place::Scheduled => pages + self.workspace.lists.len() + 1,
-            Place::Page(id) => self
-                .workspace
-                .pages
-                .iter()
-                .position(|page| &page.id == id)
-                .map(|index| index + 1)
-                .unwrap_or(1),
-            Place::List(id) => {
-                pages
-                    + self
-                        .workspace
-                        .lists
-                        .iter()
-                        .position(|list| &list.id == id)
-                        .map(|index| index + 1)
-                        .unwrap_or(1)
-            }
-        }
     }
 
     /// Opens Today, one of the pages or one of the lists.
@@ -5910,7 +5867,7 @@ impl Render for BlankWindow {
             && let Some(ended) = &self.ended
         {
             return root
-                .child(TopBar::new().brand())
+                .child(logo_strip(cx))
                 .child(ended.clone())
                 .into_any_element();
         }
@@ -5924,7 +5881,6 @@ impl Render for BlankWindow {
         let cloud_opening = self.cloud_opening(cx);
         let opening_screen = cloud_opening.map(|opening| self.cloud_opening_screen(opening, cx));
 
-        let waiting = self.today.read(cx).waiting();
         let today_empty = self.today.read(cx).is_empty();
         let phase = self
             .store
@@ -5932,114 +5888,24 @@ impl Render for BlankWindow {
             .map(|store| store.read(cx).phase().clone());
         let first_run_step = self.first_run_step(cx);
         let first_run_showing = first_run_step.is_some();
-        let business_opening = matches!(&phase, Some(Phase::Opening | Phase::Restarting));
-        let top_bar_snap = self.top_bar_snap || first_run_showing || business_opening;
-        self.top_bar_snap = first_run_showing || business_opening;
+        let opening = matches!(&phase, Some(Phase::Opening))
+            || cloud_opening.is_some() && matches!(&place, Place::Today);
+        let moving = self.moving.as_ref().map(|open| open.view.clone());
+        let moving_open = moving.is_some();
+        // The first run has the whole window. Where there is no business yet, only the logo
+        // stands at the top.
+        let only_logo = moving_open || opening && !first_run_showing && !self.preview;
+        let has_sidebar = !only_logo && !first_run_showing;
+        if self.sidebar_snap || !has_sidebar {
+            self.sidebar
+                .view
+                .update(cx, |sidebar, _| sidebar.stand_still());
+        }
+        self.sidebar_snap = !has_sidebar;
+        let sidebar = has_sidebar.then(|| self.draw_sidebar(cx));
         let ai_allowed = self.ai_allowed(cx);
         if first_run_step.is_some() || !ai_allowed {
             *self.bar_bounds.borrow_mut() = None;
-        }
-        let mut top_bar = TopBar::new().motion(!top_bar_snap);
-        if self.preview {
-            top_bar = top_bar.pane();
-        }
-        let moving = self.moving.as_ref().map(|open| open.view.clone());
-        let moving_open = moving.is_some();
-        if moving_open {
-            top_bar = top_bar.brand();
-        } else if let Some(step) = first_run_step {
-            let states = match step {
-                FirstRunStep::Connect => [StepState::Now, StepState::Later, StepState::Later],
-                FirstRunStep::Describe => [StepState::Done, StepState::Now, StepState::Later],
-                FirstRunStep::Build | FirstRunStep::Ready => {
-                    [StepState::Done, StepState::Done, StepState::Now]
-                }
-            };
-            let words = ["Connect", "Describe", "Build"];
-            for (word, state) in words.into_iter().zip(states) {
-                top_bar = top_bar.step(TopBarStep::new(word).state(state));
-            }
-        } else {
-            if !self.preview {
-                top_bar = top_bar.brand();
-            }
-            // Email, WhatsApp and Settings cover the place under them, so only their own mark
-            // is lit.
-            let place_shows =
-                !self.mail.is_open() && !self.whatsapp.is_open() && !self.settings.is_open();
-            let today = TopBarMark::new("top-bar-today", "Today")
-                .active(place_shows && matches!(&place, Place::Today))
-                .on_click(cx.listener(|this, _, _, cx| this.go_to_tab(Place::Today, cx)));
-            let today = if waiting > 0 {
-                today.badge(u64::try_from(waiting).unwrap_or(u64::MAX))
-            } else {
-                today
-            };
-            top_bar = top_bar.mark(today);
-            for page in &self.workspace.pages {
-                let page_id = page.id.clone();
-                let active = place_shows && matches!(&place, Place::Page(open) if open == &page.id);
-                let mark = TopBarMark::new(format!("top-bar-page:{}", page.id), page.name.clone())
-                    .active(active)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.go_to_tab(Place::Page(page_id.clone()), cx)
-                    }));
-                top_bar = top_bar.mark(mark);
-            }
-            for list in &self.workspace.lists {
-                let list_id = list.id.clone();
-                let active = place_shows && matches!(&place, Place::List(open) if open == &list.id);
-                let mark = TopBarMark::new(format!("top-bar-list:{}", list.id), list.name.clone())
-                    .active(active)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.go_to_tab(Place::List(list_id.clone()), cx)
-                    }));
-                let mark = match list.count {
-                    Some(count) => mark.count(grouped(count)),
-                    None => mark,
-                };
-                top_bar = top_bar.mark(mark);
-            }
-            let scheduled = TopBarMark::new("top-bar-scheduled", "Scheduled")
-                .active(place_shows && matches!(&place, Place::Scheduled))
-                .on_click(cx.listener(|this, _, _, cx| this.go_to_tab(Place::Scheduled, cx)));
-            top_bar = top_bar.mark(scheduled);
-            if !self.preview
-                && matches!(&place, Place::Today)
-                && self.sheets.is_empty()
-                && !self.settings.is_open()
-                && !self.mail.is_open()
-                && !self.whatsapp.is_open()
-                && self.file.is_none()
-                && let Some(day) = self.aside()
-            {
-                top_bar = top_bar.aside(day);
-            }
-        }
-
-        if !moving_open && !self.preview {
-            let mail_unread = self
-                .store
-                .as_ref()
-                .map(|store| store.read(cx).mail_unread())
-                .unwrap_or(0);
-            let (marks_whatsapp, marks_settings) = self.marks_at_the_end(cx);
-            let chats_waiting = self
-                .store
-                .as_ref()
-                .map(|store| store.read(cx).whatsapp_counts().not_answered)
-                .unwrap_or(0);
-            if first_run_step.is_none() {
-                top_bar = top_bar
-                    .whatsapp(chats_waiting, marks_whatsapp)
-                    .on_whatsapp_click(cx.listener(|this, _, _, cx| this.open_whatsapp(cx)));
-            }
-            top_bar = top_bar
-                .record_tabs(self.top_bar_bounds.clone())
-                .email(mail_unread, self.mail.is_open())
-                .on_email_click(cx.listener(|this, _, _, cx| this.open_mail(cx)))
-                .settings(marks_settings)
-                .on_settings_click(cx.listener(|this, _, _, cx| this.open_settings(cx)));
         }
 
         let chosen_scope = self.current_scope();
@@ -6431,7 +6297,7 @@ impl Render for BlankWindow {
             .flex_col()
             .min_w_0()
             .h_full()
-            .child(top_bar)
+            .when(only_logo, |this| this.child(logo_strip(cx)))
             .child(
                 div()
                     .relative()
@@ -6574,7 +6440,7 @@ impl Render for BlankWindow {
                 .flex()
                 .size_full()
                 .min_h_0()
-                .child(self.draw_sidebar(cx))
+                .children(sidebar)
                 .child(column),
         );
         if let Some(dialog) = self.whatsapp_dialog(window, cx) {
