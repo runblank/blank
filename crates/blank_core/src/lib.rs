@@ -10,6 +10,7 @@ mod find;
 mod history;
 mod list;
 mod sheet;
+mod sidebar;
 
 mod block;
 mod page;
@@ -38,6 +39,7 @@ pub use list::{
 };
 pub use list::{ListLook, LookRefusal};
 pub use sheet::{GroupAdd, Memory, Sheet, SheetField, SheetGroup, SheetRef, SheetRow};
+pub use sidebar::{SidebarGroup, sidebar_groups};
 
 pub use block::{
     ActionButton, ActionEmail, ActionTemplate, ActionWhatsApp, AskField, Block, BlockRow,
