@@ -5,6 +5,8 @@ use gpui::{
     prelude::*, px, svg,
 };
 
+use blank_theme::ActiveTheme;
+
 use crate::icons;
 
 /// How long the ring takes to turn once.
@@ -60,5 +62,34 @@ impl RenderOnce for WorkingRing {
                     Transformation::default(),
                 )),
         )
+    }
+}
+
+/// A ring 2 px strong and the quarter of it that turns, both 13 px across.
+const TRACK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 13 13" fill="none" stroke="#000" stroke-width="2"><circle cx="6.5" cy="6.5" r="5.5"/></svg>"##;
+const QUARTER: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 13 13" fill="none" stroke="#000" stroke-width="2"><path d="M2.611 2.611A5.5 5.5 0 0 1 10.389 2.611"/></svg>"##;
+
+/// The ring before something that runs by itself: a quarter in the main colour that turns on
+/// a quiet ring.
+#[derive(IntoElement)]
+pub struct RunningRing;
+
+impl RenderOnce for RunningRing {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let layer = |bytes: &'static [u8]| svg().data(bytes).absolute().inset_0().size_full();
+        div()
+            .relative()
+            .flex_none()
+            .size(px(13.0))
+            .child(layer(TRACK).text_color(colors.line))
+            .child(
+                layer(QUARTER)
+                    .text_color(colors.main)
+                    .with_timed_transformation(TimedTransformation::rotation(
+                        TURN,
+                        Transformation::default(),
+                    )),
+            )
     }
 }
