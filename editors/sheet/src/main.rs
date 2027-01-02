@@ -4,7 +4,7 @@ use blank_editor_host::{Editor, HostSink};
 use blank_editor_wire::{FileKind, MCP_MODE, ToBlank};
 use egui::{Event, Key};
 use gridcraft_engine::Session;
-use gridcraft_ui_egui::{Chrome, Services, SheetApp, clean_error, framework};
+use gridcraft_ui_egui::{Chrome, Services, SheetApp, clean_error, fonts, framework};
 use serde_json::json;
 use std::ffi::OsStr;
 
@@ -13,6 +13,9 @@ struct Sheet {
     app: SheetApp,
     /// What GridCraft would drop in this pass, for the next one.
     waiting: Vec<Event>,
+    /// How many passes still go by without the mouse and the keyboard, once the computer's fonts
+    /// are found.
+    deaf: Option<u8>,
 }
 
 /// How many of `events` one pass may take. GridCraft drops whatever follows the key that opens
@@ -80,6 +83,7 @@ impl Editor for Sheet {
         Ok(Self {
             app,
             waiting: Vec::new(),
+            deaf: None,
         })
     }
 
@@ -87,7 +91,15 @@ impl Editor for Sheet {
         let mut events = std::mem::take(&mut self.waiting);
         events.append(&mut raw.events);
         let cell_open = self.app.editor.is_some();
-        let taken = if cell_open || !ctx.text_edit_focused() {
+        // GridCraft draws nothing in the pass that puts the computer's fonts in place, and the
+        // pass after it can't tell what lies under the mouse.
+        if self.deaf.is_none() && self.app.fonts_ready && fonts::scan_done() {
+            self.deaf = Some(2);
+        }
+        let taken = if let Some(left @ 1..) = &mut self.deaf {
+            *left -= 1;
+            0
+        } else if cell_open || !ctx.text_edit_focused() {
             one_pass(&events, cell_open)
         } else {
             // A text field of a dialog takes everything in one pass.
