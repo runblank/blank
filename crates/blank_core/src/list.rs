@@ -930,14 +930,35 @@ impl ListPage {
             .rposition(|column| column.kind == ColumnKind::Number)
     }
 
+    /// How many characters the longest text of each column has, in the order of `columns`.
+    /// The words above the column count too.
+    pub fn longest(&self) -> Vec<usize> {
+        self.columns
+            .iter()
+            .enumerate()
+            .map(|(i, column)| {
+                let name_len = column.label.chars().count();
+                self.rows
+                    .iter()
+                    .take(ROOM_ROWS)
+                    .filter_map(|row| row.get(i)?.as_ref())
+                    .map(|text| text.chars().count())
+                    .max()
+                    .unwrap_or(0)
+                    .max(name_len)
+            })
+            .collect()
+    }
+
     /// How much room each column asks for, in the order of `columns`. Only the first rows
     /// count, so the columns stay where they are when more rows are added.
     pub fn rooms(&self) -> Vec<ColumnRoom> {
         let name_column = self.name_column();
         self.columns
             .iter()
+            .zip(self.longest())
             .enumerate()
-            .map(|(i, column)| {
+            .map(|(i, (column, longest))| {
                 if let Some(width) = column.width
                     && width > 0.0
                 {
@@ -949,16 +970,6 @@ impl ListPage {
                     return ColumnRoom::Share(grow);
                 }
                 let name_len = column.label.chars().count();
-                let longest = self
-                    .rows
-                    .iter()
-                    .take(ROOM_ROWS)
-                    .filter_map(|row| row.get(i))
-                    .filter_map(|cell| cell.as_ref())
-                    .map(|text| text.chars().count())
-                    .max()
-                    .unwrap_or(0)
-                    .max(name_len);
                 if name_column == Some(i) {
                     ColumnRoom::Share(1.3)
                 } else {

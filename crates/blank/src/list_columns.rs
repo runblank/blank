@@ -1115,13 +1115,12 @@ impl ListView {
         &self,
         index: usize,
         column: &ListColumn,
-        width: Option<f32>,
+        width: super::CellWidth,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = cx.theme().colors;
         let room = self.rooms[index];
-        let is_name = self.name_column == Some(index);
         let shift = self.columns_motion.offset(&column.name);
         if let Some(rename) = self
             .column_state
@@ -1146,16 +1145,14 @@ impl ListView {
                 .text_body()
                 .text_color(colors.ink)
                 .child(rename.input.clone());
-            return super::cell(room, is_name, super::column_side(column), width)
+            return super::cell(room, super::column_side(column), width)
                 .relative()
                 .left(px(shift))
                 .child(editor)
                 .into_any_element();
         }
         let side = super::column_side(column);
-        let mut header_cell = super::cell(room, is_name, side, width)
-            .relative()
-            .left(px(shift));
+        let mut header_cell = super::cell(room, side, width).relative().left(px(shift));
         header_cell = match side {
             super::Side::Left => header_cell,
             super::Side::Right => header_cell.text_right(),

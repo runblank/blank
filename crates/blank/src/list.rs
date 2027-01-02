@@ -329,16 +329,14 @@ fn column_positions(
     geometry: &TableGeometry,
     list_width: f32,
     rooms: &[ColumnRoom],
-    name_column: Option<usize>,
 ) -> Vec<f32> {
     let count = page.columns.len();
     if count == 0 {
         return Vec::new();
     }
+    let least = |index| geometry.cell_width(index).least;
     let sizes: Vec<f32> = if geometry.sideways {
-        (0..count)
-            .map(|index| geometry.cell_width(index).unwrap_or(0.0))
-            .collect()
+        (0..count).map(least).collect()
     } else {
         let gaps = COLUMN_GAP * count.saturating_sub(1) as f32;
         let inner = (list_width - ROW_EDGE - COLUMNS_EDGE - gaps).max(0.0);
@@ -347,15 +345,9 @@ fn column_positions(
         let mut frozen = vec![false; count];
         for index in 0..count {
             let room = rooms.get(index).copied().unwrap_or(ColumnRoom::Share(1.0));
-            let is_name = name_column == Some(index);
             match room {
-                ColumnRoom::Fixed(chars) => {
-                    let base = chars as f32 * 8.0 + 8.0;
-                    sizes[index] = if is_name { base.max(120.0) } else { base };
-                    frozen[index] = true;
-                }
-                ColumnRoom::Pixels(width) => {
-                    sizes[index] = if is_name { width.max(120.0) } else { width };
+                ColumnRoom::Fixed(_) | ColumnRoom::Pixels(_) => {
+                    sizes[index] = least(index);
                     frozen[index] = true;
                 }
                 ColumnRoom::Share(share) => {
@@ -384,8 +376,8 @@ fn column_positions(
             }
             let mut fixed_one = false;
             for index in 0..count {
-                if !frozen[index] && name_column == Some(index) && sizes[index] < 120.0 {
-                    sizes[index] = 120.0;
+                if !frozen[index] && sizes[index] < least(index) {
+                    sizes[index] = least(index);
                     frozen[index] = true;
                     fixed_one = true;
                 }
@@ -583,6 +575,8 @@ pub struct ListView {
     /// Where the list is in its pages, and how many rows its pages hold.
     pages: list_pages::Pages,
     rooms: Vec<ColumnRoom>,
+    /// How many characters the longest text of each column has.
+    longest: Vec<usize>,
     name_column: Option<usize>,
     /// What the header row keeps for the column menu and the Columns list.
     column_state: list_columns::ColumnState,
@@ -640,6 +634,7 @@ impl Default for ListView {
             page: None,
             pages: list_pages::Pages::default(),
             rooms: Vec::new(),
+            longest: Vec::new(),
             name_column: None,
             column_state: Default::default(),
             problem: None,
@@ -1227,6 +1222,7 @@ impl ListView {
             self.drop_filter_bar();
         }
         self.rooms = page.rooms();
+        self.longest = page.longest();
         self.name_column = page.name_column();
         // The keyboard's row stays where it is while that row still exists.
         self.cursor = self.cursor.filter(|&row| row < page.rows.len());
@@ -1515,7 +1511,7 @@ impl ListView {
                         .get(index)
                         .copied()
                         .unwrap_or(blank_core::ColumnRoom::Share(1.0)),
-                    is_name: self.name_column == Some(index),
+                    least: self.least_of(index),
                 })
                 .collect();
             cx.new(|cx| NewRowForm::new(window, origin, table, fields, store, cx).with_slots(slots))
@@ -2226,7 +2222,7 @@ impl ListView {
                 shown_text(column.kind, value)
             };
             let shift = self.columns_motion.offset(&column.name);
-            let mut row_cell = cell(room, is_name, side, geometry.cell_width(index))
+            let mut row_cell = cell(room, side, geometry.cell_width(index))
                 .relative()
                 .left(px(shift));
             if is_name {
@@ -2441,14 +2437,22 @@ fn sideways_scroll_area(
     .into_any_element()
 }
 
-/// The least width a column may have and still be read, in pixels.
-fn column_least(room: ColumnRoom, is_name: bool) -> f32 {
+/// The least width a column may have and still be read, in pixels, when its longest text has
+/// `longest` characters.
+fn column_least(room: ColumnRoom, longest: usize, is_name: bool) -> f32 {
     let least = match room {
         ColumnRoom::Fixed(chars) => chars as f32 * 8.0 + 8.0,
         ColumnRoom::Pixels(width) => width,
-        ColumnRoom::Share(_) => 160.0,
+        ColumnRoom::Share(_) => (longest.max(6) as f32 * 7.0 + 12.0).min(160.0),
     };
     if is_name { least.max(120.0) } else { least }
+}
+
+/// How wide a cell is: at least `least`, and not more when the table stands sideways.
+#[derive(Clone, Copy)]
+struct CellWidth {
+    least: f32,
+    sideways: bool,
 }
 
 /// The width of the whole table and of each of its columns for this window.
@@ -2459,28 +2463,33 @@ struct TableGeometry {
 }
 
 impl TableGeometry {
-    /// A column's width when the table stands sideways; `None` while it fits.
-    fn cell_width(&self, index: usize) -> Option<f32> {
-        self.sideways
-            .then(|| self.least.get(index).copied().unwrap_or(0.0))
+    fn cell_width(&self, index: usize) -> CellWidth {
+        CellWidth {
+            least: self.least.get(index).copied().unwrap_or(0.0),
+            sideways: self.sideways,
+        }
     }
 }
 
 impl ListView {
+    /// The least width of one of the list's columns, in pixels.
+    fn least_of(&self, index: usize) -> f32 {
+        let room = self.rooms.get(index).copied();
+        let longest = self.longest.get(index).copied().unwrap_or(0);
+        column_least(
+            room.unwrap_or(ColumnRoom::Share(1.0)),
+            longest,
+            self.name_column == Some(index),
+        )
+    }
+
     /// Works out how wide the table and each column are across this window.
     fn table_geometry(&self, page: &ListPage, viewport_width: f32) -> TableGeometry {
         let least: Vec<f32> = page
             .columns
             .iter()
             .enumerate()
-            .map(|(index, _)| {
-                let room = self
-                    .rooms
-                    .get(index)
-                    .copied()
-                    .unwrap_or(ColumnRoom::Share(1.0));
-                column_least(room, self.name_column == Some(index))
-            })
+            .map(|(index, _)| self.least_of(index))
             .collect();
         let count = least.len();
         let gaps = COLUMN_GAP * count.saturating_sub(1) as f32;
@@ -2581,10 +2590,10 @@ impl ListView {
     }
 }
 
-fn cell(room: ColumnRoom, is_name: bool, side: Side, width: Option<f32>) -> Div {
-    let cell = div().min_w_0().truncate();
-    let cell = if let Some(width) = width {
-        cell.flex_none().w(px(width))
+fn cell(room: ColumnRoom, side: Side, width: CellWidth) -> Div {
+    let cell = div().min_w(px(width.least)).truncate();
+    let cell = if width.sideways {
+        cell.flex_none().w(px(width.least))
     } else {
         match room {
             ColumnRoom::Fixed(chars) => cell
@@ -2598,12 +2607,11 @@ fn cell(room: ColumnRoom, is_name: bool, side: Side, width: Option<f32>) -> Div 
                 .flex_basis(relative(0.0)),
         }
     };
-    let cell = match side {
+    match side {
         Side::Left => cell.text_left(),
         Side::Right => cell.text_right(),
         Side::Center => cell.text_center(),
-    };
-    if is_name { cell.min_w(px(120.0)) } else { cell }
+    }
 }
 
 impl ListView {
@@ -2827,7 +2835,7 @@ impl Render for ListView {
             .iter()
             .map(|column| column.name.clone())
             .collect();
-        let column_x = column_positions(page, &geometry, list_width, &self.rooms, self.name_column);
+        let column_x = column_positions(page, &geometry, list_width, &self.rooms);
         if self.columns_motion.update(
             &column_names,
             &column_x,

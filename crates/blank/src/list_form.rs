@@ -257,8 +257,8 @@ pub struct FormSlot {
     pub field: Option<usize>,
     /// How wide the list gives this column.
     pub room: ColumnRoom,
-    /// Whether this column names the row.
-    pub is_name: bool,
+    /// The least width the list gives it, in pixels.
+    pub least: f32,
 }
 
 /// The short form for adding a row by hand, shown in place in a list.
@@ -1194,9 +1194,9 @@ fn layout_cell(item: &PlannedField) -> Div {
 }
 
 /// Sizes a form cell to stand under a column of its list.
-fn slot_cell(room: ColumnRoom, is_name: bool) -> Div {
-    let cell = div().min_w_0();
-    let cell = match room {
+fn slot_cell(room: ColumnRoom, least: f32) -> Div {
+    let cell = div().min_w(px(least));
+    match room {
         ColumnRoom::Fixed(chars) => cell
             .flex_grow(0.0)
             .flex_shrink(1.0)
@@ -1206,8 +1206,7 @@ fn slot_cell(room: ColumnRoom, is_name: bool) -> Div {
             .flex_grow(share)
             .flex_shrink(1.0)
             .flex_basis(relative(0.0)),
-    };
-    if is_name { cell.min_w(px(120.0)) } else { cell }
+    }
 }
 
 /// Draws the box a one-line field sits in, the quiet control height.
@@ -1790,7 +1789,7 @@ impl Render for NewRowForm {
             let mut used = vec![false; count];
             let mut lead = div().flex().flex_row().items_start().gap(px(COLUMN_GAP));
             for slot in slots {
-                let cell = slot_cell(slot.room, slot.is_name);
+                let cell = slot_cell(slot.room, slot.least);
                 if let Some(index) = slot.field
                     && let Some(field) = self.fields.get(index)
                 {
