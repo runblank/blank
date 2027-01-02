@@ -1,5 +1,5 @@
-//! Wakes the AI when a customer wrote something and the owner has told Blank what to do with
-//! such messages: one chat after the other, as the owner, with only what reaches that customer.
+//! Reads what customers write and lets the AI answer as the owner with only what reaches that
+//! customer. AI replies are on hold for now, so none of that runs.
 
 use std::{sync::Arc, time::Duration};
 
@@ -15,14 +15,18 @@ use crate::{
     shared::Shared,
 };
 
+/// AI replies are on hold until they have an engine of their own. While this is off, no chat
+/// is read and no AI session starts because a customer wrote.
+const AI_REPLIES: bool = false;
+
 /// What the AI is told before it reads a chat.
 const READER: &str = include_str!("../../../manual/whatsapp/reader.md");
 
 /// How often Blank looks whether somebody wrote.
 const LOOK_AGAIN: Duration = Duration::from_secs(3);
 
-/// Once the workspace is open, takes up what was under way when Blank stopped, and then reads
-/// what customers write for as long as the server runs.
+/// Once the workspace is open, lets go of what was under way when Blank stopped, and then reads
+/// what customers write for as long as the server runs, while AI replies are on.
 pub(crate) async fn start_on_open(shared: Arc<Shared>) {
     let mut watch = shared.workspace_watch();
     let db = loop {
@@ -35,20 +39,26 @@ pub(crate) async fn start_on_open(shared: Arc<Shared>) {
     };
     let reset = (
         db.let_go_of_whatsapp_waiting().await.map(drop),
-        db.reset_whatsapp_readings().await,
+        if AI_REPLIES {
+            db.reset_whatsapp_readings().await
+        } else {
+            Ok(())
+        },
     );
     if let Err(error) = reset.0.and(reset.1) {
         tracing::warn!(reason = %format!("{error:#}"), "what was under way in WhatsApp could not be taken up");
     }
-    loop {
-        match next(&shared).await {
-            Ok(true) => continue,
-            Ok(false) => {}
-            Err(error) => {
-                tracing::warn!(reason = %format!("{error:#}"), "a chat could not be read");
+    if AI_REPLIES {
+        loop {
+            match next(&shared).await {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::warn!(reason = %format!("{error:#}"), "a chat could not be read");
+                }
             }
+            tokio::time::sleep(LOOK_AGAIN).await;
         }
-        tokio::time::sleep(LOOK_AGAIN).await;
     }
 }
 
