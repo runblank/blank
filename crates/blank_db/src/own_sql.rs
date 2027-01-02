@@ -796,6 +796,11 @@ const FILES: &[(i32, &str, &str)] = &[
         "0187_arrange_sidebar.sql",
         include_str!("../sql/0187_arrange_sidebar.sql"),
     ),
+    (
+        188,
+        "0188_same_moment.sql",
+        include_str!("../sql/0188_same_moment.sql"),
+    ),
 ];
 
 /// Applies each file not yet recorded in `blank_core.own_sql_files`, in number order.
