@@ -604,9 +604,9 @@ fn paint_scrim(
         return;
     };
     // One line all around that is so wide that it covers the rest of the window. Its inner
-    // edge has round corners.
+    // edge has round corners, and so has its outer one, which lies past the far corner.
     let corner = px(CORNER_CONTROL);
-    let wide = bounds.size.width.max(bounds.size.height);
+    let wide = bounds.size.width + bounds.size.height;
     let mut around = |by: Pixels, color: Hsla| {
         window.paint_quad(quad(
             bright.dilate(by),
