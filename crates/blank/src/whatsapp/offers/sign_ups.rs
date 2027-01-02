@@ -33,11 +33,23 @@ impl Kept for SignUps {
 
     fn columns(beside: bool) -> Vec<TableColumn> {
         let columns = [
-            Some(TableColumn::new("name", "Name", Share(1.0))),
-            (!beside).then(|| TableColumn::new("text", "Message", Share(1.5))),
-            Some(TableColumn::new("is_on", "Status", Fixed(62.0))),
-            Some(TableColumn::new("signed_up", "Signed up", Fixed(84.0)).at_right()),
-            Some(TableColumn::new("edited_at", "Last edited", Fixed(112.0)).at_right()),
+            Some(TableColumn::new("name", "Name", Share(1.0)).at_least(150.0)),
+            (!beside).then(|| {
+                TableColumn::new("text", "Message", Share(1.5))
+                    .at_least(120.0)
+                    .goes(1)
+            }),
+            Some(TableColumn::new("is_on", "Status", Fixed(62.0)).goes(4)),
+            Some(
+                TableColumn::new("signed_up", "Signed up", Fixed(84.0))
+                    .at_right()
+                    .goes(3),
+            ),
+            Some(
+                TableColumn::new("edited_at", "Last edited", Fixed(112.0))
+                    .at_right()
+                    .goes(2),
+            ),
         ];
         let columns = columns.into_iter().flatten();
         columns.map(TableColumn::without_order).collect()

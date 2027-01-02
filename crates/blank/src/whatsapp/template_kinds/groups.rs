@@ -107,11 +107,19 @@ impl TemplateGroups {
 
 fn columns() -> Vec<TableColumn> {
     let columns = [
-        TableColumn::new("name", "Name", Share(1.0)),
-        TableColumn::new("templates", "Templates", Fixed(72.0)).at_right(),
-        TableColumn::new("delivered", "Delivered", Fixed(72.0)).at_right(),
-        TableColumn::new("read", "Read", Fixed(52.0)).at_right(),
-        TableColumn::new("edited_at", "Last edited", Fixed(92.0)).at_right(),
+        TableColumn::new("name", "Name", Share(1.0)).at_least(150.0),
+        TableColumn::new("templates", "Templates", Fixed(72.0))
+            .at_right()
+            .goes(4),
+        TableColumn::new("delivered", "Delivered", Fixed(72.0))
+            .at_right()
+            .goes(2),
+        TableColumn::new("read", "Read", Fixed(52.0))
+            .at_right()
+            .goes(3),
+        TableColumn::new("edited_at", "Last edited", Fixed(92.0))
+            .at_right()
+            .goes(1),
     ];
     columns.map(TableColumn::without_order).into()
 }

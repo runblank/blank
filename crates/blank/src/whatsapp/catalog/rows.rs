@@ -26,14 +26,24 @@ pub fn columns(beside: bool) -> Vec<TableColumn> {
         true => (84.0, 78.0, 104.0),
         false => (92.0, 84.0, 110.0),
     };
-    let changed = TableColumn::new("changed_at", "Last changed", Fixed(104.0)).number();
+    let changed = TableColumn::new("changed_at", "Last changed", Fixed(104.0))
+        .number()
+        .goes(2);
     let columns = [
         Some(TableColumn::new("picture", "", Fixed(SMALL)).without_order()),
-        Some(TableColumn::new("name", "Product", Share(1.0))),
-        (!beside).then(|| TableColumn::new("code", "Code", Fixed(92.0))),
-        Some(TableColumn::new("price", "Price", Fixed(price)).at_right()),
-        Some(TableColumn::new("in_stock", "In stock", Fixed(stock)).at_right()),
-        Some(TableColumn::new("state", "Status", Fixed(state))),
+        Some(TableColumn::new("name", "Product", Share(1.0)).at_least(150.0)),
+        (!beside).then(|| TableColumn::new("code", "Code", Fixed(92.0)).goes(1)),
+        Some(
+            TableColumn::new("price", "Price", Fixed(price))
+                .at_right()
+                .goes(5),
+        ),
+        Some(
+            TableColumn::new("in_stock", "In stock", Fixed(stock))
+                .at_right()
+                .goes(3),
+        ),
+        Some(TableColumn::new("state", "Status", Fixed(state)).goes(4)),
         (!beside).then_some(changed),
     ];
     columns.into_iter().flatten().collect()

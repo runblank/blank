@@ -271,13 +271,15 @@ impl TemplateLibrary {
 fn columns(narrow: bool) -> Vec<TableColumn> {
     let columns = match narrow {
         true => vec![
-            TableColumn::new("name", "Name", Share(1.3)),
-            TableColumn::new("use_case", "Use case", Share(1.0)),
+            TableColumn::new("name", "Name", Share(1.3)).at_least(150.0),
+            TableColumn::new("use_case", "Use case", Share(1.0))
+                .at_least(90.0)
+                .goes(1),
         ],
         false => vec![
             TableColumn::new("name", "Name", Fixed(240.0)),
-            TableColumn::new("body", "Message", Share(1.0)),
-            TableColumn::new("use_case", "Use case", Fixed(190.0)),
+            TableColumn::new("body", "Message", Share(1.0)).at_least(120.0),
+            TableColumn::new("use_case", "Use case", Fixed(190.0)).goes(1),
         ],
     };
     let columns = columns.into_iter();

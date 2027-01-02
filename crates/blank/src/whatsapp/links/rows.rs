@@ -59,13 +59,19 @@ impl Kept for Links {
     const EMPTY: &'static str = "Nothing found.";
 
     fn columns(beside: bool) -> Vec<TableColumn> {
-        let message = TableColumn::new("text", "First message", Share(1.4));
+        let message = TableColumn::new("text", "First message", Share(1.4))
+            .at_least(120.0)
+            .goes(1);
         let columns = [
-            Some(TableColumn::new("name", "Name", Share(1.0))),
+            Some(TableColumn::new("name", "Name", Share(1.0)).at_least(150.0)),
             (!beside).then_some(message),
-            Some(TableColumn::new("kind", "Opens", Fixed(62.0))),
-            Some(TableColumn::new("number", "Number", Fixed(76.0))),
-            Some(TableColumn::new("edited_at", "Last edited", Fixed(112.0)).number()),
+            Some(TableColumn::new("kind", "Opens", Fixed(62.0)).goes(4)),
+            Some(TableColumn::new("number", "Number", Fixed(76.0)).goes(2)),
+            Some(
+                TableColumn::new("edited_at", "Last edited", Fixed(112.0))
+                    .number()
+                    .goes(3),
+            ),
         ];
         columns.into_iter().flatten().collect()
     }
@@ -133,10 +139,18 @@ impl Kept for Greetings {
     fn columns(beside: bool) -> Vec<TableColumn> {
         let name = if beside { Share(1.0) } else { Fixed(240.0) };
         let columns = [
-            Some(TableColumn::new("name", "Name", name)),
-            (!beside).then(|| TableColumn::new("text", "Greeting", Share(1.0))),
-            Some(TableColumn::new("ad", "Ad", Fixed(84.0))),
-            Some(TableColumn::new("edited_at", "Last edited", Fixed(92.0)).at_right()),
+            Some(TableColumn::new("name", "Name", name).at_least(150.0)),
+            (!beside).then(|| {
+                TableColumn::new("text", "Greeting", Share(1.0))
+                    .at_least(120.0)
+                    .goes(1)
+            }),
+            Some(TableColumn::new("ad", "Ad", Fixed(84.0)).goes(3)),
+            Some(
+                TableColumn::new("edited_at", "Last edited", Fixed(92.0))
+                    .at_right()
+                    .goes(2),
+            ),
         ];
         let columns = columns.into_iter().flatten();
         columns.map(TableColumn::without_order).collect()

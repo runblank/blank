@@ -24,29 +24,29 @@ const STATES: [FlowState; 5] = [
 /// The columns. With a side panel beside the list there is only room for some.
 pub(super) fn columns(beside: bool) -> Vec<TableColumn> {
     use ColumnWidth::{Fixed, Share};
-    let name = |share| TableColumn::new("name", "Flow name", Share(share));
+    let name = |share| TableColumn::new("name", "Flow name", Share(share)).at_least(170.0);
     let state = |width| TableColumn::new("state", "Status", Fixed(width));
     let saved_in = |width| TableColumn::new("answers_go_to", "Answers saved in", width);
     let number = |key, title, width| TableColumn::new(key, title, Fixed(width)).number();
     if beside {
         return vec![
             name(1.0),
-            state(96.0),
-            saved_in(Fixed(112.0)),
-            number("sent", "Sent", 56.0),
-            number("answered", "Answered", 66.0),
-            number(EDITED, "Last edited", 88.0),
+            state(96.0).goes(7),
+            saved_in(Fixed(112.0)).goes(3),
+            number("sent", "Sent", 56.0).goes(5),
+            number("answered", "Answered", 66.0).goes(6),
+            number(EDITED, "Last edited", 88.0).goes(4),
         ];
     }
     vec![
         name(1.4),
         state(104.0),
-        number("questions", "Questions", 72.0),
-        saved_in(Share(1.0)),
+        number("questions", "Questions", 72.0).goes(1),
+        saved_in(Share(1.0)).at_least(110.0).goes(3),
         number("sent", "Sent", 62.0),
         number("answered", "Answered", 72.0),
-        number("rate", "Rate", 48.0),
-        number(EDITED, "Last edited", 88.0),
+        number("rate", "Rate", 48.0).goes(2),
+        number(EDITED, "Last edited", 88.0).goes(4),
     ]
 }
 

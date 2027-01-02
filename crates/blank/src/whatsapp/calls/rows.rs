@@ -32,15 +32,18 @@ const KINDS: [(&str, CallKind); 5] = [
 /// The kinds that nobody took, as the filter knows them.
 pub(super) const NOT_TAKEN: [&str; 2] = ["missed", "voicemail"];
 
+/// The columns. In a narrow room the business number goes first: most have only one.
 pub(super) fn columns() -> Vec<TableColumn> {
     use ColumnWidth::{Fixed, Share};
     vec![
-        TableColumn::new("person", "Name", Share(1.0)),
-        TableColumn::new("phone", "Phone", Fixed(140.0)),
+        TableColumn::new("person", "Name", Share(1.0)).at_least(130.0),
+        TableColumn::new("phone", "Phone", Fixed(140.0)).goes(4),
         TableColumn::new("kind", "Call", Fixed(112.0)),
-        TableColumn::new("number", "Number", Fixed(76.0)),
-        TableColumn::new("taken_by", "Taken by", Fixed(80.0)),
-        TableColumn::new("seconds", "Length", Fixed(58.0)).number(),
+        TableColumn::new("number", "Number", Fixed(76.0)).goes(1),
+        TableColumn::new("taken_by", "Taken by", Fixed(80.0)).goes(2),
+        TableColumn::new("seconds", "Length", Fixed(58.0))
+            .number()
+            .goes(3),
         TableColumn::new(TIME, "Time", Fixed(166.0)).number(),
         TableColumn::new("call_back", "", Fixed(92.0))
             .at_right()
