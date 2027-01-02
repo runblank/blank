@@ -164,6 +164,7 @@ impl BlankWindow {
                     self.keep_sidebar(cx);
                 }
             }
+            SidebarEvent::Moved { .. } => {}
             SidebarEvent::Folded(folded) => {
                 self.sidebar.kept.folded = folded.clone();
                 self.keep_sidebar(cx);

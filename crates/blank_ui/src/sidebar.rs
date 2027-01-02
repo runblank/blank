@@ -21,6 +21,9 @@ use crate::sizes::{
 };
 use crate::{Button, Logo, TextStyles, TooltipExt, WorkingRing, WorkingRingSize, icons};
 
+use drag::{Held, Slot};
+
+mod drag;
 mod note;
 mod strip;
 
@@ -100,6 +103,8 @@ pub struct SidebarContent {
     pub places: Vec<SidebarRow>,
     /// The lists and pages. They scroll when there are many.
     pub groups: Vec<SidebarGroup>,
+    /// Whether this person may move lists and pages.
+    pub movable: bool,
     /// Whether more rows are on their way, under the others.
     pub coming: bool,
     /// What the window has to say, over the last row.
@@ -133,6 +138,13 @@ pub enum SidebarEvent {
     Shown,
     /// The note, or the button beside it, was pressed.
     NotePressed,
+    /// A list or page was dragged into this group, in front of another row of it or to its
+    /// end.
+    Moved {
+        what: SharedString,
+        group: Option<SharedString>,
+        before: Option<SharedString>,
+    },
     /// A group was folded or opened. These are folded now.
     Folded(BTreeSet<SharedString>),
 }
@@ -281,6 +293,9 @@ pub struct Sidebar {
     in_sight: Option<SharedString>,
     /// The row that is to come in sight the next time.
     revealed: Option<SharedString>,
+    /// The row that is dragged, and the places it can go to.
+    held: Option<Held>,
+    slots: Vec<Slot>,
     /// Where the rows were drawn last.
     drawn: Rc<RefCell<HashMap<SharedString, Bounds<Pixels>>>>,
 }
@@ -460,7 +475,13 @@ impl Sidebar {
         self.content.open.as_ref() == Some(&row.key)
     }
 
-    fn row(&self, row: &SidebarRow, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn row(
+        &self,
+        row: &SidebarRow,
+        listed: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = cx.theme().colors;
         let open = self.is_open(row);
         let soft = if open { colors.soft_on } else { colors.soft };
@@ -476,6 +497,11 @@ impl Sidebar {
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(SidebarEvent::Opened(key.clone()));
                 }))
+        };
+        let drawn = if listed {
+            self.draggable(drawn, row, cx)
+        } else {
+            drawn
         };
         drawn
             .flex()
@@ -587,12 +613,13 @@ impl Sidebar {
     /// The groups with their rows, and how far down each row stands. The open place stays in
     /// sight in a group that is folded.
     fn groups(
-        &self,
+        &mut self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> (Vec<AnyElement>, Vec<(SharedString, f32)>) {
         let mut shown = Vec::new();
         let mut rows = Vec::new();
+        let mut slots = Vec::new();
         let mut y = 0.0;
         for (index, group) in self.content.groups.iter().enumerate() {
             let share = self.share(group.name.as_ref(), window, cx);
@@ -606,24 +633,41 @@ impl Sidebar {
                 None => div().flex_none().h(px(height)).into_any_element(),
             });
             y += height;
+            let held = self.held.as_ref().map(|held| &held.key);
+            let mut own = false;
             for row in &group.rows {
                 let share = if self.is_open(row) { 1.0 } else { share };
                 if share <= 0.0 {
                     continue;
                 }
                 rows.push((row.key.clone(), y));
+                let is_held = held == Some(&row.key);
+                slots.push(Slot {
+                    y,
+                    group: group.name.clone(),
+                    before: Some(row.key.clone()),
+                    own: own || is_held,
+                });
+                own = is_held;
                 y += ROW * share;
                 let drawn = div()
                     .flex_none()
                     .h(px(ROW * share))
-                    .child(self.row(row, window, cx));
+                    .child(self.row(row, true, window, cx));
                 shown.push(if share < 1.0 {
                     drawn.overflow_hidden().opacity(share).into_any_element()
                 } else {
                     drawn.into_any_element()
                 });
             }
+            slots.push(Slot {
+                y,
+                group: group.name.clone(),
+                before: None,
+                own,
+            });
         }
+        self.slots = slots;
         (shown, rows)
     }
 }
@@ -635,9 +679,13 @@ impl Render for Sidebar {
         let places = &self.content.places;
         let in_places = places.iter().position(|row| self.is_open(row));
         let in_places = in_places.map(|index| (places[index].key.clone(), ROW * index as f32));
-        let places: Vec<AnyElement> = places.iter().map(|row| self.row(row, window, cx)).collect();
+        let places: Vec<AnyElement> = places
+            .iter()
+            .map(|row| self.row(row, false, window, cx))
+            .collect();
         let (groups, rows) = self.groups(window, cx);
         self.bring_in_sight(&rows, window);
+        let drop_line = self.drop_line(cx);
         let open = self.content.open.as_ref();
         let in_groups = rows.into_iter().find(|(key, _)| Some(key) == open);
         let in_last = self.content.last.as_ref().filter(|row| self.is_open(row));
@@ -646,7 +694,7 @@ impl Render for Sidebar {
             .content
             .last
             .as_ref()
-            .map(|row| self.row(row, window, cx));
+            .map(|row| self.row(row, false, window, cx));
         let [places_mark, groups_mark, last_mark] = &mut self.marks;
         let places_mark = places_mark.draw(in_places, still, window, cx);
         let groups_mark = groups_mark.draw(in_groups, still, window, cx);
@@ -683,8 +731,7 @@ impl Render for Sidebar {
                     .children(places),
             )
             .child(
-                div()
-                    .id("sidebar-groups")
+                self.droppable(div().id("sidebar-groups"), cx)
                     .relative()
                     .flex()
                     .flex_col()
@@ -702,6 +749,7 @@ impl Render for Sidebar {
                     .track_scroll(&self.scroll)
                     .children(groups_mark)
                     .children(groups)
+                    .children(drop_line)
                     .when(self.content.coming, |this| this.child(coming(colors))),
             )
             .children(self.note(cx))
