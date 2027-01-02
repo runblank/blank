@@ -114,6 +114,11 @@ impl ActionClock {
         })
     }
 
+    /// How long ago it was: `30 minutes ago`, `2 hours ago` or `3 days ago`.
+    pub fn ago(&self, at: i64) -> String {
+        format!("{} ago", span(self.now - at))
+    }
+
     /// The moment on `day` at `hour` and `minute`.
     pub fn moment(&self, day: LocalDay, (hour, minute): (u8, u8)) -> Option<i64> {
         let day = civil::Date::new(day.year as i16, day.month as i8, day.day as i8).ok()?;
@@ -125,13 +130,17 @@ impl ActionClock {
 
 /// How late something began: `5 minutes late`, `2 hours late` or `3 days late`.
 pub fn late(seconds: i64) -> String {
+    format!("{} late", span(seconds))
+}
+
+/// So much time in the unit that suits it.
+fn span(seconds: i64) -> String {
     let minutes = minutes(seconds);
-    let counted = match hours(minutes) {
+    match hours(minutes) {
         _ if minutes < 60 => counted(minutes, "minute"),
         hours if hours < 24 => counted(hours, "hour"),
         hours => counted((hours + 12) / 24, "day"),
-    };
-    format!("{counted} late")
+    }
 }
 
 /// At least one: what is less than a minute away is never `0 minutes`.
@@ -220,6 +229,8 @@ mod tests {
         assert_eq!(until("2027-01-15T09:00"), words("In 13 days"));
         let night = ActionClock::at(at("2027-01-02T23:50"), ZONE);
         assert_eq!(night.until(at("2027-01-03T00:05")), words("In 15 minutes"));
+        assert_eq!(clock.ago(at("2027-01-02T11:10")), "30 minutes ago");
+        assert_eq!(clock.ago(at("2026-12-30T11:40")), "3 days ago");
         assert_eq!(late(121), "2 minutes late");
         assert_eq!(late(2 * 3600), "2 hours late");
         assert_eq!(late(23 * 3600 + 1800), "1 day late");
