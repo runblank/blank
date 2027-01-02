@@ -1905,7 +1905,7 @@ async fn propose_change(db: &Database, actor: &str, given: Value, tried: &TriedC
         Err(error) => return broke(error),
     };
     let added = db
-        .add_rule_with_rows_and_examples(actor, change.id, card, rows, examples)
+        .add_rule_with_rows_and_examples(actor, change.id, card, rows, examples, None)
         .await;
     let added = match added {
         Ok(added) => added,
@@ -2189,6 +2189,7 @@ async fn propose_rows(db: &Database, actor: &str, given: Value) -> Said {
         card,
         changes,
         held: false,
+        time: None,
     };
     match db.add_proposal(actor, proposal).await {
         Ok(_) => Said::changed(

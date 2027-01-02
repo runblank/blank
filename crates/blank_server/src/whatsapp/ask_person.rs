@@ -56,6 +56,7 @@ pub(super) async fn ask_person(work: &Work, with: AskPerson, step: Step) -> Answ
         card: card.to_string(),
         changes: "[]".to_string(),
         held: false,
+        time: None,
     };
     let row = work.db.add_proposal(actor, row).await.map_err(broke)?;
     work.shared.tell(Notice::Changed);
