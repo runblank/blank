@@ -243,6 +243,14 @@ fn coming(colors: ThemeColors) -> Div {
         )
 }
 
+/// The button that hides the sidebar or shows it, as it looks.
+fn toggle_button() -> Button {
+    Button::new("sidebar-toggle-button", "")
+        .quiet()
+        .soft()
+        .icon_only(icons::PANEL_LEFT)
+}
+
 /// Something in the sidebar that can be pressed, also with the keyboard. Its line shows where
 /// the keyboard is. A press with the mouse leaves the keyboard where it was.
 fn pressable(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
@@ -435,7 +443,7 @@ impl Sidebar {
                     .justify_end()
                     .h(px(TOP_BAR_HEIGHT))
                     .pr(px(SIDE))
-                    .child(self.toggle(Some("Hide sidebar"), || SidebarEvent::Hidden, cx)),
+                    .child(self.toggle("Hide sidebar", || SidebarEvent::Hidden, cx)),
             )
             .child(
                 brand(colors)
@@ -449,25 +457,18 @@ impl Sidebar {
     /// The button that hides the sidebar, or shows it again.
     fn toggle(
         &self,
-        tooltip: Option<&'static str>,
+        tooltip: &'static str,
         event: fn() -> SidebarEvent,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let button = Button::new("sidebar-toggle-button", "")
-            .quiet()
-            .soft()
-            .icon_only(icons::PANEL_LEFT);
         pressable("sidebar-toggle", cx)
             .flex_none()
             .m(px(-RING))
             .rounded(px(CORNER_CONTROL + RING))
-            .map(|this| match tooltip {
-                Some(words) => this.with_tooltip(words),
-                None => this,
-            })
+            .with_tooltip(tooltip)
             .occlude()
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(event())))
-            .child(button)
+            .child(toggle_button())
     }
 
     /// Whether the place of this row is open.

@@ -6,7 +6,7 @@ use gpui::{
     AnyElement, App, Context, Div, FontWeight, SharedString, WindowControlArea, div, prelude::*, px,
 };
 
-use super::{Sidebar, SidebarEvent, brand};
+use super::{Sidebar, SidebarEvent, brand, toggle_button};
 use crate::TextStyles;
 use crate::sizes::TOP_BAR_HEIGHT;
 
@@ -45,11 +45,17 @@ impl Sidebar {
     /// place. It may be `covered` by the sidebar itself.
     pub fn strip(&self, name: SharedString, covered: bool, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
-        let tooltip = (!covered).then_some("Show sidebar");
+        // What the sidebar covers can't be reached.
+        let toggle = match covered {
+            true => toggle_button().into_any_element(),
+            false => self
+                .toggle("Show sidebar", || SidebarEvent::Shown, cx)
+                .into_any_element(),
+        };
         strip(colors)
             .key_context("Sidebar")
             .pl(px(BUTTON_AT))
-            .child(self.toggle(tooltip, || SidebarEvent::Shown, cx))
+            .child(toggle)
             .child(
                 div()
                     .flex_1()
