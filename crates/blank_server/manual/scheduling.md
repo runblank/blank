@@ -44,10 +44,12 @@ Give `at` to the tool that prepares it:
 
 ## What is scheduled
 
-- `scheduled` reads what runs now, what waits for its time and what ran lately, each with
-  its number.
-- `reschedule` moves one to another time. It needs no new yes. Do it only when the person
-  asks.
+- `scheduled` reads what was approved: what runs now, what waits for its time and what ran
+  lately, each with its number. What has a time and still waits for its yes is not in it:
+  `today` has that, with its time. Asked what is going to happen, read both, and say which
+  of it still needs a yes.
+- `reschedule` moves one to another time, also one that still waits on Today for its yes.
+  It needs no new yes. Do it only when the person asks.
 - `withdraw` with its number cancels one.
 - To change what one does, withdraw it and prepare the right one. It needs a new yes.
 - One that ran is undone by the person, under Scheduled.
