@@ -7,14 +7,16 @@ use blank_core::{Place, TodayItem, Workspace};
 use blank_theme::ActiveTheme;
 use blank_ui::motion::{Appear, GlideValue, OPEN, QUICK};
 use blank_ui::sizes::{CORNER_CONTAINER, CORNER_CONTROL, TOP_BAR_HEIGHT};
-use blank_ui::{Button, TextStyles, TopBarBounds, icons};
+use blank_ui::{Button, Sidebar, TextStyles, icons};
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, BoxShadow, Context, Div, Entity, EntityId, EventEmitter,
-    FocusHandle, Focusable, Hsla, IntoElement, Pixels, Render, Size, Window, WindowControlArea,
-    canvas, div, fill, point, prelude::*, px, quad, size, transparent_black,
+    FocusHandle, Focusable, Hsla, IntoElement, Pixels, Point, Render, SharedString, Size, Window,
+    WindowControlArea, anchored, canvas, div, fill, point, prelude::*, px, quad, size,
+    transparent_black,
 };
 
 use crate::actions::{TourClose, TourNext};
+use crate::app::sidebar::{EMAIL, row_key};
 use crate::bar::Bar;
 
 /// How wide a card beside a part is, and how wide the card with nothing lit is.
@@ -22,18 +24,15 @@ const CARD_WIDTH: f32 = 292.0;
 const MIDDLE_CARD_WIDTH: f32 = 320.0;
 /// How close a card or bright part may come to the window's edge.
 const WINDOW_MARGIN: f32 = 8.0;
-/// A tab's box reaches this far past its name and count, and is this tall.
-const TAB_BOX_SIDE: f32 = 8.0;
-const TAB_BOX_HEIGHT: f32 = 28.0;
-/// How far the box grows past the bar's field and the plus.
+/// How far the bright part grows past the bar's field and the plus.
 const FIELD_BOX_GROW: f32 = 2.0;
 const PLUS_BOX_GROW: f32 = 1.0;
 /// How close a box may come to the window's edge.
 const BOX_MARGIN: f32 = 4.0;
 /// How wide the line around the bright part is.
 const BOX_LINE: f32 = 2.0;
-/// A card under a tab sits this far under the top bar.
-const TAB_CARD_GAP: f32 = 12.0;
+/// A card beside a row sits this far to its right, and starts this far above it.
+const ROW_CARD_GAP: f32 = 12.0;
 /// A card above the bar or its plus sits this far above the bright part.
 const BAR_CARD_GAP: f32 = 10.0;
 /// How many frames the tour waits for a part that has not been drawn yet before leaving its
@@ -53,12 +52,10 @@ pub enum TourEvent {
 }
 
 /// What one card of the tour lights up.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Spot {
-    /// A mark in the top bar: Today is 0, then the pages, then the lists.
-    Tab(usize),
-    /// The email mark at the right end of the top bar.
-    Email,
+    /// The row of the sidebar with this key.
+    Row(SharedString),
     /// The one-line field at the bottom of the window.
     BarField,
     /// The plus in the bar, or its field when the plus gives no bounds.
@@ -98,7 +95,7 @@ impl TourCard {
 /// is not on screen.
 pub fn own_cards(bar_shown: bool) -> Vec<TourCard> {
     let mut cards = vec![TourCard::new(
-        Spot::Email,
+        Spot::Row(EMAIL.into()),
         "Read and answer your email",
         "Press the envelope to open your Gmail or Outlook email here. Only you can see it.",
     )];
@@ -123,7 +120,7 @@ pub fn own_cards(bar_shown: bool) -> Vec<TourCard> {
 }
 
 /// The cards a tour starts with: the steps of the newest approved item on Today that
-/// has any, for tabs in the workspace, then Blank's own.
+/// has any, for places in the workspace, then Blank's own.
 pub fn first_run_cards(
     workspace: &Workspace,
     today: &[TodayItem],
@@ -137,19 +134,17 @@ pub fn first_run_cards(
         .map(|item| item.tour.as_slice())
         .unwrap_or(&[]);
     for step in steps {
-        if let Some(index) = mark_index(workspace, &step.at) {
-            cards.push(TourCard::new(
-                Spot::Tab(index),
-                step.title.clone(),
-                step.words.clone(),
-            ));
+        if workspace_has(workspace, &step.at) {
+            let spot = Spot::Row(row_key(&step.at));
+            cards.push(TourCard::new(spot, step.title.clone(), step.words.clone()));
         }
     }
-    if !cards.iter().any(|card| card.spot == Spot::Tab(0)) {
+    let today = Spot::Row(row_key(&Place::Today));
+    if !cards.iter().any(|card| card.spot == today) {
         cards.insert(
             0,
             TourCard::new(
-                Spot::Tab(0),
+                today,
                 "Approve what waits here",
                 "Changes you ask for and work Blank prepares wait here, one row each. Nothing happens until you press a row's button.",
             ),
@@ -159,40 +154,17 @@ pub fn first_run_cards(
     cards
 }
 
-/// The mark in the top bar that `place` names, when the workspace has it.
-fn mark_index(workspace: &Workspace, place: &Place) -> Option<usize> {
+fn workspace_has(workspace: &Workspace, place: &Place) -> bool {
     match place {
-        Place::Today => Some(0),
-        Place::Scheduled => Some(1 + workspace.pages.len() + workspace.lists.len()),
-        Place::Page(id) => workspace
-            .pages
-            .iter()
-            .position(|page| &page.id == id)
-            .map(|index| index + 1),
-        Place::List(id) => workspace
-            .lists
-            .iter()
-            .position(|list| &list.id == id)
-            .map(|index| index + 1 + workspace.pages.len()),
+        Place::Today | Place::Scheduled => true,
+        Place::Page(id) => workspace.pages.iter().any(|page| &page.id == id),
+        Place::List(id) => workspace.lists.iter().any(|list| &list.id == id),
     }
-}
-
-/// Whether a tab's bounds are wholly inside the clipped marks row and the window.
-pub fn tab_on_screen(mark: Bounds<Pixels>, row: Bounds<Pixels>, viewport: Size<Pixels>) -> bool {
-    let window = Bounds::new(point(px(0.0), px(0.0)), viewport);
-    inside(mark, row) && inside(mark, window)
-}
-
-fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
-    inner.left() >= outer.left()
-        && inner.right() <= outer.right()
-        && inner.top() >= outer.top()
-        && inner.bottom() <= outer.bottom()
 }
 
 /// Where the card sits in the window.
 enum Placement {
-    Tab { left: f32, top: f32 },
+    Row(Point<Pixels>),
     Bar { left: f32, bottom: f32 },
     Middle,
 }
@@ -201,13 +173,13 @@ enum Placement {
 pub struct Tour {
     cards: Vec<TourCard>,
     at: usize,
-    /// Whether the AI's tab steps have been checked against what is on screen.
-    filtered: bool,
+    /// The card whose row was brought in sight last.
+    revealed: Option<usize>,
     /// Whether a redraw is already asked for once bounds have been drawn.
     waiting: bool,
     /// How many frames in a row the tour has waited for missing bounds.
     waits: u32,
-    tabs: TopBarBounds,
+    sidebar: Entity<Sidebar>,
     bar_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     bar: Entity<Bar>,
     focus_handle: FocusHandle,
@@ -220,20 +192,19 @@ impl Tour {
     pub fn new(
         cards: Vec<TourCard>,
         at: usize,
-        tabs: TopBarBounds,
+        sidebar: Entity<Sidebar>,
         bar_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
         bar: Entity<Bar>,
         cx: &mut Context<Self>,
     ) -> Self {
         let at = at.min(cards.len().saturating_sub(1));
-        let filtered = !cards.iter().any(|card| matches!(card.spot, Spot::Tab(_)));
         Self {
             cards,
             at,
-            filtered,
+            revealed: None,
             waiting: false,
             waits: 0,
-            tabs,
+            sidebar,
             bar_bounds,
             bar,
             focus_handle: cx.focus_handle(),
@@ -313,10 +284,9 @@ impl Tour {
                 .justify_center()
                 .child(body)
                 .into_any_element(),
-            Placement::Tab { left, top } => div()
-                .absolute()
-                .left(px(clamp_left(left, CARD_WIDTH, width)))
-                .top(px(top.max(WINDOW_MARGIN)))
+            Placement::Row(at) => anchored()
+                .position(at)
+                .snap_to_window_with_margin(px(WINDOW_MARGIN))
                 .child(body)
                 .into_any_element(),
             Placement::Bar { left, bottom } => div()
@@ -424,7 +394,7 @@ impl Tour {
                     .justify_between()
                     .w_full()
                     .mt(px(12.0))
-                    .child(div().text_meta().text_color(colors.hint).child(format!(
+                    .child(div().text_body().text_color(colors.soft).child(format!(
                         "{} of {}",
                         self.at + 1,
                         self.cards.len()
@@ -453,35 +423,6 @@ impl Render for Tour {
         let line = colors.focus;
         let viewport = window.viewport_size();
 
-        if !self.filtered {
-            let row = self.tabs.row();
-            let missing = row.is_none()
-                || self.cards.iter().any(|card| match card.spot {
-                    Spot::Tab(index) => self.tabs.mark(index).is_none(),
-                    _ => false,
-                });
-            if missing && self.waits < BOUNDS_WAIT_FRAMES {
-                self.waits += 1;
-                self.ask_again(window, cx);
-                return Appear::new(
-                    "tour-layer",
-                    self.layer(None, None, viewport, scrim, line, cx),
-                )
-                .duration(OPEN);
-            }
-            self.cards.retain(|card| match card.spot {
-                Spot::Tab(index) => row.is_some_and(|row| {
-                    self.tabs
-                        .mark(index)
-                        .is_some_and(|mark| tab_on_screen(mark, row, viewport))
-                }),
-                _ => true,
-            });
-            self.filtered = true;
-            self.at = self.at.min(self.cards.len().saturating_sub(1));
-            self.waits = 0;
-        }
-
         let Some(card) = self.cards.get(self.at).cloned() else {
             return Appear::new(
                 "tour-layer",
@@ -501,25 +442,17 @@ impl Render for Tour {
             .into_any_element();
 
         let mut target: Option<Bounds<Pixels>> = None;
-        let mut tab_top: Option<Pixels> = None;
         let region: Option<u8> = match card.spot {
             Spot::Middle => Some(0),
-            Spot::Tab(index) => match (self.tabs.mark(index), self.tabs.bar()) {
-                (Some(tab), Some(bar)) => {
-                    target = Some(inside_window(tab_box(tab, bar), viewport));
-                    tab_top = Some(bar.bottom());
-                    Some(1)
+            Spot::Row(key) => {
+                if self.revealed != Some(self.at) {
+                    self.revealed = Some(self.at);
+                    self.sidebar
+                        .update(cx, |sidebar, cx| sidebar.reveal(&key, cx));
                 }
-                _ => None,
-            },
-            Spot::Email => match (self.tabs.email(), self.tabs.bar()) {
-                (Some(mark), Some(bar)) => {
-                    target = Some(inside_window(mark_box(mark, bar), viewport));
-                    tab_top = Some(bar.bottom());
-                    Some(1)
-                }
-                _ => None,
-            },
+                target = self.sidebar.read(cx).row_bounds(&key);
+                target.map(|_| 1)
+            }
             Spot::BarField | Spot::Plus => {
                 let raw = if card.spot == Spot::Plus {
                     self.bar
@@ -593,9 +526,9 @@ impl Render for Tour {
 
         let placement = match region {
             0 => Some(Placement::Middle),
-            1 => target.zip(tab_top).map(|(lit, bottom)| Placement::Tab {
-                left: f32::from(lit.left()),
-                top: f32::from(bottom) + TAB_CARD_GAP,
+            1 => target.map(|lit| {
+                let gap = px(ROW_CARD_GAP);
+                Placement::Row(point(lit.right() + gap, lit.top() - gap))
             }),
             _ => target.map(|lit| Placement::Bar {
                 left: f32::from(lit.left()),
@@ -615,25 +548,6 @@ impl Render for Tour {
         )
         .duration(OPEN)
     }
-}
-
-/// A tab's box: 8 px either side of its name and count, 28 px tall, centred in the top bar.
-fn tab_box(tab: Bounds<Pixels>, bar: Bounds<Pixels>) -> Bounds<Pixels> {
-    let height = px(TAB_BOX_HEIGHT);
-    let top = bar.top() + px((f32::from(bar.size.height) - TAB_BOX_HEIGHT) * 0.5);
-    Bounds::new(
-        point(tab.left() - px(TAB_BOX_SIDE), top),
-        size(tab.size.width + px(TAB_BOX_SIDE * 2.0), height),
-    )
-}
-
-/// The email mark's box: as wide as the mark, as tall as a tab's box.
-fn mark_box(mark: Bounds<Pixels>, bar: Bounds<Pixels>) -> Bounds<Pixels> {
-    let tab = tab_box(mark, bar);
-    Bounds::new(
-        point(mark.left(), tab.top()),
-        size(mark.size.width, tab.size.height),
-    )
 }
 
 /// Grows a part's bounds by the box's margin.
@@ -702,7 +616,6 @@ fn paint_scrim(
 mod tests {
     use super::*;
     use blank_core::{ItemState, ListSummary, TourStep};
-    use gpui::size;
 
     fn list(id: &str) -> ListSummary {
         ListSummary {
@@ -716,6 +629,10 @@ mod tests {
             group: None,
             order: None,
         }
+    }
+
+    fn row(place: Place) -> Spot {
+        Spot::Row(row_key(&place))
     }
 
     fn item(id: i64, state: ItemState, tour: Vec<TourStep>) -> TodayItem {
@@ -792,34 +709,24 @@ mod tests {
         ];
         let cards = first_run_cards(&workspace, &today, true);
         assert_eq!(cards.len(), 6);
-        assert_eq!(cards[0].spot, Spot::Tab(0));
+        assert_eq!(cards[0].spot, row(Place::Today));
         assert_eq!(cards[0].title, "Start on Today");
-        assert_eq!(cards[1].spot, Spot::Tab(2));
+        assert_eq!(cards[1].spot, row(Place::List("jobs".to_string())));
         assert_eq!(cards[1].title, "Jobs");
-        assert_eq!(cards[2].spot, Spot::Email);
+        assert_eq!(cards[2].spot, Spot::Row(EMAIL.into()));
         assert_eq!(cards[3].spot, Spot::BarField);
         assert_eq!(cards[5].spot, Spot::Middle);
         assert_eq!(cards[5].button(), "Done");
 
         let without_today = first_run_cards(&workspace, &today[..1], true);
         assert_eq!(without_today.len(), 6);
-        assert_eq!(without_today[0].spot, Spot::Tab(0));
+        assert_eq!(without_today[0].spot, row(Place::Today));
         assert_eq!(without_today[0].title, "Approve what waits here");
         assert_eq!(
             without_today[0].words,
             "Changes you ask for and work Blank prepares wait here, one row each. Nothing happens until you press a row's button."
         );
-        assert_eq!(without_today[1].spot, Spot::Tab(1));
+        assert_eq!(without_today[1].spot, row(Place::List("leads".to_string())));
         assert_eq!(without_today[1].title, "Old");
-    }
-
-    #[test]
-    fn a_tab_is_kept_only_when_whole_inside_the_row_and_window() {
-        let row = Bounds::new(point(px(0.0), px(0.0)), size(px(300.0), px(40.0)));
-        let viewport = size(px(400.0), px(300.0));
-        let whole = Bounds::new(point(px(100.0), px(0.0)), size(px(80.0), px(40.0)));
-        let cut = Bounds::new(point(px(250.0), px(0.0)), size(px(80.0), px(40.0)));
-        assert!(tab_on_screen(whole, row, viewport));
-        assert!(!tab_on_screen(cut, row, viewport));
     }
 }

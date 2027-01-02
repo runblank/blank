@@ -6,7 +6,7 @@ mod macos {
 
     use anyhow::Result;
     use blank::actions::bind_default_keys;
-    use blank::app::BlankWindow;
+    use blank::app::{BlankWindow, sidebar::row_key};
     use blank::bar::Bar;
     use blank::file_view::{DownloadFailure, FilePreview, FileState, OpenFailure};
     use blank::first_run::{
@@ -1248,22 +1248,22 @@ mod macos {
     fn tour_cards() -> Vec<TourCard> {
         let mut cards = vec![
             TourCard::new(
-                Spot::Tab(0),
+                Spot::Row(row_key(&Place::Today)),
                 "Approve what waits here",
                 "A new job, its invoice and each payment wait here as rows. Nothing happens until you approve a row.",
             ),
             TourCard::new(
-                Spot::Tab(1),
+                Spot::Row(row_key(&Place::List("leads".to_string()))),
                 "Add each new lead",
                 "Put every enquiry in as a lead. When its quote is signed, the job and its invoice wait on Today for your approval.",
             ),
             TourCard::new(
-                Spot::Tab(2),
+                Spot::Row(row_key(&Place::List("jobs".to_string()))),
                 "Follow each job",
                 "A job shows its start date and who is on it. Mark it done and its invoice is ready to send.",
             ),
             TourCard::new(
-                Spot::Tab(3),
+                Spot::Row(row_key(&Place::List("invoices".to_string()))),
                 "See what is owed",
                 "Each invoice shows what is still open. A payment that arrives waits on Today for your approval.",
             ),

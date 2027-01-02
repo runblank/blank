@@ -12,14 +12,15 @@ use crate::{cloud::CloudNotice, plan::CloudPlan, settings::SettingsPart, update:
 
 const TODAY: &str = "today";
 const SCHEDULED: &str = "scheduled";
-const EMAIL: &str = "email";
+/// What the sidebar names the row of Email.
+pub const EMAIL: &str = "email";
 const WHATSAPP: &str = "whatsapp";
 const SETTINGS: &str = "settings";
 const PAGE: &str = "page:";
 const LIST: &str = "list:";
 
 /// What the sidebar names the row of a place.
-fn row_key(place: &Place) -> SharedString {
+pub fn row_key(place: &Place) -> SharedString {
     match place {
         Place::Today => TODAY.into(),
         Place::Scheduled => SCHEDULED.into(),

@@ -13,8 +13,8 @@ use blank_core::{
 use blank_protocol::{AccountStanding, Changed, ContextItem, MailFolder, MailStanding, Mailbox};
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    BackLink, Button, HeaderScope, TextStyles, Toast, ToastEvent, ToastHolder, ToastTone,
-    TopBarBounds, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize, logo_strip,
+    BackLink, Button, HeaderScope, TextStyles, Toast, ToastEvent, ToastHolder, ToastTone, UI_FONT,
+    ViewHeader, WorkingRing, WorkingRingSize, logo_strip,
     motion::{Appear, Leave, OPEN, QUICK, Side},
     ui_font_features,
 };
@@ -106,7 +106,7 @@ struct OpenSheet {
     _events: Subscription,
 }
 
-mod sidebar;
+pub mod sidebar;
 mod whatsapp;
 
 /// Settings the window has open.
@@ -342,7 +342,6 @@ pub struct BlankWindow {
     /// The toast stack drawn above the bar on every view of the workspace.
     toasts: Entity<ToastHolder>,
     /// Where the top bar's tabs were last drawn, for the tour.
-    top_bar_bounds: TopBarBounds,
     /// Where the bar was last drawn, in window coordinates, for the tour.
     bar_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// The tour the window is showing, when one is.
@@ -595,7 +594,6 @@ impl BlankWindow {
             toast_actions: HashMap::new(),
             shown_tells: Vec::new(),
             next_toast: 0,
-            top_bar_bounds: TopBarBounds::new(),
             bar_bounds: Rc::new(RefCell::new(None)),
             tour: None,
             tour_approved: false,
@@ -1679,10 +1677,10 @@ impl BlankWindow {
         if self.preview {
             return;
         }
-        let tabs = self.top_bar_bounds.clone();
+        let sidebar = self.sidebar.view.clone();
         let bar_bounds = self.bar_bounds.clone();
         let bar = self.bar.clone();
-        let tour = cx.new(|cx| Tour::new(cards, at, tabs, bar_bounds, bar, cx));
+        let tour = cx.new(|cx| Tour::new(cards, at, sidebar, bar_bounds, bar, cx));
         let handle = tour.read(cx).focus_handle(cx);
         let events = cx.subscribe_in(&tour, window, |this, _, _: &TourEvent, window, cx| {
             if this.tour.is_some() {
