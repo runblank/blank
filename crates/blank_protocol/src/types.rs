@@ -320,6 +320,12 @@ pub enum ContextItem {
         /// The stored value of the row's file field.
         value: String,
     },
+    /// The person was on the Scheduled page.
+    Scheduled {
+        /// The action that was open on it.
+        #[serde(default)]
+        proposal: Option<i64>,
+    },
 }
 
 /// Asks the server to begin signing in. It has no `Debug`, so that the address is not

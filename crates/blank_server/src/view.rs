@@ -359,6 +359,7 @@ pub(crate) async fn write(
                 };
                 Found::RowFile { at, path }
             }
+            ContextItem::Scheduled { .. } => continue,
             ContextItem::ListRow { list, cells, opens } => {
                 let name = lists
                     .as_ref()
