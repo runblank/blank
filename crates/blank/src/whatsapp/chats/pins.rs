@@ -10,6 +10,11 @@ use crate::whatsapp::parts::{When, popup_frame};
 /// For how many days a message can be pinned.
 pub const PIN_FOR: [(u32, &str); 3] = [(1, "24 hours"), (7, "7 days"), (30, "30 days")];
 
+/// How high the line of a pinned message is.
+const LINE: f32 = 20.0;
+/// The room the words of a pinned message keep beside the day it stays until.
+const WORDS_LEAST: f32 = 150.0;
+
 /// One pinned message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pin {
@@ -39,13 +44,33 @@ pub fn pin_row(pin: &Pin, first: bool, unpin: Button, cx: &App) -> Div {
                 .size(px(13.0))
                 .text_color(colors.soft),
         )
-        .child(div().flex_1().min_w_0().truncate().child(pin.words.clone()))
+        // Where the day has no room beside the words, it wraps onto a second line, which
+        // doesn't show.
         .child(
             div()
-                .flex_none()
-                .text_size(px(12.0))
-                .text_color(colors.soft)
-                .child(format!("until {}", When::at(pin.until).full_date())),
+                .flex()
+                .flex_1()
+                .flex_wrap()
+                .gap_x(px(8.0))
+                .min_w_0()
+                .h(px(LINE))
+                .overflow_hidden()
+                .line_height(px(LINE))
+                .child(
+                    div()
+                        .flex_grow(1.0)
+                        .flex_basis(px(WORDS_LEAST))
+                        .min_w_0()
+                        .truncate()
+                        .child(pin.words.clone()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(12.0))
+                        .text_color(colors.soft)
+                        .child(format!("until {}", When::at(pin.until).full_date())),
+                ),
         )
         .child(unpin.quiet().soft().low(24.0))
 }
