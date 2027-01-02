@@ -595,8 +595,8 @@ fn guide_takes() -> Value {
             "about": {
                 "type": "string",
                 "description": "One topic: lists, sheets, facts, changes, rows, cards, \
-                                editing, layout, pages, actions, people or files. Leave it \
-                                out for where the manual begins.",
+                                scheduling, editing, layout, pages, actions, people or \
+                                files. Leave it out for where the manual begins.",
             },
         },
         "additionalProperties": false,
