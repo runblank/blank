@@ -1546,6 +1546,63 @@ fn same_color(a: Hsla, b: Hsla) -> bool {
         && a.a.to_bits() == b.a.to_bits()
 }
 
+/// A share from 0 to 1 that moves to a new value over [`QUICK`], for something that comes and
+/// goes in place.
+///
+/// This is plain arithmetic, as [`Tint`] is for a colour: request animation frames while
+/// [`Fade::set`] says it is moving.
+#[derive(Clone, Copy, Debug)]
+pub struct Fade {
+    from: f32,
+    to: f32,
+    start: Option<Instant>,
+    duration: Duration,
+}
+
+impl Fade {
+    /// Starts at rest showing `value`.
+    pub fn new(value: f32) -> Self {
+        Self {
+            from: value,
+            to: value,
+            start: None,
+            duration: QUICK,
+        }
+    }
+
+    /// Sets how long a move takes. Defaults to [`QUICK`].
+    pub fn duration(mut self, duration: Duration) -> Self {
+        self.duration = duration;
+        self
+    }
+
+    /// Moves toward `value` from what is shown at `now`, and returns whether it is moving.
+    /// With `still` it stands at `value` at once.
+    pub fn set(&mut self, value: f32, now: Instant, still: bool) -> bool {
+        if still {
+            (self.from, self.to, self.start) = (value, value, None);
+        } else if self.to != value {
+            (self.from, self.to, self.start) = (self.value(now), value, Some(now));
+        }
+        self.moving(now)
+    }
+
+    /// The share shown at `now`.
+    pub fn value(&self, now: Instant) -> f32 {
+        let Some(start) = self.start.filter(|_| self.moving(now)) else {
+            return self.to;
+        };
+        let elapsed = now.saturating_duration_since(start).as_secs_f32();
+        self.from + (self.to - self.from) * ease(elapsed / self.duration.as_secs_f32())
+    }
+
+    /// Whether the share is still moving at `now`.
+    pub fn moving(&self, now: Instant) -> bool {
+        self.start
+            .is_some_and(|start| now.saturating_duration_since(start) < self.duration)
+    }
+}
+
 /// Gives a control by one pixel while the mouse is held down on it.
 ///
 /// The shift is immediate, with no animation frames, and moves only this
