@@ -204,6 +204,7 @@ impl TodayItem {
             _ => Vec::new(),
         };
         let more = text(card.get("more"));
+        let table = card.get("table").and_then(ProofTable::from_card);
         let step = card
             .get("step")
             .and_then(|step| PersonsStep::deserialize(step).ok());
@@ -213,6 +214,7 @@ impl TodayItem {
             || !facts.is_empty()
             || !lines.is_empty()
             || more.is_some()
+            || table.is_some()
         {
             Some(Proof {
                 source,
@@ -220,6 +222,7 @@ impl TodayItem {
                 facts,
                 lines,
                 more,
+                table,
             })
         } else {
             None
@@ -405,7 +408,12 @@ mod tests {
                 {"name": "Alder", "detail": "Gutter repair", "amount": "$1,450"},
                 {"detail": "no name"}
             ],
-            "more": "8 more"
+            "more": "8 more",
+            "table": {
+                "columns": ["Service", "Now"],
+                "rows": [["Gutter cleaning", 180, "left over"], ["Roof inspection"], "bad row"],
+                "more": "33 more services"
+            }
         }"#;
         let prepared = Moment {
             clock: "9:12 am".to_string(),
@@ -461,6 +469,14 @@ mod tests {
                         amount: "$1,450".to_string(),
                     }],
                     more: Some("8 more".to_string()),
+                    table: Some(ProofTable {
+                        columns: vec!["Service".to_string(), "Now".to_string()],
+                        rows: vec![
+                            vec!["Gutter cleaning".to_string(), "180".to_string()],
+                            vec!["Roof inspection".to_string(), String::new()],
+                        ],
+                        more: Some("33 more services".to_string()),
+                    }),
                 }),
                 email: None,
                 lines: Vec::new(),
@@ -842,6 +858,52 @@ pub struct Proof {
     pub lines: Vec<ProofLine>,
     /// A closing line under the lines, such as how many more there are.
     pub more: Option<String>,
+    /// What changes, as a table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<ProofTable>,
+}
+
+/// What a row changes, as a table.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProofTable {
+    pub columns: Vec<String>,
+    /// The rows, each with one text for every column.
+    pub rows: Vec<Vec<String>>,
+    /// A closing line under the rows, such as how many more there are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more: Option<String>,
+}
+
+impl ProofTable {
+    /// Reads a table from a card. A cell that is missing is left empty and one too many is
+    /// left out, so every row is as wide as the table. `None` without columns or rows.
+    fn from_card(table: &serde_json::Value) -> Option<ProofTable> {
+        let words = |cells: &[serde_json::Value]| -> Vec<String> {
+            cells
+                .iter()
+                .map(|cell| text(Some(cell)).unwrap_or_default())
+                .collect()
+        };
+        let columns = words(table.get("columns")?.as_array()?);
+        let rows: Vec<Vec<String>> = table
+            .get("rows")?
+            .as_array()?
+            .iter()
+            .filter_map(|row| {
+                let mut cells = words(row.as_array()?);
+                cells.resize(columns.len(), String::new());
+                Some(cells)
+            })
+            .collect();
+        if columns.is_empty() || rows.is_empty() {
+            return None;
+        }
+        Some(ProofTable {
+            columns,
+            rows,
+            more: text(table.get("more")),
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
