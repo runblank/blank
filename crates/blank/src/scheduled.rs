@@ -9,8 +9,8 @@ use blank_protocol::{ScheduledOf, ScheduledPart, ScheduledRow, ScheduledRows, Sc
 use blank_theme::ActiveTheme;
 use blank_ui::{Mark, MarkKind, RunningRing, TextStyles};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, IntoElement, Render, ScrollHandle, Subscription, Task,
-    Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, Focusable, IntoElement, Render, ScrollHandle,
+    Subscription, Task, Window, div, point, prelude::*, px,
 };
 
 use crate::{
@@ -18,6 +18,7 @@ use crate::{
     room::Room,
     side_list::{ListMotion, ROW_MARK, SideRow, first_draw, group_title, side_width},
     store::{Store, StoreEvent},
+    whatsapp::parts::{FindEvent, FindField},
 };
 use opened::{progress_line, progress_words, running_since};
 use parts::{Drawn, PAGE, PARTS, PartRows, Parts};
@@ -29,9 +30,11 @@ const NEAR: f32 = 300.0;
 pub struct ScheduledView {
     store: Option<Entity<Store>>,
     _news: Option<Subscription>,
-    /// The rows, and whether they were read.
+    find: Entity<FindField>,
+    _find: Subscription,
+    /// The rows, once they were read, with the words they were searched with.
     parts: Parts,
-    found: bool,
+    found: Option<String>,
     /// Whether something changed since the rows were read.
     stale: bool,
     reading: Option<Task<()>>,
@@ -43,12 +46,19 @@ pub struct ScheduledView {
 }
 
 impl ScheduledView {
-    pub fn new(_: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let find = cx.new(|cx| FindField::new("Search", window, cx).without_cross());
+        let find_events = cx.subscribe(&find, |this, _, event, cx| match event {
+            FindEvent::Changed => this.read_again(cx),
+            FindEvent::Key(_) => {}
+        });
         Self {
             store: None,
             _news: None,
+            find,
+            _find: find_events,
             parts: Parts::default(),
-            found: false,
+            found: None,
             stale: true,
             reading: None,
             opened: None,
@@ -71,8 +81,9 @@ impl ScheduledView {
 
     /// Forgets what was read, as when the window goes to another workspace.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.find.update(cx, |find, cx| find.set_words("", cx));
         self.parts = Parts::default();
-        self.found = false;
+        self.found = None;
         self.stale = true;
         self.reading = None;
         self.opened = None;
@@ -85,13 +96,18 @@ impl ScheduledView {
         cx.notify();
     }
 
+    fn words(&self, cx: &App) -> String {
+        self.find.read(cx).words(cx).to_string()
+    }
+
     /// Reads the first rows of every part.
     fn read(&mut self, cx: &mut Context<Self>) {
         let Some(store) = self.store.clone() else {
             return;
         };
+        let words = self.words(cx);
         let store = store.read(cx);
-        let firsts = PARTS.map(|part| ask(store, part, cx));
+        let firsts = PARTS.map(|part| ask(store, part, &words, cx));
         let [Some(running), Some(scheduled), Some(completed)] = firsts else {
             return;
         };
@@ -100,7 +116,7 @@ impl ScheduledView {
             let firsts = (running.await, scheduled.await, completed.await);
             if let (Ok(running), Ok(scheduled), Ok(completed)) = firsts {
                 let firsts = [running, scheduled, completed];
-                this.update(cx, |this, cx| this.take_firsts(firsts, cx))
+                this.update(cx, |this, cx| this.take_firsts(&words, firsts, cx))
                     .ok();
             }
             this.update(cx, |this, cx| {
@@ -112,8 +128,8 @@ impl ScheduledView {
     }
 
     /// Takes the first rows of every part.
-    fn take_firsts(&mut self, firsts: [ScheduledRows; 3], cx: &mut Context<Self>) {
-        let anew = !std::mem::replace(&mut self.found, true);
+    fn take_firsts(&mut self, words: &str, firsts: [ScheduledRows; 3], cx: &mut Context<Self>) {
+        let anew = self.found.as_deref() != Some(words);
         for (part, rows) in PARTS.into_iter().zip(firsts) {
             let known = self.parts.part_mut(part);
             if anew {
@@ -124,9 +140,17 @@ impl ScheduledView {
             }
         }
         if anew {
+            self.found = Some(words.to_string());
+            self.scroll.set_offset(point(px(0.0), px(0.0)));
             self.motion.start_anew();
         }
         cx.notify();
+    }
+
+    /// Puts the keyboard in the search field.
+    pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
+        let field = self.find.focus_handle(cx);
+        window.focus(&field, cx);
     }
 
     /// From where to where the list is in sight.
@@ -147,11 +171,12 @@ impl ScheduledView {
 fn ask(
     store: &Store,
     part: ScheduledPart,
+    words: &str,
     cx: &App,
 ) -> Option<Task<anyhow::Result<ScheduledRows>>> {
     let asked = ScheduledOf {
         part,
-        find: String::new(),
+        find: words.to_string(),
         after: None,
         limit: PAGE,
     };
@@ -251,6 +276,13 @@ impl ScheduledView {
             .iter()
             .flat_map(|part| self.part(part, clock, cx))
             .collect();
+        let nothing = children.is_empty().then(|| {
+            div()
+                .p(px(26.0))
+                .text_body()
+                .text_color(colors.soft)
+                .child("Nothing found.")
+        });
         let list = div()
             .id("scheduled-list")
             .flex()
@@ -261,7 +293,9 @@ impl ScheduledView {
             .track_scroll(&self.scroll)
             .px(px(8.0))
             .pb(px(8.0))
+            .children(nothing)
             .children(children);
+        let find = div().flex_none().mt(px(12.0)).mr(px(12.0)).ml(px(18.0));
         div()
             .flex()
             .flex_col()
@@ -270,6 +304,7 @@ impl ScheduledView {
             .min_h_0()
             .border_r_1()
             .border_color(colors.line)
+            .child(find.child(self.find.clone()))
             .child(self.motion.frame(self.scroll.offset(), list))
     }
 }
@@ -286,10 +321,10 @@ impl Render for ScheduledView {
             .min_h_0()
             .size_full()
             .child(self.room.probe(cx.entity().downgrade()));
-        if !self.found {
+        let Some(found) = &self.found else {
             return page;
-        }
-        if self.parts.is_empty() {
+        };
+        if found.is_empty() && self.parts.is_empty() && self.words(cx).is_empty() {
             return page.child(
                 div()
                     .flex()

@@ -530,7 +530,7 @@ impl BlankWindow {
             today,
             _today_subscription: today_subscription,
             _today_decisions: today_decisions,
-            scheduled: cx.new(ScheduledView::new),
+            scheduled: cx.new(|cx| ScheduledView::new(window, cx)),
             first_run,
             first_run_preview: None,
             shown_step: None,
@@ -4768,7 +4768,7 @@ impl BlankWindow {
         cx.notify();
     }
 
-    /// Cmd+F puts the keyboard in the open list's search field and selects its text.
+    /// Cmd+F puts the keyboard in the search field of the open list or page.
     fn focus_list_search(
         &mut self,
         _: &FocusListSearch,
@@ -4783,11 +4783,15 @@ impl BlankWindow {
         {
             return;
         }
-        if !matches!(self.current_place(), Place::List(_)) {
-            return;
+        match self.current_place() {
+            Place::List(_) => self
+                .list
+                .update(cx, |list, cx| list.focus_search(window, cx)),
+            Place::Scheduled => self
+                .scheduled
+                .update(cx, |view, cx| view.focus_search(window, cx)),
+            Place::Today | Place::Page(_) => {}
         }
-        self.list
-            .update(cx, |list, cx| list.focus_search(window, cx));
     }
 
     /// Whether the open list is still being read.
