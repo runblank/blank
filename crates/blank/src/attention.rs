@@ -2,6 +2,8 @@
 
 use blank_core::{ListLook, TodayItem};
 
+use crate::store_scheduled::ActionStep;
+
 /// The words of a toast that says a change made by hand was saved.
 pub const SAVED: &str = "Saved.";
 /// The words of a toast that says a row was added by hand.
@@ -52,6 +54,8 @@ pub enum ToastAction {
     Show(i64),
     /// Put back this list's columns as they were before an arrangement.
     PutBack { list: String, look: ListLook },
+    /// Take back what was done with the action that has this id and a time.
+    Step { id: i64, back: ActionStep },
     /// Open the computer's page where somebody lets Blank use the microphone.
     MicrophoneSettings,
 }

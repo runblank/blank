@@ -10,10 +10,13 @@ use blank_protocol::{
     ScheduledState,
 };
 use blank_theme::ActiveTheme;
-use blank_ui::{Mark, MarkKind, RunningRing, TextStyles};
+use blank_ui::{
+    Button, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, RunningRing, TextStyles,
+    motion::Appear,
+};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, Focusable, IntoElement, Render, ScrollHandle,
-    Subscription, Task, Window, div, point, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, EventEmitter, Focusable, IntoElement, Render,
+    ScrollHandle, Subscription, Task, Window, div, point, prelude::*, px,
 };
 
 use crate::{
@@ -21,6 +24,7 @@ use crate::{
     room::Room,
     side_list::{ListMotion, ROW_MARK, SideRow, first_draw, group_title, side_width},
     store::{Store, StoreEvent},
+    store_scheduled::ActionStep,
     whatsapp::parts::{FindEvent, FindField, FindKey},
 };
 use opened::{how_it_stands, progress_line, progress_words, running_since, what_it_does};
@@ -32,6 +36,23 @@ const NEAR: f32 = 300.0;
 const MANY: usize = 500;
 /// How near the end of the rows the next page is read.
 const AHEAD: f32 = 1000.0;
+/// What is said when a decision didn't reach the workspace.
+const NOT_DONE: &str = "Blank could not do this. Nothing was changed.";
+
+/// What the page tells the window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScheduledEvent {
+    /// Something was done that `back` takes back. The words say what.
+    Done {
+        id: i64,
+        words: String,
+        back: ActionStep,
+    },
+    /// Something was not done. The words say why.
+    Refused(String),
+}
+
+impl EventEmitter<ScheduledEvent> for ScheduledView {}
 
 /// The page of the actions that run at a time of their own.
 pub struct ScheduledView {
@@ -39,6 +60,8 @@ pub struct ScheduledView {
     _news: Option<Subscription>,
     find: Entity<FindField>,
     _find: Subscription,
+    menu: Entity<RowMenu>,
+    _menu: Subscription,
     /// The rows, once they were read, with the words they were searched with.
     parts: Parts,
     found: Option<String>,
@@ -50,6 +73,11 @@ pub struct ScheduledView {
     opened: Option<i64>,
     action: Option<ScheduledAction>,
     opening: Option<Task<()>>,
+    /// The action a decision is under way for.
+    deciding: Option<i64>,
+    /// The action drawn last and how it stood, and how often its button changed.
+    shown: Option<(i64, ScheduledState)>,
+    button_turn: u64,
     scroll: ScrollHandle,
     motion: ListMotion<ScheduledPart>,
     room: Room,
@@ -64,11 +92,22 @@ impl ScheduledView {
             FindEvent::Key(FindKey::Up) => this.move_cursor(-1, cx),
             FindEvent::Key(FindKey::Enter) => {}
         });
+        let items = vec![
+            RowMenuItem::new("Run now"),
+            RowMenuItem::new("Cancel action").dangerous(),
+        ];
+        let menu = cx.new(|cx| RowMenu::new(items, cx).short());
+        let menu_events = cx.subscribe(&menu, |this, _, event, cx| match event {
+            RowMenuEvent::Taken(0) => this.decide(ActionStep::Run, cx),
+            RowMenuEvent::Taken(_) => this.decide(ActionStep::Cancel, cx),
+        });
         Self {
             store: None,
             _news: None,
             find,
             _find: find_events,
+            menu,
+            _menu: menu_events,
             parts: Parts::default(),
             found: None,
             stale: true,
@@ -77,6 +116,9 @@ impl ScheduledView {
             opened: None,
             action: None,
             opening: None,
+            deciding: None,
+            shown: None,
+            button_turn: 0,
             scroll: ScrollHandle::new(),
             motion: ListMotion::default(),
             room: Room::new(),
@@ -105,6 +147,7 @@ impl ScheduledView {
         self.opened = None;
         self.action = None;
         self.opening = None;
+        self.deciding = None;
         cx.notify();
     }
 
@@ -404,6 +447,71 @@ impl ScheduledView {
         }
     }
 
+    /// Does `step` with the opened action, and says what was done when it can be taken back.
+    fn decide(&mut self, step: ActionStep, cx: &mut Context<Self>) {
+        let Some(row) = self.opened_row() else {
+            return;
+        };
+        let id = row.id;
+        let said = match step {
+            ActionStep::Cancel => Some(("Canceled".to_string(), ActionStep::PutBack)),
+            ActionStep::Undo => Some(("Undone".to_string(), ActionStep::Run)),
+            _ => None,
+        };
+        self.step(id, step, said, cx);
+    }
+
+    /// Takes back what a note told, and opens the action again.
+    pub fn take_back(&mut self, id: i64, back: ActionStep, cx: &mut Context<Self>) {
+        self.step(id, back, None, cx);
+    }
+
+    fn step(
+        &mut self,
+        id: i64,
+        step: ActionStep,
+        said: Option<(String, ActionStep)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.deciding == Some(id) {
+            return;
+        }
+        let store = self.store.clone();
+        let asked =
+            store.and_then(|store| store.update(cx, |store, cx| store.step_action(id, step, cx)));
+        let Some(asked) = asked else {
+            cx.emit(ScheduledEvent::Refused(NOT_DONE.to_string()));
+            return;
+        };
+        self.deciding = Some(id);
+        cx.spawn(async move |this, cx| {
+            let result = asked.await;
+            this.update(cx, |this, cx| {
+                this.deciding = None;
+                let refusal = match result {
+                    Ok(decided) if decided.done => {
+                        if let Some((words, back)) = said {
+                            cx.emit(ScheduledEvent::Done { id, words, back });
+                        } else if matches!(step, ActionStep::PutBack | ActionStep::Run) {
+                            this.open(id, cx);
+                        }
+                        None
+                    }
+                    Ok(decided) => Some(decided.refusal.unwrap_or_default()),
+                    Err(_) => Some(String::new()),
+                };
+                if let Some(words) = refusal {
+                    let said = Some(words).filter(|words| !words.trim().is_empty());
+                    let words = said.unwrap_or_else(|| NOT_DONE.to_string());
+                    cx.emit(ScheduledEvent::Refused(words));
+                }
+                this.read_again(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn zone(&self, cx: &App) -> Option<String> {
         let store = self.store.as_ref()?;
         store.read(cx).time_zone().map(str::to_string)
@@ -577,18 +685,69 @@ impl ScheduledView {
             .child(self.motion.frame(self.scroll.offset(), list))
     }
 
+    /// The button for the opened action as it stands.
+    fn button(&self, row: &ScheduledRow, cx: &mut Context<Self>) -> Option<Button> {
+        let action = self
+            .action
+            .as_ref()
+            .filter(|action| action.row.id == row.id);
+        let button = |id: &'static str, label: &'static str| {
+            Button::new((id, row.id.unsigned_abs()), label).plain()
+        };
+        let step = |id, label, step: ActionStep| {
+            button(id, label).on_click(cx.listener(move |this, _, _, cx| this.decide(step, cx)))
+        };
+        let button = match row.state {
+            ScheduledState::Running => step("scheduled-stop", "Stop", ActionStep::Stop),
+            ScheduledState::Completed if action?.undo => {
+                step("scheduled-undo", "Undo", ActionStep::Undo)
+            }
+            ScheduledState::Failed if action?.again => {
+                step("scheduled-again", "Try again", ActionStep::Run)
+            }
+            _ => return None,
+        };
+        Some(button)
+    }
+
     /// The opened action.
-    fn pane(&self, row: &ScheduledRow, clock: &ActionClock, cx: &mut Context<Self>) -> AnyElement {
+    fn pane(
+        &mut self,
+        row: &ScheduledRow,
+        clock: &ActionClock,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // A button that takes the place of another one fades in, as on Today.
+        let before = self.shown.replace((row.id, row.state));
+        let still = before.is_none_or(|(id, _)| id != row.id);
+        if before != self.shown {
+            self.button_turn = self.button_turn.wrapping_add(1);
+        }
         let colors = cx.theme().colors;
         let action = self
             .action
             .as_ref()
             .filter(|action| action.row.id == row.id);
         let name = div()
+            .flex_1()
+            .min_w_0()
             .text_title()
             .text_color(colors.ink)
             .child(row.name.clone());
+        let menu = (row.state == ScheduledState::Scheduled).then(|| self.menu.clone());
+        let head = div()
+            .flex()
+            .items_start()
+            .gap(px(12.0))
+            .child(name)
+            .children(menu);
         let why = action.and_then(|action| action.why.as_deref());
+        let button = div().flex().gap(px(6.0)).children(self.button(row, cx));
+        let button = div()
+            .mt(px(14.0))
+            .mb(px(18.0))
+            .when(action.is_none(), |this| this.min_h(px(28.0)))
+            .child(Appear::new(("scheduled-button", self.button_turn), button).skip(still));
         div()
             .id(("scheduled-pane", row.id.unsigned_abs()))
             .flex_1()
@@ -598,9 +757,9 @@ impl ScheduledView {
             .pt(px(20.0))
             .px(px(26.0))
             .pb(px(26.0))
-            .child(name)
+            .child(head)
             .child(how_it_stands(row, why, clock, cx))
-            .child(div().h(px(18.0)))
+            .child(button)
             .children(action.map(|action| what_it_does(action, clock, cx)))
             .into_any_element()
     }

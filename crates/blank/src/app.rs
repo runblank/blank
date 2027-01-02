@@ -54,7 +54,7 @@ use crate::{
         self, CopyDisplay, CopyDownload, CopyProblem, CopyTarget, DataState, DownloadPurpose,
     },
     room::Room,
-    scheduled::ScheduledView,
+    scheduled::{ScheduledEvent, ScheduledView},
     settings::{
         AccountDetails, AiDetails, CodeBox, SettingsEvent, SettingsPart, SettingsValues,
         SettingsView, SetupFailure, SetupFailureReason, SetupStep, failure_line, state_line,
@@ -227,6 +227,7 @@ pub struct BlankWindow {
     _today_subscription: Subscription,
     _today_decisions: Subscription,
     scheduled: Entity<ScheduledView>,
+    _scheduled_events: Subscription,
     /// The first-run screen shown in place of Today and the lists while a workspace is on its
     /// first run.
     first_run: Entity<FirstRunView>,
@@ -449,6 +450,10 @@ impl BlankWindow {
         let today_decisions = cx.subscribe(&today, |this, _, event: &TodayEvent, cx| {
             this.today_event(event, cx);
         });
+        let scheduled = cx.new(|cx| ScheduledView::new(window, cx));
+        let scheduled_events = cx.subscribe(&scheduled, |this, _, event, cx| {
+            this.scheduled_event(event, cx);
+        });
         let list = cx.new(|_| ListView::new());
         let chosen_finds = list.read(cx).find_book();
         let list_matching: MatchingCell = list.read(cx).matching_count();
@@ -530,7 +535,8 @@ impl BlankWindow {
             today,
             _today_subscription: today_subscription,
             _today_decisions: today_decisions,
-            scheduled: cx.new(|cx| ScheduledView::new(window, cx)),
+            scheduled,
+            _scheduled_events: scheduled_events,
             first_run,
             first_run_preview: None,
             shown_step: None,
@@ -1488,6 +1494,7 @@ impl BlankWindow {
         let words = words.into();
         let action_word = match &action {
             Some(attention::ToastAction::Undo(_))
+            | Some(attention::ToastAction::Step { .. })
             | Some(attention::ToastAction::PutBack { .. }) => Some(attention::UNDO.to_string()),
             Some(attention::ToastAction::Show(_)) => Some(attention::SHOW.to_string()),
             Some(attention::ToastAction::MicrophoneSettings) => Some(SETTINGS_LABEL.to_string()),
@@ -1509,6 +1516,7 @@ impl BlankWindow {
         let mut toast = Toast::new(id, words).tone(tone);
         match &action {
             Some(attention::ToastAction::Undo(_))
+            | Some(attention::ToastAction::Step { .. })
             | Some(attention::ToastAction::PutBack { .. }) => toast = toast.action(attention::UNDO),
             Some(attention::ToastAction::Show(_)) => toast = toast.action(attention::SHOW),
             Some(attention::ToastAction::MicrophoneSettings) => {
@@ -1535,6 +1543,9 @@ impl BlankWindow {
                     attention::ToastAction::PutBack { list, look } => {
                         self.put_back_look(&list, look, cx)
                     }
+                    attention::ToastAction::Step { id, back } => self
+                        .scheduled
+                        .update(cx, |view, cx| view.take_back(id, back, cx)),
                     attention::ToastAction::MicrophoneSettings => blank_mic::open_privacy_page(),
                 }
             }
@@ -5102,6 +5113,17 @@ impl BlankWindow {
                 })
                 .detach();
             }
+        }
+    }
+
+    /// Says what came of a decision about an action that has a time.
+    fn scheduled_event(&mut self, event: &ScheduledEvent, cx: &mut Context<Self>) {
+        match event.clone() {
+            ScheduledEvent::Done { id, words, back } => {
+                let undo = attention::ToastAction::Step { id, back };
+                self.show_toast(words, ToastTone::Plain, Some(undo), cx);
+            }
+            ScheduledEvent::Refused(words) => self.show_toast(words, ToastTone::Bad, None, cx),
         }
     }
 
