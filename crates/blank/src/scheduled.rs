@@ -1,3 +1,5 @@
+pub mod parts;
+
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*};
 
 /// The page of the actions that run at a time of their own.
