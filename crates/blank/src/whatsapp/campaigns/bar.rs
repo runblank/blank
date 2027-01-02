@@ -6,7 +6,9 @@ use blank_ui::{PickChoice, Segmented};
 use gpui::{App, Context, Div, Entity, SharedString, Window, prelude::*, px};
 
 use super::list::CampaignList;
-use crate::whatsapp::parts::{Filter, SpanChoice, amount::count, filter_bar, list_count};
+use crate::whatsapp::parts::{
+    Filter, SpanChoice, amount::count, bar_choices, filter_bar, list_count,
+};
 
 /// The room the line needs without how many there are.
 const LINE: f32 = 770.0;
@@ -100,7 +102,7 @@ impl CampaignList {
         });
         let first = vec![
             self.find.clone().into_any_element(),
-            self.tabs.clone().into_any_element(),
+            bar_choices(&self.tabs),
         ];
         let words = words.map(|words| list_count(words, cx));
         let room = self.table.read(cx).width(window);

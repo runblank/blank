@@ -2,7 +2,7 @@
 //! right how many there are.
 
 use blank_theme::ActiveTheme;
-use blank_ui::TextStyles;
+use blank_ui::{Segmented, TextStyles};
 use gpui::{AnyElement, App, Div, Entity, SharedString, div, prelude::*, px};
 
 use super::filter_row::FilterRow;
@@ -22,6 +22,18 @@ pub fn list_bar() -> Div {
         .pb(px(10.0))
         .pl(px(26.0))
         .pr(px(20.0))
+}
+
+/// A row of choices on the line. Where the line is narrower than it, it scrolls sideways.
+pub fn bar_choices(choices: &Entity<Segmented>) -> AnyElement {
+    div()
+        .id("bar-choices")
+        .flex()
+        .flex_none()
+        .max_w_full()
+        .overflow_x_scroll()
+        .child(div().flex_none().child(choices.clone()))
+        .into_any_element()
 }
 
 /// The same with filters in it: what comes `first` on the line, the filters, and `count` at the

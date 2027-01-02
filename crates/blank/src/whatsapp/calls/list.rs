@@ -13,7 +13,7 @@ use crate::whatsapp::{
     call::button,
     parts::{
         Filter, FilterEvent, FilterRow, FindEvent, FindField, Pages, PagesEvent, Table, TableEvent,
-        TableOrder, amount::count, filter_bar, list_count,
+        TableOrder, amount::count, bar_choices, filter_bar, list_count,
     },
 };
 
@@ -240,7 +240,7 @@ impl CallList {
         });
         let first = vec![
             self.find.clone().into_any_element(),
-            self.tabs.clone().into_any_element(),
+            bar_choices(&self.tabs),
         ];
         let words = words.map(|words| list_count(words, cx));
         let room = self.table.read(cx).width(window);

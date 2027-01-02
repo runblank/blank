@@ -31,7 +31,7 @@ pub fn columns(beside: bool) -> Vec<TableColumn> {
         .goes(2);
     let columns = [
         Some(TableColumn::new("picture", "", Fixed(SMALL)).without_order()),
-        Some(TableColumn::new("name", "Product", Share(1.0)).at_least(150.0)),
+        Some(TableColumn::new("name", "Product", Share(1.0)).at_least(180.0)),
         (!beside).then(|| TableColumn::new("code", "Code", Fixed(92.0)).goes(1)),
         Some(
             TableColumn::new("price", "Price", Fixed(price))

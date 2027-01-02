@@ -16,7 +16,8 @@ use super::{
 use crate::whatsapp::{
     Frame,
     parts::{
-        Pages, PagesEvent, Table, TableEvent, ask, filter_bar, list_asked, list_bar, list_count,
+        Pages, PagesEvent, Table, TableEvent, ask, bar_choices, filter_bar, list_asked, list_bar,
+        list_count,
     },
 };
 
@@ -201,27 +202,25 @@ impl<K: Kept> KeptList<K> {
         K::cells(row, self.beside.is_some(), searched, cx)
     }
 
-    /// How many rows there are. The line with the pages says it too, so it shows only without
-    /// that line.
+    /// How many rows there are. The line with the pages says it too, and a side panel leaves no
+    /// room for it.
     fn count(&self, cx: &App) -> Option<Div> {
         let (finder, read) = (self.finder.as_ref()?, self.read.as_ref()?);
         let words = finder.read(cx).count(read.total, read.all);
-        (!self.pages.read(cx).is_shown()).then(|| list_count(words, cx))
+        let hidden = self.pages.read(cx).is_shown() || self.beside.is_some();
+        (!hidden).then(|| list_count(words, cx))
     }
 }
 
 impl<K: Kept> KeptList<K> {
     /// The line over the list: the choice between the lists, the search and the filters.
     fn bar(&self, window: &Window, cx: &App) -> Div {
-        let switch = div().flex_none().child(self.switch.clone());
+        let switch = bar_choices(&self.switch);
         let Some(finder) = &self.finder else {
             return list_bar().child(switch).children(self.count(cx));
         };
         let finder = finder.read(cx);
-        let first = vec![
-            switch.into_any_element(),
-            finder.find.clone().into_any_element(),
-        ];
+        let first = vec![switch, finder.find.clone().into_any_element()];
         let room = self.table.read(cx).width(window);
         filter_bar(first, &finder.filters, self.count(cx), room, LINE)
     }
