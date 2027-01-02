@@ -16,8 +16,10 @@ use crate::motion::{Fade, GLIDE, GlideValue};
 use crate::sizes::{CORNER_CONTROL, SIDEBAR_WIDTH, TOP_BAR_HEIGHT};
 use crate::{Button, Logo, TextStyles, TooltipExt, icons};
 
+mod note;
 mod strip;
 
+pub use note::SidebarNote;
 pub use strip::logo_strip;
 
 /// The height of the logo: 18 px, so each cell of the mark is 3 px.
@@ -93,6 +95,8 @@ pub struct SidebarContent {
     pub places: Vec<SidebarRow>,
     /// The lists and pages. They scroll when there are many.
     pub groups: Vec<SidebarGroup>,
+    /// What the window has to say, over the last row.
+    pub note: Option<SidebarNote>,
     /// The row at the bottom.
     pub last: Option<SidebarRow>,
     /// The key of the row whose place is open.
@@ -108,6 +112,8 @@ pub enum SidebarEvent {
     Hidden,
     /// The button that shows it again was pressed.
     Shown,
+    /// The note, or the button beside it, was pressed.
+    NotePressed,
     /// A group was folded or opened. These are folded now.
     Folded(BTreeSet<SharedString>),
 }
@@ -567,6 +573,7 @@ impl Render for Sidebar {
                     .children(groups_mark)
                     .children(groups),
             )
+            .children(self.note(cx))
             .children(last.map(|row| {
                 div()
                     .relative()

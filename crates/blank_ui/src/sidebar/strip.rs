@@ -61,6 +61,7 @@ impl Sidebar {
                     .text_color(colors.ink)
                     .child(name),
             )
+            .children(self.note_in_strip(cx))
             .into_any_element()
     }
 }
