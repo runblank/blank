@@ -9,12 +9,14 @@ use gpui::{
     Subscription, Task, Window, div, prelude::*, px,
 };
 
+use crate::action_time::ActionClock;
 use crate::cloud_time::{clock_text, local_time};
 use crate::mail_beside::changes_of;
 use crate::mail_thread_format::time_text;
 use crate::proof_view::proof_view;
 use crate::quote::quoted;
 use crate::room::Room;
+use crate::scheduled::opened::time_line;
 use crate::side_list::{ListMotion, ROW_MARK, SideRow, first_draw, group_title, side_width};
 use crate::whatsapp::step_button;
 
@@ -71,7 +73,9 @@ pub struct Today {
     menu: Option<RowMenuEntry>,
     /// Whether the next render should open the menu, for pictures.
     open_menu_scene: bool,
-    /// The words that follow the time in the rows with an email, as last shown.
+    /// The name of the workspace's time zone. `None`: this computer's own is used.
+    zone: Option<String>,
+    /// The words that follow the time in the rows, as last shown.
     clock_key: Option<String>,
     /// The timer that checks whether those words have changed.
     _clock: Option<Task<()>>,
@@ -176,6 +180,7 @@ impl Today {
             cursor: None,
             menu: None,
             open_menu_scene: false,
+            zone: None,
             clock_key: None,
             _clock: None,
             motion: ListMotion::default(),
@@ -189,8 +194,8 @@ impl Today {
         }
     }
 
-    /// Checks the words that follow the time in the rows with an email at each new minute,
-    /// and draws again only when one of them changes.
+    /// Checks the words that follow the time in the rows at each new minute, and draws again
+    /// only when one of them changes.
     fn watch_clock(&mut self, key: String, cx: &mut Context<Self>) {
         if key.is_empty() {
             self.clock_key = None;
@@ -214,7 +219,7 @@ impl Today {
                 let alive = this
                     .update(cx, |today, cx| {
                         let now = now_seconds();
-                        let key = email_time_key(&today.items, now);
+                        let key = time_key(&today.items, now, &today.clock(now));
                         if today.clock_key.as_ref() != Some(&key) {
                             today.clock_key = Some(key);
                             cx.notify();
@@ -226,6 +231,19 @@ impl Today {
                 }
             }
         }));
+    }
+
+    /// The moment `now` on the workspace's own clock.
+    fn clock(&self, now: i64) -> ActionClock {
+        ActionClock::at(now, self.zone.as_deref())
+    }
+
+    /// Takes the name of the workspace's time zone.
+    pub fn set_time_zone(&mut self, zone: Option<&str>, cx: &mut Context<Self>) {
+        if self.zone.as_deref() != zone {
+            self.zone = zone.map(str::to_string);
+            cx.notify();
+        }
     }
 
     /// The menu of the picked row, made the first time it is shown.
@@ -541,8 +559,16 @@ fn email_source_time(time: i64, now: i64) -> String {
     }
 }
 
-/// A row with an email says under its name who it is from and when.
-fn row_meta(item: &TodayItem, now: i64) -> String {
+/// When the action of this row is to happen, while it waits and has such a time.
+fn open_time(item: &TodayItem) -> Option<i64> {
+    item.at.filter(|_| item.asks())
+}
+
+/// A row with a time says it under its name, and one with an email who it is from and when.
+fn row_meta(item: &TodayItem, now: i64, clock: &ActionClock) -> String {
+    if let Some(at) = open_time(item) {
+        return clock.in_list(at);
+    }
     if let Some(email) = &item.email {
         return format!(
             "Email from {}, {}",
@@ -645,10 +671,20 @@ fn now_seconds() -> i64 {
         .unwrap_or(0)
 }
 
+/// How long it is until `at`, or how long ago it was.
+fn from_now(at: i64, clock: &ActionClock) -> String {
+    clock.until(at).unwrap_or_else(|| clock.ago(at))
+}
+
 /// The words in the rows that depend on the time now.
-fn email_time_key(items: &[TodayItem], now: i64) -> String {
+fn time_key(items: &[TodayItem], now: i64, clock: &ActionClock) -> String {
     let mut key = String::new();
     for item in items {
+        if let Some(at) = open_time(item) {
+            key.push_str(&row_meta(item, now, clock));
+            key.push_str(&from_now(at, clock));
+            key.push('\n');
+        }
         let Some(email) = &item.email else {
             continue;
         };
@@ -673,7 +709,8 @@ impl Render for Today {
         }
         let colors = cx.theme().colors;
         let now = now_seconds();
-        let clock_key = email_time_key(&self.items, now);
+        let clock = self.clock(now);
+        let clock_key = time_key(&self.items, now, &clock);
         self.watch_clock(clock_key, cx);
         let menu = self.ensure_menu(cx);
         let open_menu = std::mem::take(&mut self.open_menu_scene);
@@ -754,6 +791,9 @@ impl Render for Today {
                 }
                 ItemState::Waiting | ItemState::NeedsLook => {
                     let label = match picked.count {
+                        _ if picked.at.is_some_and(|at| clock.has_passed(at)) => {
+                            "Run now".to_string()
+                        }
                         Some(count) if count > 1 => format!("Approve {count}"),
                         _ => "Approve".to_string(),
                     };
@@ -826,7 +866,7 @@ impl Render for Today {
                 let is_picked = picked_index == index;
                 let next_picked = in_group + 1 < items.len() && picked_index == index + 1;
                 let last_in_group = in_group + 1 == items.len();
-                let meta = row_meta(item, now);
+                let meta = row_meta(item, now, &clock);
                 let mark = match item.state {
                     ItemState::NeedsLook => Some(MarkKind::Look),
                     ItemState::Failed => Some(MarkKind::Fail),
@@ -839,7 +879,7 @@ impl Render for Today {
                     mark: mark.map(|kind| Mark::new(kind).size(ROW_MARK).into_any_element()),
                     amount: item.amount.clone().map(Into::into),
                     meta: meta.into(),
-                    timed: false,
+                    timed: item.asks() && item.at.is_some(),
                     picked: is_picked,
                     ruled: !last_in_group && !is_picked && !next_picked,
                 };
@@ -915,12 +955,17 @@ impl Render for Today {
             .text_color(plan_color_now)
             .child(plan_text.clone());
         let plan = Appear::new(("today-plan", self.plan_gen), plan).skip(plan_skip);
+        let time = open_time(&picked).map(|at| {
+            let line = time_line(clock.in_full(at), Some(from_now(at, &clock)), cx);
+            line.mt(px(4.0)).text_body()
+        });
 
         let mut content = div()
             .flex()
             .flex_col()
             .child(title_line)
             .child(plan)
+            .children(time)
             .when_some(picked.refused.clone(), |this, refused| {
                 this.child(
                     div()

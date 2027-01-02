@@ -643,20 +643,23 @@ impl BlankWindow {
 
     /// Takes what the store last read.
     fn copy_from(&mut self, store: &Entity<Store>, cx: &mut Context<Self>) {
-        let (lists, pages, items, day) = {
+        let (lists, pages, items, day, zone) = {
             let store = store.read(cx);
             (
                 store.lists().to_vec(),
                 store.page_summaries().to_vec(),
                 store.today().to_vec(),
                 store.day().map(str::to_string),
+                store.time_zone().map(str::to_string),
             )
         };
         self.workspace.lists = lists;
         self.workspace.pages = pages;
         self.workspace.day = day;
-        self.today
-            .update(cx, |today, cx| today.set_items(items, cx));
+        self.today.update(cx, |today, cx| {
+            today.set_time_zone(zone.as_deref(), cx);
+            today.set_items(items, cx);
+        });
     }
 
     /// Tells the window the Cloud prices the store knows, or takes them away when the
