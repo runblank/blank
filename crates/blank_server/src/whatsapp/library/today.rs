@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 
 use super::words;
 use crate::{
+    person::Person,
     shared::{Caller, Shared},
     whatsapp::functions::{self, By, Outcome, RUNS, Step, Work, broke},
 };
@@ -226,20 +227,31 @@ pub(crate) async fn decide(
         WhatsAppWaiting::Decided => anyhow::bail!("row {id} on Today was decided before"),
         WhatsAppWaiting::Taken(waiting) => waiting,
     };
+    let refused = run_waiting(shared, person, db, id, &waiting, decision).await;
+    let refused = refused.err();
+    Ok(Some(db.whatsapp_decided(id, decision, refused).await?))
+}
+
+/// Does what was decided about a row that was taken.
+async fn run_waiting(
+    shared: &Arc<Shared>,
+    person: &Arc<Person>,
+    db: &Database,
+    id: i64,
+    waiting: &str,
+    decision: WhatsAppDecision,
+) -> Result<(), WhatsAppRefused> {
     let work = Work {
         shared: shared.clone(),
         person: person.clone(),
         db: db.clone(),
         by: By::Hand,
     };
-    let refused = match serde_json::from_str::<Waiting>(&waiting) {
-        Ok(waiting) => carry_out(&work, waiting, decision).await.err(),
-        Err(error) => {
-            tracing::error!(id, %error, "a function on Today can't be read");
-            Some(WhatsAppRefused::OutOfDate)
-        }
-    };
-    Ok(Some(db.whatsapp_decided(id, decision, refused).await?))
+    let waiting = serde_json::from_str::<Waiting>(waiting).map_err(|error| {
+        tracing::error!(id, %error, "a function on Today can't be read");
+        WhatsAppRefused::OutOfDate
+    })?;
+    carry_out(&work, waiting, decision).await
 }
 
 /// Runs the function of a row, or the one that takes it back.

@@ -36,6 +36,24 @@ pub enum WhatsAppRefused {
     OutOfDate,
 }
 
+impl WhatsAppRefused {
+    fn why(&self) -> &str {
+        match self {
+            Self::Because(why) => why,
+            Self::OutOfDate => "what the row says has changed since",
+        }
+    }
+
+    /// The reason as a row keeps it. The function's own words are marked, so that they are
+    /// shown as they are.
+    pub fn kept(&self) -> String {
+        match self {
+            Self::Because(why) => format!("{PLAIN_REFUSAL_PREFIX}{why}"),
+            Self::OutOfDate => self.why().to_string(),
+        }
+    }
+}
+
 impl Database {
     /// Puts a function on the person's Today. `card` is what the row says and `function` what
     /// approving runs, both as JSON text (objects). Gives the row's number.
@@ -80,6 +98,7 @@ impl Database {
                 "UPDATE blank_core.proposals \
                     SET token = gen_random_uuid(), token_actor = $2 \
                   WHERE id = $1 AND person = $2 AND status = $3 \
+                    AND (run_at IS NULL OR status = 'approved') \
                     AND function IS NOT NULL AND token IS NULL \
                   RETURNING function::text",
             )
@@ -123,25 +142,17 @@ impl Database {
                 (WhatsAppDecision::Undo, None) => ("waiting", "proposal.undone"),
                 (WhatsAppDecision::Undo, Some(_)) => ("approved", "proposal.undo_failed"),
             };
-            // What the row keeps is marked, so that Today shows the words as they are.
-            let (why, kept) = match refused {
-                None => (None, None),
-                Some(WhatsAppRefused::Because(why)) => {
-                    let kept = format!("{PLAIN_REFUSAL_PREFIX}{why}");
-                    (Some(why), Some(kept))
-                }
-                Some(WhatsAppRefused::OutOfDate) => {
-                    let why = "what the row says has changed since".to_string();
-                    (Some(why.clone()), Some(why))
-                }
-            };
+            let why = refused.as_ref().map(|refused| refused.why().to_string());
+            let kept = refused.as_ref().map(WhatsAppRefused::kept);
             let person = db.person().to_string();
             let mut tx = db.core().begin().await.context("begin a decision")?;
             sqlx::query(
                 "UPDATE blank_core.proposals \
                     SET status = $2, error = $3, token = NULL, token_actor = NULL, \
                         withdrawn_at = NULL, \
-                        decided_at = CASE $2 WHEN 'waiting' THEN NULL ELSE now() END \
+                        started_at = CASE $2 WHEN 'waiting' THEN NULL ELSE started_at END, \
+                        decided_at = CASE WHEN $2 = 'waiting' THEN NULL \
+                                          WHEN status = 'approved' THEN decided_at ELSE now() END \
                   WHERE id = $1",
             )
             .bind(id)
@@ -168,7 +179,7 @@ impl Database {
         self.run(async move {
             let let_go = sqlx::query(
                 "UPDATE blank_core.proposals SET token = NULL, token_actor = NULL \
-                  WHERE function IS NOT NULL AND token IS NOT NULL",
+                  WHERE function IS NOT NULL AND token IS NOT NULL AND status <> 'scheduled'",
             )
             .execute(db.core())
             .await
