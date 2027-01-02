@@ -23,9 +23,10 @@ const DOTS_SIZE: f32 = 17.0;
 const ITEM_HEIGHT: f32 = 26.0;
 /// The smallest width of the list.
 const MIN_LIST_WIDTH: f32 = 160.0;
-/// The same two in a list of a few short names.
+/// The same in a list of a few short names, and how far that stays from the window's edges.
 const SHORT_ITEM_HEIGHT: f32 = 27.0;
 const SHORT_LIST_WIDTH: f32 = 142.0;
+const SHORT_WINDOW_MARGIN: f32 = 12.0;
 /// The largest width of the list.
 const MAX_LIST_WIDTH: f32 = 280.0;
 /// How far below the mark the list starts.
@@ -140,7 +141,9 @@ impl RowMenu {
         self
     }
 
-    /// Keeps the list as narrow as a few short names allow, with no line between them.
+    /// Keeps the list as narrow as a few short names allow, with no line between them. It
+    /// opens from the mark's left edge as far as the window allows, and marks an item only
+    /// for the keyboard.
     pub fn short(mut self) -> Self {
         self.short = true;
         self
@@ -180,7 +183,10 @@ impl RowMenu {
             self.leave.skip_next_appear();
         }
         self.open = true;
-        self.active = self.first_enabled();
+        self.active = match self.short && !instant {
+            true => None,
+            false => self.first_enabled(),
+        };
         cx.notify();
     }
 
@@ -429,8 +435,13 @@ impl Render for RowMenu {
         } else {
             "RowMenuClosed"
         };
-        let highlighted = self.focus_handle.is_focused(window) || self.mark_hovered;
-        let dots_color = if highlighted { colors.ink } else { colors.soft };
+        let keyboard = !self.short || window.last_input_was_keyboard();
+        let focused = self.focus_handle.is_focused(window) && keyboard;
+        let highlighted = focused || self.mark_hovered;
+        let dots_color = match highlighted || self.short {
+            true => colors.ink,
+            false => colors.soft,
+        };
 
         let mark_bounds = self.mark_bounds.clone();
         let mark = div()
@@ -497,12 +508,22 @@ impl Render for RowMenu {
                     point(px(0.0), px(-MARK_SIZE)),
                     point(px(0.0), px(-UPWARD_GAP)),
                 )
+            } else if self.short {
+                (
+                    Anchor::TopLeft,
+                    point(px(0.0), px(0.0)),
+                    point(px(0.0), px(LIST_GAP)),
+                )
             } else {
                 (
                     Anchor::TopRight,
                     point(px(MARK_SIZE), px(0.0)),
                     point(px(0.0), px(LIST_GAP)),
                 )
+            };
+            let margin = match self.short {
+                true => SHORT_WINDOW_MARGIN,
+                false => WINDOW_MARGIN,
             };
             wrapper = wrapper.child(
                 deferred(
@@ -511,7 +532,7 @@ impl Render for RowMenu {
                         .anchor(anchor)
                         .position(position)
                         .offset(offset)
-                        .snap_to_window_with_margin(px(WINDOW_MARGIN))
+                        .snap_to_window_with_margin(px(margin))
                         .child(menu),
                 )
                 .with_priority(LIST_PRIORITY),
