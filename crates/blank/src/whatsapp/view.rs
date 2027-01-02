@@ -599,7 +599,7 @@ impl WhatsAppView {
         }
     }
 
-    /// Whether the top bar marks Settings and not WhatsApp for what is open.
+    /// Whether the sidebar marks Settings and not WhatsApp for what is open.
     pub fn marks_settings(&self) -> bool {
         self.trail.last().is_some_and(|top| match top.place {
             Place::Connect { .. } => self.has_settings(),

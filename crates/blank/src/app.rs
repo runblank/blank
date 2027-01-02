@@ -352,7 +352,6 @@ pub struct BlankWindow {
     completion_watch: Option<Subscription>,
     /// The toast stack drawn above the bar on every view of the workspace.
     toasts: Entity<ToastHolder>,
-    /// Where the top bar's tabs were last drawn, for the tour.
     /// Where the bar was last drawn, in window coordinates, for the tour.
     bar_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// The tour the window is showing, when one is.
@@ -405,7 +404,7 @@ pub struct BlankWindow {
     ended: Option<Entity<EndedView>>,
     /// Tells what the ended page's buttons say.
     _ended_events: Option<Subscription>,
-    /// A notice the picture tool puts on the top bar without a store.
+    /// A notice the picture tool puts in the sidebar without a store.
     cloud_notice_preview: Option<CloudNotice>,
     /// An opening screen the picture tool puts in place of Today without a store.
     cloud_opening_preview: Option<CloudOpening>,
@@ -432,7 +431,7 @@ pub struct BlankWindow {
     pane_leaving: bool,
     /// Whether the window should take the keys back on the next drawing.
     refocus_window: bool,
-    /// Whether the top bar's line and names should stand still on the next drawing.
+    /// Whether the sidebar should stand still on the next drawing.
     sidebar_snap: bool,
 }
 
@@ -1210,7 +1209,7 @@ impl BlankWindow {
             .is_some_and(|store| store.read(cx).is_on_cloud())
     }
 
-    /// Puts `notice` on the top bar of a window without a store. The picture tool uses this.
+    /// Puts `notice` in the sidebar of a window without a store. The picture tool uses this.
     pub fn set_cloud_notice(&mut self, notice: CloudNotice, cx: &mut Context<Self>) {
         self.cloud_notice_preview = Some(notice);
         cx.notify();
@@ -1253,7 +1252,7 @@ impl BlankWindow {
         cx.notify();
     }
 
-    /// What the top bar and Settings say about a plan this account pays for.
+    /// What the sidebar and Settings say about a plan this account pays for.
     fn cloud_plan(&self, cx: &App) -> Option<CloudPlan> {
         if let Some(plan) = self.cloud_plan_preview {
             return Some(plan);
@@ -1277,7 +1276,7 @@ impl BlankWindow {
         self.ended.as_ref()
     }
 
-    /// What the top bar says about the line to Cloud, when it says anything.
+    /// What the sidebar says about the line to Cloud, when it says anything.
     fn cloud_notice(&self, cx: &App) -> Option<CloudNotice> {
         if let Some(notice) = self.cloud_notice_preview {
             return Some(notice);
@@ -2169,7 +2168,7 @@ impl BlankWindow {
         Some(screen)
     }
 
-    /// Whether the top bar should say that the AI is not connected.
+    /// Whether the sidebar should say that the AI is not connected.
     fn notice_needed(&self, cx: &App) -> bool {
         if !self.ai_allowed(cx) {
             return false;

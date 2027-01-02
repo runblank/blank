@@ -69,7 +69,7 @@ impl Tab {
 pub enum Kind {
     /// Under the title row with the tabs.
     Tab(Tab),
-    /// Over everything under the top bar, with a back arrow, its name and its buttons.
+    /// Over the whole place beside the sidebar, with a back arrow, its name and its buttons.
     Page,
     /// At the right of the tab or page it belongs to.
     Side,
@@ -495,7 +495,7 @@ impl Place {
         }
     }
 
-    /// Whether the page is about a number's own settings, so the top bar marks Settings
+    /// Whether the page is about a number's own settings, so the sidebar marks Settings
     /// while it shows.
     pub fn is_about_settings(&self) -> bool {
         matches!(

@@ -1177,7 +1177,7 @@ impl Store {
         self.cloud.service.clone()
     }
 
-    /// What the top bar says while the line to a Cloud machine is down.
+    /// What the sidebar says while the line to a Cloud machine is down.
     pub fn cloud_notice(&self) -> Option<CloudNotice> {
         if !self.cloud.line_ever_open {
             return None;
@@ -1992,12 +1992,12 @@ impl Store {
         &self.turns
     }
 
-    /// The workspace's lists, in the order the top bar shows them.
+    /// The workspace's lists, in the order the sidebar shows them.
     pub fn lists(&self) -> &[ListSummary] {
         &self.lists
     }
 
-    /// The workspace's pages, in the order the top bar shows them.
+    /// The workspace's pages, in the order the sidebar shows them.
     pub fn page_summaries(&self) -> &[PageSummary] {
         &self.pages
     }
@@ -2525,7 +2525,7 @@ impl Store {
         Some(cx.background_spawn(page))
     }
 
-    /// Reads the workspace's pages, in the order the top bar shows them. `None` while the
+    /// Reads the workspace's pages, in the order the sidebar shows them. `None` while the
     /// workspace is not open.
     pub fn pages(&self, cx: &App) -> Option<Task<anyhow::Result<Pages>>> {
         let asked = self.open_link()?.call::<call::Pages>(Nothing {});

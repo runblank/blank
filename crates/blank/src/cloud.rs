@@ -164,7 +164,7 @@ pub enum EndedReason {
     OtherVersion,
 }
 
-/// What the top bar says while the line to a Cloud machine is down.
+/// What the sidebar says while the line to a Cloud machine is down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloudNotice {
     /// The line has been down for a few seconds.

@@ -56,7 +56,7 @@ pub enum Screen {
 
 /// Everything one picture is made from.
 pub struct PictureRequest {
-    /// The workspace's pages, lists and day, as the top bar and Today show them.
+    /// The workspace's pages, lists and day, as the sidebar and Today show them.
     pub workspace: Workspace,
     /// Today's rows.
     pub today: Vec<TodayItem>,

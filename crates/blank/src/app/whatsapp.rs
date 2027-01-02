@@ -295,7 +295,7 @@ impl BlankWindow {
         settings || dialog || self.mail.is_open()
     }
 
-    /// Whether the top bar marks WhatsApp, and whether it marks Settings.
+    /// Whether the sidebar marks WhatsApp, and whether it marks Settings.
     pub(super) fn marks_at_the_end(&self, cx: &App) -> (bool, bool) {
         if self.whatsapp.is_open() {
             let settings = self.whatsapp.view.read(cx).marks_settings();
