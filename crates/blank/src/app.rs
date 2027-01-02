@@ -107,6 +107,7 @@ struct OpenSheet {
     _events: Subscription,
 }
 
+mod sidebar;
 mod whatsapp;
 
 /// Settings the window has open.
@@ -282,6 +283,7 @@ pub struct BlankWindow {
     mail: Leave<ShownMail>,
     /// WhatsApp, open or not.
     whatsapp: whatsapp::WindowWhatsApp,
+    sidebar: sidebar::WindowSidebar,
     /// The writing window that floats at the bottom right over every view.
     mail_write: Entity<MailWriteView>,
     _mail_write_events: Subscription,
@@ -559,6 +561,7 @@ impl BlankWindow {
             settings: Leave::new().appearing(Side::Below, 8.0, OPEN),
             mail: Leave::new().appearing(Side::Below, 8.0, OPEN),
             whatsapp: whatsapp::WindowWhatsApp::new(cx),
+            sidebar: sidebar::WindowSidebar::new(false, cx),
             mail_write,
             _mail_write_events: mail_write_events,
             mail_preview: None,
@@ -1346,7 +1349,10 @@ impl BlankWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self::new(Workspace::default(), Vec::new(), window, cx);
-        this.preview = preview;
+        if preview {
+            this.preview = true;
+            this.sidebar = sidebar::WindowSidebar::new(true, cx);
+        }
         if let Some(place) = place {
             this.place = place;
         }
@@ -6504,7 +6510,13 @@ impl Render for BlankWindow {
             .duration(self.screen_duration)
             .skip(self.screen_skip || first_run_showing);
 
-        root = root
+        let mut column = div()
+            .relative()
+            .flex()
+            .flex_1()
+            .flex_col()
+            .min_w_0()
+            .h_full()
             .child(top_bar)
             .child(
                 div()
@@ -6635,7 +6647,7 @@ impl Render for BlankWindow {
             _ => px(0.0),
         };
         if !self.preview {
-            root = root.child(
+            column = column.child(
                 div()
                     .absolute()
                     .right(px(16.0))
@@ -6643,6 +6655,14 @@ impl Render for BlankWindow {
                     .child(self.mail_write.clone()),
             );
         }
+        root = root.child(
+            div()
+                .flex()
+                .size_full()
+                .min_h_0()
+                .child(self.draw_sidebar(cx))
+                .child(column),
+        );
         if let Some(dialog) = self.whatsapp_dialog(window, cx) {
             root = root.child(dialog);
         }

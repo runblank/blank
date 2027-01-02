@@ -121,6 +121,7 @@ pub fn run(opening: Option<PathBuf>) {
         board_view::bind_board_keys(cx);
         sheet_emails::bind_sheet_email_keys(cx);
         blank_ui::bind_row_menu_keys(cx);
+        blank_ui::bind_sidebar_keys(cx);
         calendar_view::bind_calendar_keys(cx);
         timeline_view::bind_timeline_keys(cx);
         week_view::bind_week_keys(cx);

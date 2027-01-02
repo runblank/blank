@@ -16235,6 +16235,7 @@ mod macos {
             bind_default_keys(cx);
             blank_ui::bind_text_input_keys(cx);
             bind_row_menu_keys(cx);
+            blank_ui::bind_sidebar_keys(cx);
             blank_ui::bind_control_keys(cx);
             blank_ui::bind_field_keys(cx);
             blank::board_view::bind_board_keys(cx);
@@ -20524,6 +20525,7 @@ mod macos {
             bind_default_keys(cx);
             blank_ui::bind_text_input_keys(cx);
             blank_ui::bind_row_menu_keys(cx);
+            blank_ui::bind_sidebar_keys(cx);
             blank_ui::bind_control_keys(cx);
             blank_ui::bind_field_keys(cx);
             blank::board_view::bind_board_keys(cx);
