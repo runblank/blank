@@ -1,6 +1,8 @@
 //! Actions with a time: the timer that runs each of them once, and what the Scheduled page asks
 //! for. Everything stands in the workspace, so after a restart it goes on where it stopped.
 
+pub(crate) mod tools;
+
 use std::{
     sync::{Arc, Mutex, PoisonError},
     time::Duration,

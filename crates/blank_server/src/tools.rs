@@ -15,6 +15,7 @@ use crate::files::FileError;
 use crate::{
     manual,
     person::Person,
+    scheduled::tools::{reschedule, reschedule_takes, scheduled, scheduled_takes},
     shared::{ReadingPassInfo, Shared, StepTicked},
     tried::Tried,
     tried::TriedChanges,
@@ -87,7 +88,7 @@ impl Said {
     }
 
     /// What a tool says when it put something on Today.
-    fn changed(text: impl Into<String>) -> Said {
+    pub(crate) fn changed(text: impl Into<String>) -> Said {
         Said {
             text: clip(text.into()),
             refused: false,
@@ -174,10 +175,27 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "withdraw",
         description: "Takes a row that waits, needs a look or failed off Today for good, so it \
-                      can no longer be approved or undone. It changes nothing in the workspace. \
-                      It refuses an approved row (the person undoes those themselves), a held \
-                      row, a row already withdrawn and a number that is not there.",
+                      can no longer be approved or undone. With the number of an action that \
+                      waits for its time it cancels that action. It changes nothing in the \
+                      workspace. It refuses an approved row (the person undoes those \
+                      themselves), a held row, an action that runs, a row already withdrawn \
+                      and a number that is not there.",
         takes: withdraw_takes,
+    },
+    Tool {
+        name: "scheduled",
+        description: "Reads the person's actions with a time: what runs now, what was approved \
+                      and waits for its time, and what ran lately, each with its number, its \
+                      name and how it stands. Read it when the person talks about something \
+                      that should happen later, and before you move or cancel one.",
+        takes: scheduled_takes,
+    },
+    Tool {
+        name: "reschedule",
+        description: "Moves an action that waits for its time to another time, by its number. \
+                      It needs no new yes: only the time changes. Use withdraw to cancel one. \
+                      To change what it does, withdraw it and prepare it anew.",
+        takes: reschedule_takes,
     },
     Tool {
         name: "plan",
@@ -381,6 +399,8 @@ pub(crate) async fn call(
         "read" => read(db, given, reading, person).await,
         "today" => today(db, given).await,
         "withdraw" => withdraw(db, actor, given).await,
+        "scheduled" => scheduled(db, given).await,
+        "reschedule" => reschedule(shared, db, given).await,
         "plan" => plan(given, shared, person, turn),
         "try_change" => try_change(db, given, shared, person, turn).await,
         "propose_change" => propose_change(db, actor, given, person.tried()).await,
@@ -403,7 +423,7 @@ pub(crate) fn arguments<T: DeserializeOwned>(given: Value) -> Result<T, Said> {
 }
 
 /// What a tool says when Blank itself could not do its part.
-fn broke(error: anyhow::Error) -> Said {
+pub(crate) fn broke(error: anyhow::Error) -> Said {
     // Only what Blank was doing is logged. The rest may hold what the AI wrote.
     tracing::warn!(doing = %error, "a tool could not do its part");
     Said::no(format!("Blank could not do that: {error:#}"))
@@ -893,7 +913,8 @@ async fn withdraw(db: &Database, actor: &str, given: Value) -> Said {
             Outcome::Done => {
                 tracing::info!(tool = "withdraw", row, "the AI withdrew a row from Today");
                 Said::changed(format!(
-                    "Row {row} is off Today for good. It cannot be approved or undone."
+                    "Row {row} is off for good. It cannot be approved or undone, and it will \
+                     not run."
                 ))
             }
             Outcome::Failed(reason) => {
