@@ -7,16 +7,20 @@ use std::{
 };
 
 use anyhow::Context;
-use blank_db::{ActionEnd, Database, DueAction, DueWork, Stop};
+use blank_core::{ItemState, Moment, TodayItem, why_not};
+use blank_db::{
+    Action, ActionEnd, ActionPart, ActionRow, Database, DueAction, DueWork, ProposalStatus, Stop,
+};
 use blank_protocol::{
-    Decided, Decision, Failure, Method, Notice, Reschedule, ScheduledFound, ScheduledOf,
-    ScheduledRows, call, code,
+    AskedWords, Decided, Decision, Failure, Method, Notice, Progress, Reschedule, ScheduledAction,
+    ScheduledFound, ScheduledOf, ScheduledPart, ScheduledRow, ScheduledRows, ScheduledState, call,
+    code,
 };
 use serde_json::Value;
 use tokio::sync::{Notify, watch};
 
 use crate::{
-    calls::{open, reply},
+    calls::{failed, open, reply},
     person::Person,
     shared::{Caller, Shared},
     whatsapp::library::today,
@@ -187,17 +191,28 @@ pub(crate) async fn answer(
     method: &str,
     params: Value,
 ) -> Result<Value, Failure> {
-    let _db = open(&caller)?;
+    let db = open(&caller)?;
     match method {
         call::Scheduled::NAME => {
-            reply::<call::Scheduled, _, _>(params, |_: ScheduledOf| async move {
-                Ok(ScheduledRows::default())
+            reply::<call::Scheduled, _, _>(params, |of: ScheduledOf| async move {
+                let after = of.after.map(|after| (after.at, after.id));
+                let part = match of.part {
+                    ScheduledPart::Running => ActionPart::Running,
+                    ScheduledPart::Scheduled => ActionPart::Scheduled,
+                    ScheduledPart::Completed => ActionPart::Over,
+                };
+                let read = db.actions(part, of.find, after, of.limit).await;
+                let (rows, count) = read.map_err(failed)?;
+                let rows = rows.into_iter().map(shown).collect();
+                Ok(ScheduledRows { rows, count })
             })
             .await
         }
         call::ScheduledAction::NAME => {
-            reply::<call::ScheduledAction, _, _>(params, |_: Decision| async move {
-                Ok(ScheduledFound { action: None })
+            reply::<call::ScheduledAction, _, _>(params, |asked: Decision| async move {
+                let action = db.action(asked.proposal).await.map_err(failed)?;
+                let action = action.map(in_full);
+                Ok(ScheduledFound { action })
             })
             .await
         }
@@ -238,5 +253,58 @@ fn not_there(id: i64) -> Decided {
         done: false,
         refusal: Some(format!("There is no row with number {id}.")),
         at: None,
+    }
+}
+
+/// A row as the page shows it.
+fn shown(row: ActionRow) -> ScheduledRow {
+    let state = match row.status {
+        _ if row.running => ScheduledState::Running,
+        ProposalStatus::Failed => ScheduledState::Failed,
+        ProposalStatus::Approved => ScheduledState::Completed,
+        _ => ScheduledState::Scheduled,
+    };
+    let progress = row.progress.as_deref();
+    ScheduledRow {
+        id: row.id,
+        name: row.name,
+        state,
+        at: row.at,
+        late: row.late,
+        progress: progress.and_then(|progress| serde_json::from_str::<Progress>(progress).ok()),
+    }
+}
+
+/// An action with everything the page shows when it is open.
+fn in_full(action: Action) -> ScheduledAction {
+    let row = shown(action.row);
+    let moment = Moment {
+        clock: String::new(),
+        day: String::new(),
+        today: false,
+        seconds_ago: 0,
+    };
+    let card = TodayItem::from_card(
+        row.id,
+        ItemState::Approved,
+        &action.card,
+        &moment,
+        None,
+        None,
+    );
+    let taking_back = row.state != ScheduledState::Failed;
+    ScheduledAction {
+        plan: card.plan,
+        proof: card.proof,
+        why: action.error.map(|why| why_not(&why, taking_back)),
+        again: action.again,
+        undo: action.undo,
+        asked: action.asked.map(|asked| AskedWords {
+            words: asked.words,
+            by: asked.by,
+            at: asked.at,
+        }),
+        approved_at: action.agreed_at,
+        row,
     }
 }

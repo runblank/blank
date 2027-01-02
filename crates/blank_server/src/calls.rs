@@ -196,7 +196,7 @@ pub(crate) async fn answer(
                     date,
                     time_zone: Some(db.time_zone().to_string()),
                     items,
-                    scheduled: 0,
+                    scheduled: db.scheduled_count().await.map_err(failed)?,
                 })
             })
             .await
@@ -895,7 +895,7 @@ pub(crate) fn open(caller: &Caller) -> Result<Database, Failure> {
 }
 
 /// The failure that says the server could not do what was asked, and why.
-fn failed(error: anyhow::Error) -> Failure {
+pub(crate) fn failed(error: anyhow::Error) -> Failure {
     Failure::new(code::FAILED, format!("{error:#}"))
 }
 
