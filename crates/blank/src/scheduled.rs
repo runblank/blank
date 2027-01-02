@@ -1,3 +1,4 @@
+pub mod change_time;
 pub mod parts;
 
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*};
