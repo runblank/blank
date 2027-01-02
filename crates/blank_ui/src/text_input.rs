@@ -856,7 +856,10 @@ impl Element for TextElement {
         let max_cursor_x = (bounds.size.width - px(1.0)).max(px(0.0));
         let max_offset = (line.width() + px(1.0) - bounds.size.width).max(px(0.0));
         let scroll_offset = self.input.update(cx, |input, _cx| {
-            if cursor_pos < input.scroll_offset {
+            if !input.focus_handle.is_focused(window) {
+                // Nobody writes here: the text shows from its start.
+                input.scroll_offset = px(0.0);
+            } else if cursor_pos < input.scroll_offset {
                 input.scroll_offset = cursor_pos;
             } else if cursor_pos > input.scroll_offset + max_cursor_x {
                 input.scroll_offset = cursor_pos - max_cursor_x;
