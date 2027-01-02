@@ -127,6 +127,13 @@ impl FileTurn {
         }
     }
 
+    /// Whether this request may use the file at `path`, whose links were followed.
+    pub(crate) fn may_use(&self, path: &Path) -> bool {
+        lock(&self.folders)
+            .iter()
+            .any(|folder| fs::canonicalize(folder).is_ok_and(|folder| path.starts_with(folder)))
+    }
+
     /// Adds what this person may reach on a machine: every file for the owner, and the
     /// folders of the row files they had open for everybody else.
     pub(crate) async fn prepare(&self, db: &Database, admin: bool) {

@@ -15,6 +15,7 @@ use crate::files::FileError;
 use crate::{
     manual,
     person::Person,
+    scheduled::files::{propose_file, propose_file_takes},
     scheduled::tools::{
         at_takes, reschedule, reschedule_takes, scheduled, scheduled_takes, time_of, waits_until,
     },
@@ -313,6 +314,17 @@ const TOOLS: &[Tool] = &[
                       change one, save a copy as .xlsx or .docx beside it and say so.",
         takes: file_tool_takes,
     },
+    Tool {
+        name: "propose_file",
+        description: "Puts an edit to a file on Today that should happen at a time. steps are \
+                      the calls you would make with file_tool, from opening the file by its \
+                      full path to saving it to the same path. They are tried at once on a \
+                      copy, and what fails is refused with the editor's words. At its time \
+                      Blank runs them all or none, as long as nobody changed the file since. \
+                      For an edit now use file_tool. Read the guides on files and on \
+                      scheduling first.",
+        takes: propose_file_takes,
+    },
 ];
 
 /// The two tools only a reading has, after `workspace` and `read`.
@@ -414,6 +426,7 @@ pub(crate) async fn call(
         "look" => look(db, given, person).await,
         "file_tools" => file_tools(db, given, shared, turn, person.admin()).await,
         "file_tool" => file_tool(db, given, shared, turn, person.admin()).await,
+        "propose_file" => propose_file(shared, person, db, actor, given, turn).await,
         _ => Said::no(format!("Blank has no tool named {name}.")),
     }
 }
@@ -1739,7 +1752,7 @@ fn propose_card_takes() -> Value {
 }
 
 /// What a card is, as a JSON schema. The guide on cards says what goes in it.
-fn card_takes() -> Value {
+pub(crate) fn card_takes() -> Value {
     json!({
         "type": "object",
         "description": "What the row on Today says, written for a person who is not \
@@ -1759,7 +1772,7 @@ fn card_takes() -> Value {
 }
 
 /// When something an AI prepares should run, with the request it is prepared in.
-fn action_time(
+pub(crate) fn action_time(
     db: &Database,
     at: Option<&str>,
     turn: Option<i64>,
@@ -2012,7 +2025,7 @@ async fn withdraw_new_row(db: &Database, actor: &str, id: i64) {
 
 /// Checks a card and gives it as JSON text. A card is an object that says who or what the
 /// row is about, and what approving does.
-fn card_text(card: &Value) -> Result<String, Said> {
+pub(crate) fn card_text(card: &Value) -> Result<String, Said> {
     let Some(fields) = card.as_object() else {
         return Err(Said::no(
             "The card must be a JSON object. The guide on cards says what goes in it.",
@@ -3185,7 +3198,7 @@ async fn file_tool(
 }
 
 /// The kind for a key a file tool was given, or what to say about one Blank has no editor for.
-fn kind_of(key: &str) -> Result<FileKind, Said> {
+pub(crate) fn kind_of(key: &str) -> Result<FileKind, Said> {
     FileKind::from_key(key.trim()).ok_or_else(|| Said::no(UNKNOWN_KIND))
 }
 

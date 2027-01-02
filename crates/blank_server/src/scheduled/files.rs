@@ -11,7 +11,7 @@ use std::{
 
 use anyhow::Context;
 use blank_core::{PLAIN_REFUSAL_PREFIX, WHOLE_REASON_PREFIX, file_field::FILES_FOLDER};
-use blank_db::{ActionEnd, Database, DecisionOutcome, DueAction, Stop};
+use blank_db::{ActionEnd, Database, DecisionOutcome, DueAction, NewProposal, Stop};
 use blank_editors::{
     FileKind,
     tools::ToolAnswer,
@@ -21,18 +21,24 @@ use blank_protocol::{Notice, Progress};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::tell;
+use super::{
+    tell,
+    tools::{at_takes, waits_until},
+};
 use crate::{
     files::{FileError, FileTurn, new_folder, own_file_name},
     files_web,
     person::Person,
     private_file,
     shared::Shared,
-    tools::editor_failed,
+    tools::{Said, action_time, arguments, broke, card_takes, card_text, editor_failed, kind_of},
 };
 
 /// What stands in the steps for the path of the file.
 const FILE: &str = "{file}";
+
+/// How many steps one edit may have.
+const MOST_STEPS: usize = 200;
 
 /// How often a person's windows hear at most how far an edit is.
 const TOLD_EVERY: Duration = Duration::from_secs(1);
@@ -56,7 +62,7 @@ struct FileEdit {
 }
 
 /// One step: a tool of the editor with what it takes.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileStep {
     tool: String,
@@ -100,7 +106,10 @@ fn is_open(name: &str) -> Ended {
 /// Why one of the steps didn't go through.
 enum StepEnded {
     /// The editor said no, in its own words.
-    No(String),
+    No {
+        step: usize,
+        said: String,
+    },
     Editor(FileError),
     /// A person stopped it after so many steps.
     Stopped(usize),
@@ -212,7 +221,7 @@ async fn run_steps(
             Ok(ToolAnswer { text, .. }) => {
                 // The person and the AI know the file, and not the copy.
                 let said = text.replace(&path, &name_of(copy.file()));
-                went = Err(StepEnded::No(said));
+                went = Err(StepEnded::No { step: at + 1, said });
                 break;
             }
             Err(error) => {
@@ -305,7 +314,7 @@ async fn make_edit(
         StepEnded::Stopped(done) => {
             whole(format!("You stopped it after {done} of {of} steps."), true)
         }
-        StepEnded::No(said) => Ended::Refused {
+        StepEnded::No { said, .. } => Ended::Refused {
             why: format!("{PLAIN_REFUSAL_PREFIX}{said}"),
             again: false,
         },
@@ -391,4 +400,188 @@ pub(super) async fn tidy(shared: &Shared, db: &Database) -> anyhow::Result<()> {
         private_file::remove(&kept.join(id.to_string())).context("remove a file from before")?;
     }
     Ok(())
+}
+
+/// What the `propose_file` tool takes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProposeFileAsked {
+    kind: String,
+    steps: Vec<FileStep>,
+    card: Value,
+    at: String,
+}
+
+pub(crate) fn propose_file_takes() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "kind": {
+                "type": "string",
+                "enum": ["sheet", "word", "pdf"],
+                "description": "The kind of file: sheet for Excel, word for Word, pdf for PDF.",
+            },
+            "steps": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": MOST_STEPS,
+                "description": "The calls of the editor's tools, in order: opening the file by \
+                                its full path, the changes, and the save to the same path.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "tool": {
+                            "type": "string",
+                            "description": "The tool's name, as file_tools gave it.",
+                        },
+                        "arguments": {
+                            "type": "object",
+                            "description": "The arguments the tool takes.",
+                        },
+                    },
+                    "required": ["tool", "arguments"],
+                    "additionalProperties": false,
+                },
+            },
+            "card": card_takes(),
+            "at": at_takes(),
+        },
+        "required": ["kind", "steps", "card", "at"],
+        "additionalProperties": false,
+    })
+}
+
+/// Puts an edit to a file on Today, after trying it on a copy.
+pub(crate) async fn propose_file(
+    shared: &Shared,
+    person: &Person,
+    db: &Database,
+    actor: &str,
+    given: Value,
+    turn: Option<i64>,
+) -> Said {
+    let asked: ProposeFileAsked = match arguments(given) {
+        Ok(asked) => asked,
+        Err(said) => return said,
+    };
+    let (kind, time, card) = match (
+        kind_of(&asked.kind),
+        action_time(db, Some(&asked.at), turn),
+        card_text(&asked.card),
+    ) {
+        (Ok(kind), Ok(time), Ok(card)) => (kind, time, card),
+        (Err(said), _, _) | (_, Err(said), _) | (_, _, Err(said)) => return said,
+    };
+    if asked.steps.is_empty() || asked.steps.len() > MOST_STEPS {
+        return Said::no(format!(
+            "An edit to a file has between 1 and {MOST_STEPS} steps. Nothing was prepared."
+        ));
+    }
+    let (Some(state), Some(workspace), Some(time)) = (
+        turn.and_then(|id| shared.file_turn(id)),
+        shared.folder(),
+        time,
+    ) else {
+        return Said::no(editor_failed(kind, FileError::Stopped));
+    };
+    state.prepare(db, person.admin()).await;
+    let Some(path) = asked
+        .steps
+        .iter()
+        .find_map(|step| path_in(&step.arguments, &state))
+    else {
+        return Said::no(
+            "The steps name no file you may use. The first one opens the file by its full path, \
+             as file_tools gave it, and the file has to be there already. Nothing was prepared.",
+        );
+    };
+    let same = |text: &str| {
+        let there = Path::new(text).is_absolute();
+        let there = there.then(|| fs::canonicalize(text).ok()).flatten();
+        (there.as_ref() == Some(&path)).then(|| FILE.to_string())
+    };
+    let steps: Vec<FileStep> = asked
+        .steps
+        .iter()
+        .map(|step| FileStep {
+            tool: step.tool.clone(),
+            arguments: with_path(&step.arguments, &same),
+        })
+        .collect();
+    let hash = match try_steps(workspace, &path, kind, &steps, turn.unwrap_or_default()).await {
+        Ok(hash) => hash,
+        Err(said) => return said,
+    };
+    let files = fs::canonicalize(workspace.join(FILES_FOLDER)).unwrap_or_default();
+    let inside = path.strip_prefix(&files).ok().map(|inside| {
+        let parts = inside.iter().map(|part| part.to_string_lossy());
+        parts.collect::<Vec<_>>().join("/")
+    });
+    let edit = FileEdit {
+        kind: kind.key().to_string(),
+        path: inside.unwrap_or_else(|| path.to_string_lossy().into_owned()),
+        steps,
+        hash,
+        after: None,
+    };
+    let proposal = NewProposal {
+        card,
+        changes: "[]".to_string(),
+        held: false,
+        time: Some(time),
+        file: Some(json!(edit).to_string()),
+    };
+    match db.add_proposal(actor, proposal).await {
+        Ok(_) => Said::changed(format!(
+            "Every step works on a copy of the file. {}",
+            waits_until(db, time.at)
+        )),
+        Err(error) => broke(error),
+    }
+}
+
+/// The first text in there that is the full path of a file this request may use.
+fn path_in(value: &Value, state: &FileTurn) -> Option<PathBuf> {
+    match value {
+        Value::String(text) if Path::new(text).is_absolute() => fs::canonicalize(text)
+            .ok()
+            .filter(|path| path.is_file() && state.may_use(path)),
+        Value::Array(items) => items.iter().find_map(|item| path_in(item, state)),
+        Value::Object(fields) => fields.values().find_map(|item| path_in(item, state)),
+        _ => None,
+    }
+}
+
+/// Runs the steps on a copy that is thrown away, and gives what the file holds now.
+async fn try_steps(
+    workspace: &Path,
+    path: &Path,
+    kind: FileKind,
+    steps: &[FileStep],
+    turn: i64,
+) -> Result<String, Said> {
+    let copy = copy_of(workspace, path, turn).await.map_err(broke)?;
+    let copy = copy.map_err(|ended| match from_disk(ended, &name_of(path)) {
+        Ended::Broke(error) => broke(error),
+        Ended::Refused { why, .. } => {
+            Said::no(why.trim_start_matches(PLAIN_REFUSAL_PREFIX).to_string())
+        }
+    })?;
+    let went = run_steps(kind, steps, &copy, None).await;
+    went.map_err(|ended| match ended {
+        StepEnded::No { step, said } => Said::no(format!(
+            "Step {step} ({}) doesn't work on a copy of the file, so nothing was prepared: {said}",
+            steps.get(step - 1).map_or("", |step| step.tool.as_str()),
+        )),
+        StepEnded::Editor(error) => Said::no(editor_failed(kind, error)),
+        StepEnded::Stopped(_) => Said::no(editor_failed(kind, FileError::Stopped)),
+    })?;
+    match hash_of(copy.file()) {
+        Ok(after) if after == copy.held() => Err(Said::no(
+            "The steps change nothing in the file: the last one has to save it to its own path. \
+             Nothing was prepared.",
+        )),
+        Ok(_) => Ok(copy.held().to_string()),
+        Err(error) => Err(broke(anyhow::Error::new(error).context("read a file"))),
+    }
 }
