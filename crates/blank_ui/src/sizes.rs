@@ -23,3 +23,6 @@ pub const TOP_BAR_HEIGHT: f32 = 42.0;
 
 /// Height of the bar's field at the bottom.
 pub const BAR_FIELD_HEIGHT: f32 = 38.0;
+
+/// Width of the sidebar.
+pub const SIDEBAR_WIDTH: f32 = 200.0;

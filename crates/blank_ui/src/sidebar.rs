@@ -1,7 +1,28 @@
 //! The sidebar at the left of a window: the places with what waits there, the lists and pages
 //! under their groups, and Settings. What it shows is given to it, and it says what is pressed.
 
-use gpui::SharedString;
+use blank_theme::ActiveTheme;
+use gpui::{
+    AnyElement, Context, Div, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle,
+    SharedString, Window, WindowControlArea, div, prelude::*, px, svg,
+};
+
+use crate::sizes::{CORNER_CONTROL, SIDEBAR_WIDTH, TOP_BAR_HEIGHT};
+use crate::{Button, Logo, TextStyles, TooltipExt, icons};
+
+/// The height of the logo: 18 px, so each cell of the mark is 3 px.
+const LOGO_HEIGHT: f32 = 18.0;
+/// The height of a row.
+const ROW: f32 = 26.0;
+/// How far the rows stand from the sides.
+const SIDE: f32 = 8.0;
+/// The line inside a row that shows where the keyboard is.
+const RING: f32 = 2.0;
+/// The height of a group's name with the room over and under it. The first has less over it.
+const HEADING: f32 = 30.0;
+const FIRST_HEADING: f32 = 25.0;
+/// The room over rows that belong to no group.
+const NO_HEADING: f32 = 14.0;
 
 /// One place in the sidebar.
 #[derive(Clone, Debug, PartialEq)]
@@ -62,4 +83,204 @@ pub struct SidebarContent {
     pub last: Option<SidebarRow>,
     /// The key of the row whose place is open.
     pub open: Option<SharedString>,
+}
+
+/// What somebody did in the sidebar.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SidebarEvent {
+    /// The row with this key was pressed.
+    Opened(SharedString),
+    /// The button that hides the sidebar was pressed.
+    Hidden,
+}
+
+/// The sidebar of one window.
+#[derive(Default)]
+pub struct Sidebar {
+    content: SidebarContent,
+    scroll: ScrollHandle,
+}
+
+impl EventEmitter<SidebarEvent> for Sidebar {}
+
+impl Sidebar {
+    /// Takes what there is to show now.
+    pub fn show(&mut self, content: SidebarContent, cx: &mut Context<Self>) {
+        if self.content != content {
+            self.content = content;
+            cx.notify();
+        }
+    }
+
+    /// The top: room for the window's own buttons, the button that hides the sidebar, and the
+    /// logo. The window is moved by it.
+    fn top(&self, cx: &mut Context<Self>) -> Div {
+        let colors = cx.theme().colors;
+        let hide = div()
+            .id("sidebar-hide")
+            .with_tooltip("Hide sidebar")
+            .occlude()
+            .child(
+                Button::new("sidebar-hide-button", "")
+                    .quiet()
+                    .soft()
+                    .icon_only(icons::PANEL_LEFT)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::Hidden))),
+            );
+        div()
+            .flex_none()
+            .window_control_area(WindowControlArea::Drag)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .h(px(TOP_BAR_HEIGHT))
+                    .pr(px(SIDE))
+                    .child(hide),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .h(px(30.0))
+                    .pt(px(1.0))
+                    .pb(px(10.0))
+                    .px(px(16.0))
+                    .child(Logo::new().height(LOGO_HEIGHT))
+                    .child(div().text_body().text_color(colors.soft).child("(beta)")),
+            )
+    }
+
+    fn row(&self, row: &SidebarRow, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors;
+        let open = self.content.open.as_ref() == Some(&row.key);
+        let soft = if open { colors.soft_on } else { colors.soft };
+        let key = row.key.clone();
+        div()
+            .id(row.key.clone())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.0))
+            .h(px(ROW))
+            .px(px(SIDE - RING))
+            .border(px(RING))
+            .border_color(gpui::transparent_black())
+            .rounded(px(CORNER_CONTROL))
+            .cursor_pointer()
+            .when(open, |this| this.bg(colors.band_pick))
+            .when(!open, |this| this.hover(|style| style.bg(colors.band_over)))
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(SidebarEvent::Opened(key.clone()))))
+            .when_some(row.icon, |this, icon| {
+                let icon = svg().data(icon).flex_none().size(px(15.0));
+                this.child(icon.text_color(soft))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_strong()
+                    .text_color(colors.ink)
+                    .child(row.name.clone()),
+            )
+            .when_some(row.count.clone(), |this, count| {
+                let count = div().flex_none().text_meta().child(count);
+                this.child(if row.waits {
+                    count
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(colors.wait)
+                } else {
+                    count.text_color(soft)
+                })
+            })
+            .into_any_element()
+    }
+
+    fn heading(&self, name: &SharedString, first: bool, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors;
+        div()
+            .flex_none()
+            .h(px(if first { FIRST_HEADING } else { HEADING }))
+            .pt(px(if first { 6.0 } else { 11.0 }))
+            .px(px(SIDE))
+            .truncate()
+            .text_meta()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(colors.soft)
+            .child(name.clone())
+            .into_any_element()
+    }
+
+    fn groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut shown = Vec::new();
+        for (index, group) in self.content.groups.iter().enumerate() {
+            shown.push(match &group.name {
+                Some(name) => self.heading(name, index == 0, cx),
+                None => div().flex_none().h(px(NO_HEADING)).into_any_element(),
+            });
+            shown.extend(group.rows.iter().map(|row| self.row(row, cx)));
+        }
+        shown
+    }
+}
+
+impl Render for Sidebar {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let places = self.content.places.iter();
+        let places: Vec<AnyElement> = places.map(|row| self.row(row, cx)).collect();
+        let last = self.content.last.as_ref().map(|row| self.row(row, cx));
+        let scrolled = self.scroll.offset().y < px(0.0);
+        div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .w(px(SIDEBAR_WIDTH))
+            .h_full()
+            .bg(colors.band)
+            .border_r_1()
+            .border_color(colors.line)
+            .child(self.top(cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .flex_col()
+                    .px(px(SIDE))
+                    .pb(px(5.0))
+                    .children(places),
+            )
+            .child(
+                div()
+                    .id("sidebar-groups")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .px(px(SIDE))
+                    .pb(px(6.0))
+                    .border_t_1()
+                    .border_color(if scrolled {
+                        colors.line
+                    } else {
+                        gpui::transparent_black()
+                    })
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .children(self.groups(cx)),
+            )
+            .children(last.map(|row| {
+                div()
+                    .flex_none()
+                    .pt(px(6.0))
+                    .pb(px(7.0))
+                    .px(px(SIDE))
+                    .border_t_1()
+                    .border_color(colors.line)
+                    .child(row)
+            }))
+    }
 }
