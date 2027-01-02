@@ -15,4 +15,6 @@ pub use session::{Ending, Event, Events, OpenOptions, Recv, Refusal, Session};
 
 pub mod tools;
 
+pub mod whole;
+
 pub use blank_editor_wire::FileKind;
