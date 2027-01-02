@@ -2,8 +2,9 @@ use crate::Database;
 use crate::dry_run::{self, refusal_message};
 use crate::lists::read_only;
 use anyhow::Context;
+use blank_core::{ListSummary, PageSummary, Place, sidebar_groups};
 use serde::{Deserialize, Serialize};
-use sqlx::AssertSqlSafe;
+use sqlx::{AssertSqlSafe, PgConnection};
 
 /// The most rows one read gives.
 pub const MOST_READ_ROWS: u32 = 500;
@@ -31,21 +32,49 @@ pub enum ReadOutcome {
     Refused(String),
 }
 
+/// Reads the workspace in words on `conn`, with the sidebar at its end.
+async fn read_map(conn: &mut PgConnection) -> anyhow::Result<String> {
+    let map: String = sqlx::query_scalar("SELECT blank.workspace()")
+        .fetch_one(&mut *conn)
+        .await
+        .context("read the workspace's map")?;
+    let (lists, pages) = crate::sidebar::read_sidebar(conn).await?;
+    Ok(map + &sidebar_text(&lists, &pages))
+}
+
+/// The sidebar in words: each group with its lists and pages, the number that places each
+/// and what it is called in the workspace.
+fn sidebar_text(lists: &[ListSummary], pages: &[PageSummary]) -> String {
+    let mut text = "\nSidebar, from the top\n".to_string();
+    for group in sidebar_groups(lists, pages) {
+        let name = group.name.as_deref().unwrap_or("(without a group)");
+        text += &format!("\n{name}\n");
+        for place in group.places {
+            let found = match &place {
+                Place::List(id) => (lists.iter().find(|list| list.id == *id))
+                    .map(|list| (&list.name, format!("list {id}"), list.order)),
+                Place::Page(id) => (pages.iter().find(|page| page.id == *id))
+                    .map(|page| (&page.name, format!("page {id}"), page.order)),
+                _ => None,
+            };
+            if let Some((name, what, order)) = found {
+                let order = order.map(|order| format!(", order {order}"));
+                text += &format!("  {name}: {what}{}\n", order.unwrap_or_default());
+            }
+        }
+    }
+    if lists.is_empty() && pages.is_empty() {
+        text += "\n(none)\n";
+    }
+    text
+}
+
 impl Database {
     /// The workspace in words: its tables, types, lists and sheets, the facts it handles,
     /// and its other functions and views.
     pub fn workspace_map(&self) -> impl Future<Output = anyhow::Result<String>> + Send + 'static {
         let db = self.clone();
-        self.run(async move {
-            read_only(&db, async |conn| {
-                let map: String = sqlx::query_scalar("SELECT blank.workspace()")
-                    .fetch_one(&mut *conn)
-                    .await
-                    .context("read the workspace's map")?;
-                Ok(map)
-            })
-            .await
-        })
+        self.run(async move { read_only(&db, async |conn| read_map(&mut *conn).await).await })
     }
 
     /// The workspace in words as it would be with `up` and the row changes `rows` applied,
@@ -60,11 +89,7 @@ impl Database {
         let db = self.clone();
         self.run(async move {
             dry_run::in_trial(&db, &up, rows.as_deref(), async |conn| {
-                let map: String = sqlx::query_scalar("SELECT blank.workspace()")
-                    .fetch_one(&mut *conn)
-                    .await
-                    .context("read the workspace's map in the trial")?;
-                Ok(map)
+                read_map(&mut *conn).await
             })
             .await
         })
