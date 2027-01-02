@@ -5964,9 +5964,13 @@ impl Render for BlankWindow {
             || cloud_opening.is_some() && matches!(&place, Place::Today);
         let moving = self.moving.as_ref().map(|open| open.view.clone());
         let moving_open = moving.is_some();
-        // The first run has the whole window. Where there is no business yet, only the logo
-        // stands at the top.
-        let only_logo = moving_open || opening && !first_run_showing && !self.preview;
+        // The first run has the whole window. Where there is no business yet, and over what
+        // opens above a first run, only the logo stands at the top.
+        let only_logo = if first_run_showing {
+            moving_open || self.settings.is_open() || self.mail.is_open() || self.file.is_some()
+        } else {
+            moving_open || opening && !self.preview
+        };
         let has_sidebar = !only_logo && !first_run_showing;
         let still = std::mem::replace(&mut self.sidebar_snap, !has_sidebar);
         if still {
