@@ -126,10 +126,11 @@ impl WhatsAppView {
             })
     }
 
-    /// The title row: WhatsApp's name, its tabs, and the button of the tab that shows.
+    /// The title row: WhatsApp's name where there is room for it, its tabs, and the button of the tab that shows.
     fn title_row(&self, open: &Opened, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
         let shown = open.place.kind();
+        let at = self.tabs().position(|tab| shown == Kind::Tab(tab));
         let tabs: Vec<_> = self
             .tabs()
             .map(|tab| {
@@ -137,7 +138,10 @@ impl WhatsAppView {
                     .into_any_element()
             })
             .collect();
+        let measure = self.strip.measure(tabs.len(), at, cx);
+        let strip = self.strip.draw(tabs, cx);
         div()
+            .relative()
             .flex()
             .flex_none()
             .items_center()
@@ -153,26 +157,17 @@ impl WhatsAppView {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(px(9.0))
                     .text_title()
                     .text_color(colors.ink)
                     .child(logo(px(22.0)))
-                    .child("WhatsApp"),
+                    .children(self.strip.name()),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .gap(px(18.0))
-                    .pt(px(3.0))
-                    .children(tabs),
-            )
+            .child(strip)
             .child(PlaceButtons {
                 view: open.view.clone(),
                 gap: 20.0,
             })
+            .child(measure)
     }
 
     /// The top of a page: the way back, its name and its buttons.

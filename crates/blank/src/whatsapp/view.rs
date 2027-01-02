@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use super::frame::AnyPlace;
-use super::{Frame, Kind, Place, PlaceView, Tab, leaving, open::view_of};
+use super::{Frame, Kind, Place, PlaceView, Tab, leaving, open::view_of, tab_strip::TabStrip};
 use crate::store::{Store, StoreEvent};
 
 /// What WhatsApp asks of the window around it.
@@ -105,6 +105,8 @@ pub struct WhatsAppView {
     in_sight: bool,
     /// Something changes that nobody looks at, so the window stays where it is.
     out_of_sight: bool,
+    /// The room of the tabs in the title row.
+    pub(super) strip: TabStrip,
     /// The place that asked for something just now, and where it stood.
     asked: Option<(EntityId, Stands)>,
 }
@@ -139,6 +141,7 @@ impl WhatsAppView {
             keyboard_due: false,
             in_sight: false,
             out_of_sight: false,
+            strip: TabStrip::default(),
             asked: None,
         }
     }

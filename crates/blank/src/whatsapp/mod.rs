@@ -25,6 +25,7 @@ mod persons_step;
 mod place;
 pub mod playing;
 pub mod settings;
+mod tab_strip;
 pub mod template_form;
 pub mod template_kinds;
 pub mod templates;
