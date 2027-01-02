@@ -257,20 +257,33 @@ fn with_path(value: &Value, other: &impl Fn(&str) -> Option<String>) -> Value {
     }
 }
 
-/// Where the file of an edit is for this person now. `None` when it is not there for them.
-async fn find(shared: &Shared, person: &Person, db: &Database, edit: &FileEdit) -> Option<PathBuf> {
-    let workspace = shared.folder()?;
+/// Where the file of an edit is for this person now, as long as they may still change it.
+async fn find(
+    shared: &Shared,
+    person: &Person,
+    db: &Database,
+    edit: &FileEdit,
+) -> Result<PathBuf, Ended> {
+    let gone = || is_gone(own_file_name(&edit.path));
+    let workspace = shared.folder().context("the workspace's folder")?;
     let path = Path::new(&edit.path);
     if files_web::on_machine() && !person.admin() {
-        let row = edit.row.as_ref()?;
+        let row = edit.row.as_ref().ok_or_else(gone)?;
         let found = files_web::locate(db, workspace, &row.at, &row.value, false).await;
-        return found.map(|found| found.path);
+        let found = found.ok_or_else(gone)?;
+        if !files_web::may_change(db, &found).await? {
+            return Err(Ended::Refused {
+                why: "permission denied for the file".to_string(),
+                again: false,
+            });
+        }
+        return Ok(found.path);
     }
     if path.is_absolute() && files_web::on_machine() {
-        return None;
+        return Err(gone());
     }
     let path = workspace.join(FILES_FOLDER).join(path);
-    path.is_file().then_some(path)
+    path.is_file().then_some(path).ok_or_else(gone)
 }
 
 /// Makes a due edit as the person it runs as, and keeps how it went.
@@ -303,8 +316,7 @@ async fn make_edit(
     let kind = FileKind::from_key(&edit.kind).context("the kind of a file")?;
     let name = own_file_name(&edit.path).to_string();
     let workspace = shared.folder().context("the workspace's folder")?;
-    let found = find(shared, person, db, &edit).await;
-    let path = found.ok_or_else(|| is_gone(&name))?;
+    let path = find(shared, person, db, &edit).await?;
     if is_open_elsewhere(&path) {
         return Err(is_open(&name));
     }
@@ -379,8 +391,7 @@ async fn put_back(
     let edit: FileEdit = serde_json::from_str(file).context("read an edit to a file")?;
     let name = own_file_name(&edit.path).to_string();
     let workspace = shared.folder().context("the workspace's folder")?;
-    let found = find(shared, person, db, &edit).await;
-    let path = found.ok_or_else(|| is_gone(&name))?;
+    let path = find(shared, person, db, &edit).await?;
     let kept = workspace.join(KEPT).join(id.to_string());
     let after = edit.after.context("what the file held after the edit")?;
     let put = put_in_place(kept.clone(), path, after, None).await;

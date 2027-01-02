@@ -237,6 +237,11 @@ pub(crate) async fn locate(
         column: edit.column.clone(),
     })
 }
+/// Whether this person may save the file that was found.
+pub(crate) async fn may_change(db: &Database, found: &Located) -> anyhow::Result<bool> {
+    db.can_change_column(&found.table, found.key.clone(), &found.column)
+        .await
+}
 /// The folder that holds a file, opened as a handle on Unix so a link swapped in later
 /// cannot send a save somewhere else.
 #[cfg(unix)]
