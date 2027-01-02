@@ -41,6 +41,7 @@ pub mod page_chart;
 pub mod page_timeline;
 pub mod picture;
 pub mod plan;
+pub mod proof_view;
 pub mod quote;
 pub mod reduce_motion;
 pub mod restore;
