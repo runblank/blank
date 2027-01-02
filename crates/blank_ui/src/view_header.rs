@@ -1,7 +1,8 @@
 use blank_theme::ActiveTheme;
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, IntoElement, RenderOnce, SharedString, Window, div,
-    prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, ElementId, Hsla, IntoElement, Pixels, RenderOnce,
+    ScrollHandle, SharedString, Window, canvas, div, fill, linear_color_stop, linear_gradient,
+    point, prelude::*, px, size,
 };
 
 use crate::TextStyles;
@@ -17,6 +18,17 @@ const SCOPE_LIFT: f32 = 1.42;
 
 /// Lifts 12 px text in a 16 px line onto the baseline of 13 px text in an 18 px line.
 const COUNT_LIFT: f32 = 0.63;
+
+/// How wide the edge is at which processes that are cut off fade out.
+const FADE: f32 = 28.0;
+
+/// Where the processes of a header are scrolled to, and the one they were last brought into
+/// sight for.
+#[derive(Default)]
+struct ScopeScroll {
+    scroll: ScrollHandle,
+    stood: Option<(SharedString, usize)>,
+}
 
 /// The header at the top of a view: its title in large type, beside it one line of context,
 /// the processes the view is split into in the tab look, and at the far end a field and an
@@ -76,7 +88,7 @@ impl ViewHeader {
 }
 
 impl RenderOnce for ViewHeader {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.theme().colors;
         let ViewHeader {
             title,
@@ -89,6 +101,21 @@ impl RenderOnce for ViewHeader {
         let has_scopes = !scopes.is_empty();
         let has_views = !views.is_empty();
         let has_end = field.is_some() || action.is_some();
+
+        let state = window.use_keyed_state("view-header-scopes", cx, |_, _| ScopeScroll::default());
+        // A line stands between the processes and the views, and counts as one of them.
+        let scope = scopes.iter().position(|scope| scope.chosen);
+        let view = views.iter().position(|view| view.chosen);
+        let before_views = scopes.len() + usize::from(has_scopes);
+        let chosen = scope.or(view.map(|at| at + before_views));
+        let stands = chosen.map(|at| (title.clone(), at));
+        let scroll = state.read(cx).scroll.clone();
+        if state.read(cx).stood != stands {
+            if let Some(at) = chosen {
+                scroll.scroll_to_item(at);
+            }
+            state.update(cx, |state, _| state.stood = stands);
+        }
 
         div()
             .flex()
@@ -121,27 +148,33 @@ impl RenderOnce for ViewHeader {
                 )
             })
             .when(has_scopes || has_views, |this| {
+                let strip = div()
+                    .id("view-header-scopes")
+                    .flex()
+                    .flex_row()
+                    .items_end()
+                    .gap(px(22.0))
+                    .overflow_x_scroll()
+                    .track_scroll(&scroll)
+                    .pb(px(SCOPE_LIFT))
+                    .children(scopes)
+                    .when(has_scopes && has_views, |this| {
+                        this.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .h(px(18.0))
+                                .child(div().w(px(1.0)).h(px(16.0)).bg(colors.line)),
+                        )
+                    })
+                    .children(views);
                 this.child(
                     div()
-                        .flex()
-                        .flex_row()
-                        .items_end()
-                        .gap(px(22.0))
+                        .relative()
                         .min_w_0()
-                        .overflow_hidden()
-                        .pb(px(SCOPE_LIFT))
-                        .children(scopes)
-                        .when(has_scopes && has_views, |this| {
-                            this.child(
-                                div()
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .h(px(18.0))
-                                    .child(div().w(px(1.0)).h(px(16.0)).bg(colors.line)),
-                            )
-                        })
-                        .children(views),
+                        .child(strip)
+                        .child(fades(scroll, colors.bg)),
                 )
             })
             .when(has_end, |this| {
@@ -158,6 +191,35 @@ impl RenderOnce for ViewHeader {
                 )
             })
     }
+}
+
+/// A layer over the processes that lets those fade into the ground that are cut off.
+fn fades(scroll: ScrollHandle, ground: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |strip: Bounds<Pixels>, _, window, _| {
+            let (at, most) = (scroll.offset().x, scroll.max_offset().x);
+            let edge = |angle, left| {
+                let clear = linear_color_stop(ground.opacity(0.0), 0.0);
+                let full = linear_color_stop(ground, 1.0);
+                let bounds = Bounds {
+                    origin: point(left, strip.top()),
+                    size: size(px(FADE), strip.size.height),
+                };
+                fill(bounds, linear_gradient(angle, clear, full))
+            };
+            if at < px(-0.5) {
+                window.paint_quad(edge(270.0, strip.left()));
+            }
+            if -at < most - px(0.5) {
+                window.paint_quad(edge(90.0, strip.right() - px(FADE)));
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// One of the processes a view is split into, as its header offers it.
