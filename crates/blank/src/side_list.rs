@@ -1,9 +1,22 @@
-//! The list at the left of Today and of the scheduled actions.
+//! The list at the left of Today and of the scheduled actions: how its rows look, and how
+//! they move when one of them comes, goes or changes its group.
+
+use std::{
+    collections::{HashMap, HashSet},
+    hash::Hash,
+    ops::RangeInclusive,
+    time::Instant,
+};
 
 use blank_theme::ActiveTheme;
-use blank_ui::{TextStyles, sizes::CORNER_CONTROL};
+use blank_ui::{
+    TextStyles,
+    motion::{Appear, GlideSpace, LIT, Lit, QUICK},
+    sizes::CORNER_CONTROL,
+};
 use gpui::{
-    AnyElement, App, Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, px,
+    AnyElement, App, Div, ElementId, FontWeight, Pixels, Point, SharedString, Stateful, Window,
+    div, prelude::*, px,
 };
 
 /// How wide the list is in a view that is `room` wide.
@@ -99,5 +112,150 @@ impl SideRow {
                     .child(self.meta),
             )
             .children(below)
+    }
+}
+
+/// Marks that a list was drawn in the frame just ended.
+struct ShownFrame;
+
+/// Whether this is the first drawing of the list named `name` after it was away.
+pub fn first_draw(name: &'static str, window: &mut Window) -> bool {
+    window.with_global_id(name.into(), |global_id, window| {
+        window.with_element_state::<ShownFrame, _>(global_id, |state, _| {
+            (state.is_none(), ShownFrame)
+        })
+    })
+}
+
+/// What a list remembers of its last drawing, so that rows glide to their new places and new
+/// ones show that they are new. `G` is the group a row stands in.
+pub struct ListMotion<G> {
+    space: GlideSpace,
+    /// The row that was opened on the last drawing, to tell a pick from a change of the list.
+    pick: Option<i64>,
+    /// The rows and groups of the last drawing.
+    rows: Vec<(i64, G)>,
+    /// Rows that were shown at least once, to tell new rows from returning ones.
+    known: HashSet<i64>,
+    /// Rows whose new-row colour and fade-in are still running.
+    lit_at: HashMap<i64, Instant>,
+    fade_at: HashMap<i64, Instant>,
+    /// Rows that changed their group on this drawing.
+    moved: HashSet<i64>,
+    /// Groups that are new on this drawing.
+    new_groups: HashSet<G>,
+    snap: bool,
+}
+
+impl<G: Copy + Eq + Hash> Default for ListMotion<G> {
+    fn default() -> Self {
+        Self {
+            space: GlideSpace::new(),
+            pick: None,
+            rows: Vec::new(),
+            known: HashSet::new(),
+            lit_at: HashMap::new(),
+            fade_at: HashMap::new(),
+            moved: HashSet::new(),
+            new_groups: HashSet::new(),
+            snap: false,
+        }
+    }
+}
+
+impl<G: Copy + Eq + Hash> ListMotion<G> {
+    /// Takes what is drawn now: the rows in their order, the opened one, and which are in
+    /// sight. `fresh` says that the list was away before.
+    pub fn take(
+        &mut self,
+        rows: &[(i64, G)],
+        picked: Option<i64>,
+        in_sight: RangeInclusive<usize>,
+        fresh: bool,
+        cx: &App,
+    ) {
+        let now = cx.background_executor().now();
+        let picked_anew = self.pick.is_some() && self.pick != picked;
+        self.pick = picked;
+        self.moved.clear();
+        self.new_groups.clear();
+        let changed = self.rows != rows;
+        self.snap = !fresh && picked_anew && !changed;
+        if fresh {
+            self.lit_at.clear();
+            self.fade_at.clear();
+        }
+        self.lit_at
+            .retain(|_, at| now.saturating_duration_since(*at) < LIT);
+        self.fade_at
+            .retain(|_, at| now.saturating_duration_since(*at) < QUICK);
+        if !changed {
+            return;
+        }
+        if !fresh {
+            let before: HashMap<i64, G> = self.rows.iter().copied().collect();
+            let groups: HashSet<G> = before.values().copied().collect();
+            for (index, (id, group)) in rows.iter().enumerate() {
+                match before.get(id) {
+                    Some(was) if was != group => {
+                        self.moved.insert(*id);
+                    }
+                    Some(_) => {}
+                    None if in_sight.contains(&index) => {
+                        self.fade_at.insert(*id, now);
+                        if !self.known.contains(id) && !cx.reduce_motion() {
+                            self.lit_at.insert(*id, now);
+                        }
+                    }
+                    None => {}
+                }
+                if !groups.contains(group) {
+                    self.new_groups.insert(*group);
+                }
+            }
+        }
+        self.known.extend(rows.iter().map(|(id, _)| *id));
+        self.rows = rows.to_vec();
+    }
+
+    /// The title of a group in its place. `key` is a number of its own for each group.
+    pub fn title(&self, group: G, key: u64, title: Div, cx: &App) -> AnyElement {
+        let title =
+            Appear::new(("group-appear", key), title).skip(!self.new_groups.contains(&group));
+        self.space
+            .glide(("group", key), title)
+            .ground(cx.theme().colors.bg)
+            .skip(self.snap)
+            .into_any_element()
+    }
+
+    /// A row in its place.
+    pub fn row(&self, id: i64, row: Stateful<Div>, cx: &App) -> AnyElement {
+        let colors = cx.theme().colors;
+        let key = id as u64;
+        let fading = self.fade_at.contains_key(&id);
+        let content = if self.lit_at.contains_key(&id) {
+            let lit = Lit::new(("row-lit", key), colors.pick, row);
+            let body = div().flex().flex_col().w_full().child(lit);
+            match fading {
+                true => Appear::new(("row-appear", key), body).into_any_element(),
+                false => body.into_any_element(),
+            }
+        } else if fading {
+            Appear::new(("row-appear", key), row).into_any_element()
+        } else {
+            row.into_any_element()
+        };
+        self.space
+            .glide(("row-glide", key), content)
+            .ground(colors.bg)
+            .on_top(self.moved.contains(&id))
+            .skip(self.snap)
+            .into_any_element()
+    }
+
+    /// The list itself, scrolled by `scroll`, which holds the titles and rows.
+    pub fn frame(&self, scroll: Point<Pixels>, list: Stateful<Div>) -> impl IntoElement + use<G> {
+        self.space.frame(scroll, list)
     }
 }
