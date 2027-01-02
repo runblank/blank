@@ -1,7 +1,7 @@
 //! The page of the actions that run at a time of their own: what runs, what waits for its
 //! time and what is done, with one of them opened beside them.
 
-pub mod change_time;
+mod change_time;
 pub(crate) mod opened;
 mod parts;
 
@@ -15,8 +15,8 @@ use blank_ui::{
     motion::Appear,
 };
 use gpui::{
-    AnyElement, App, Context, Div, Entity, EventEmitter, Focusable, IntoElement, Render,
-    ScrollHandle, Subscription, Task, Window, div, point, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    Pixels, Point, Render, ScrollHandle, Subscription, Task, Window, div, point, prelude::*, px,
 };
 
 use crate::{
@@ -25,8 +25,9 @@ use crate::{
     side_list::{ListMotion, ROW_MARK, SideRow, first_draw, group_title, side_width},
     store::{Store, StoreEvent},
     store_scheduled::ActionStep,
-    whatsapp::parts::{FindEvent, FindField, FindKey},
+    whatsapp::parts::{FindEvent, FindField, FindKey, popup_under, pressed_at},
 };
+use change_time::{ChangeTime, ChangeTimeEvent};
 use opened::{how_it_stands, progress_line, progress_words, running_since, what_it_does};
 use parts::{Drawn, PAGE, PARTS, PartRows, Parts};
 
@@ -54,6 +55,15 @@ pub enum ScheduledEvent {
 
 impl EventEmitter<ScheduledEvent> for ScheduledView {}
 
+/// The calendar under "Change time" with what listens to it.
+struct Changing {
+    id: i64,
+    view: Entity<ChangeTime>,
+    /// What had the keyboard before.
+    from: Option<FocusHandle>,
+    _events: Subscription,
+}
+
 /// The page of the actions that run at a time of their own.
 pub struct ScheduledView {
     store: Option<Entity<Store>>,
@@ -75,6 +85,9 @@ pub struct ScheduledView {
     opening: Option<Task<()>>,
     /// The action a decision is under way for.
     deciding: Option<i64>,
+    changing: Option<Changing>,
+    /// Where the calendar was closed by a press, so that the same press doesn't open it.
+    closed_at: Option<Point<Pixels>>,
     /// The action drawn last and how it stood, and how often its button changed.
     shown: Option<(i64, ScheduledState)>,
     button_turn: u64,
@@ -117,6 +130,8 @@ impl ScheduledView {
             action: None,
             opening: None,
             deciding: None,
+            changing: None,
+            closed_at: None,
             shown: None,
             button_turn: 0,
             scroll: ScrollHandle::new(),
@@ -148,6 +163,7 @@ impl ScheduledView {
         self.action = None;
         self.opening = None;
         self.deciding = None;
+        self.changing = None;
         cx.notify();
     }
 
@@ -327,6 +343,7 @@ impl ScheduledView {
         }
         self.opened = Some(id);
         self.action = None;
+        self.close_change(None, cx);
         cx.notify();
         let store = self.store.as_ref();
         let Some(asked) = store.and_then(|store| store.read(cx).scheduled_action(id, cx)) else {
@@ -452,11 +469,16 @@ impl ScheduledView {
         let Some(row) = self.opened_row() else {
             return;
         };
-        let id = row.id;
+        let (id, before) = (row.id, row.at);
         let said = match step {
             ActionStep::Cancel => Some(("Canceled".to_string(), ActionStep::PutBack)),
             ActionStep::Undo => Some(("Undone".to_string(), ActionStep::Run)),
-            _ => None,
+            ActionStep::Move(at) => {
+                let zone = self.zone(cx);
+                let words = ActionClock::now(zone.as_deref()).in_list(at);
+                Some((format!("Moved to {words}"), ActionStep::Move(before)))
+            }
+            ActionStep::Run | ActionStep::Stop | ActionStep::PutBack => None,
         };
         self.step(id, step, said, cx);
     }
@@ -515,6 +537,46 @@ impl ScheduledView {
     fn zone(&self, cx: &App) -> Option<String> {
         let store = self.store.as_ref()?;
         store.read(cx).time_zone().map(str::to_string)
+    }
+
+    /// Opens the calendar on the time of the opened action.
+    fn change_time(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((id, at)) = self.opened_row().map(|row| (row.id, row.at)) else {
+            return;
+        };
+        let (zone, from) = (self.zone(cx), window.focused(cx));
+        let view = cx.new(|cx| ChangeTime::new(at, zone.as_deref(), window, cx));
+        let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
+            let pressed = match event {
+                ChangeTimeEvent::Saved(at) => {
+                    let moved = this.opened_row().is_some_and(|row| row.at != *at);
+                    if moved {
+                        this.decide(ActionStep::Move(*at), cx);
+                    }
+                    None
+                }
+                ChangeTimeEvent::Left(pressed) => *pressed,
+            };
+            let from = this.changing.as_ref().and_then(|open| open.from.clone());
+            if let Some(from) = from.filter(|_| pressed.is_none()) {
+                window.focus(&from, cx);
+            }
+            this.close_change(pressed, cx);
+        });
+        self.changing = Some(Changing {
+            id,
+            view,
+            from,
+            _events: events,
+        });
+        cx.notify();
+    }
+
+    fn close_change(&mut self, pressed: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        self.closed_at = pressed;
+        if self.changing.take().is_some() {
+            cx.notify();
+        }
     }
 }
 
@@ -685,8 +747,9 @@ impl ScheduledView {
             .child(self.motion.frame(self.scroll.offset(), list))
     }
 
-    /// The button for the opened action as it stands.
-    fn button(&self, row: &ScheduledRow, cx: &mut Context<Self>) -> Option<Button> {
+    /// The button for the opened action as it stands, with the calendar under it while the
+    /// time is changed.
+    fn button(&self, row: &ScheduledRow, cx: &mut Context<Self>) -> Option<Div> {
         let action = self
             .action
             .as_ref()
@@ -698,6 +761,15 @@ impl ScheduledView {
             button(id, label).on_click(cx.listener(move |this, _, _, cx| this.decide(step, cx)))
         };
         let button = match row.state {
+            ScheduledState::Scheduled => {
+                let change = button("scheduled-time", "Change time");
+                change.on_click(cx.listener(|this, click, window, cx| {
+                    let same = this.closed_at.take();
+                    if same.is_none() || pressed_at(click) != same {
+                        this.change_time(window, cx);
+                    }
+                }))
+            }
             ScheduledState::Running => step("scheduled-stop", "Stop", ActionStep::Stop),
             ScheduledState::Completed if action?.undo => {
                 step("scheduled-undo", "Undo", ActionStep::Undo)
@@ -705,9 +777,12 @@ impl ScheduledView {
             ScheduledState::Failed if action?.again => {
                 step("scheduled-again", "Try again", ActionStep::Run)
             }
-            _ => return None,
+            ScheduledState::Completed | ScheduledState::Failed => return None,
         };
-        Some(button)
+        let changing = self.changing.as_ref();
+        let changing = changing.filter(|open| open.id == row.id);
+        let popup = changing.map(|open| popup_under(28.0, open.view.clone()));
+        Some(div().relative().child(button).children(popup))
     }
 
     /// The opened action.
