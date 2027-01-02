@@ -232,6 +232,8 @@ pub struct Store {
     phase: Phase,
     lists: Vec<ListSummary>,
     pages: Vec<PageSummary>,
+    /// How many actions have a time and wait for it, or run.
+    pub(crate) scheduled: u64,
     today: Vec<TodayItem>,
     /// The day as Today's title says it. `None` until it has been read.
     day: Option<String>,
@@ -1267,6 +1269,7 @@ impl Store {
             fresh: false,
             phase,
             lists: Vec::new(),
+            scheduled: 0,
             pages: Vec::new(),
             today: Vec::new(),
             day: None,
@@ -1745,8 +1748,12 @@ impl Store {
             date,
             time_zone,
             items,
-            scheduled: _,
+            scheduled,
         } = rows;
+        if self.scheduled != scheduled {
+            self.scheduled = scheduled;
+            cx.notify();
+        }
         let times = (&self.day, &self.date, &self.time_zone) != (&day, &date, &time_zone);
         if times || self.today != items {
             self.today = items;

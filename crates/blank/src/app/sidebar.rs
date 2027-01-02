@@ -337,6 +337,10 @@ impl BlankWindow {
             let email = SidebarRow::new(EMAIL, "Email").icon(icons::MAIL);
             let whatsapp = SidebarRow::new(WHATSAPP, "WhatsApp").icon(icons::MESSAGE_CIRCLE);
             let scheduled = SidebarRow::new(SCHEDULED, "Scheduled").icon(icons::CLOCK);
+            let scheduled = match store.map_or(0, |store| store.scheduled_count()) {
+                0 => scheduled,
+                count => scheduled.count(grouped(count)),
+            };
             vec![
                 waiting(today, waits),
                 scheduled,

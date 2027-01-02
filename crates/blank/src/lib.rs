@@ -61,6 +61,7 @@ pub mod sign_in;
 pub mod store;
 pub mod store_mail;
 pub mod store_scheduled;
+pub mod store_sidebar;
 pub mod store_whatsapp;
 pub mod timeline_view;
 pub mod today;
