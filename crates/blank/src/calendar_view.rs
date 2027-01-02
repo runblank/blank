@@ -47,6 +47,8 @@ const MIN_WEEK_HEIGHT: f32 = 96.0;
 const ITEM_HEIGHT: f32 = 36.0;
 /// The gap between rows of a day's items.
 const ITEM_GAP: f32 = 2.0;
+/// The height of the line that says how many more items a day has.
+const MORE_HEIGHT: f32 = 18.0;
 /// The height of one bar of a multi-day item.
 const BAR_HEIGHT: f32 = 22.0;
 /// The height of one row of an opened day.
@@ -105,10 +107,15 @@ fn rows_in_height(height: f32) -> usize {
     ((height + ITEM_GAP) / (ITEM_HEIGHT + ITEM_GAP)).floor() as usize
 }
 
-/// How many rows of items and a `more` line a week's cell holds whole when the grid is
-/// `grid_height` high.
-fn rows_that_fit(grid_height: f32, weeks: usize) -> usize {
-    rows_in_height(list_height(grid_height, weeks))
+/// How many rows a day of `count` items shows in `height` when `read` of them are there to
+/// show. Where not all of them fit, the last line is kept for how many more there are.
+fn rows_shown(height: f32, read: usize, count: usize) -> usize {
+    let whole = read.min(rows_in_height(height));
+    if count > whole {
+        read.min(rows_in_height(height - ITEM_GAP - MORE_HEIGHT))
+    } else {
+        whole
+    }
 }
 
 /// The height that bars in `lanes` lanes take in a week.
@@ -1339,7 +1346,6 @@ impl Render for CalendarView {
         };
         // The title, month line and weekday line take 80 above the grid.
         let grid_height = (layout_height - 80.0 - opened_height).max(min_grid_height);
-        let row_capacity = rows_that_fit(grid_height, weeks);
         let grid_start = add_days(
             Day {
                 year,
@@ -1463,11 +1469,10 @@ impl Render for CalendarView {
             let (lanes, lane_count) = place_bars(&spans);
             let week_height = list_height(grid_height, weeks);
             let visible_lanes = lane_count.min(lanes_that_fit(week_height));
-            let week_capacity = if visible_lanes == 0 {
-                row_capacity
+            let rows_height = if visible_lanes == 0 {
+                week_height
             } else {
-                let remaining = week_height - bar_room(visible_lanes) - LIST_GAP;
-                rows_in_height(remaining)
+                week_height - bar_room(visible_lanes) - LIST_GAP
             };
             let mut row = div()
                 .flex()
@@ -1591,34 +1596,19 @@ impl Render for CalendarView {
                         })
                         .count();
                     let list_mode = self.list_days.is_some();
-                    let (shown, more) = if list_mode {
-                        let true_count = self
-                            .list_days
+                    let count = if list_mode {
+                        self.list_days
                             .as_ref()
                             .and_then(|days| days.get(&day_text(day)))
-                            .map_or(0, |page| page.count);
-                        let mut slots = week_capacity;
-                        let mut shown = day_entries.len().min(slots);
-                        if true_count > visible_bars as u64 + shown as u64 && slots > 0 {
-                            slots -= 1;
-                            shown = day_entries.len().min(slots);
-                        }
-                        let more = true_count.saturating_sub(visible_bars as u64 + shown as u64);
-                        (shown, more)
+                            .map_or(0, |page| page.count)
+                            .saturating_sub(visible_bars as u64)
                     } else {
-                        let total = day_entries.len();
-                        let shown = if hidden_bars > 0 {
-                            total.min(week_capacity - 1)
-                        } else if total <= week_capacity {
-                            total
-                        } else {
-                            week_capacity - 1
-                        };
-                        let more = hidden_bars + total - shown;
-                        (shown, more as u64)
+                        (hidden_bars + day_entries.len()) as u64
                     };
+                    let shown = rows_shown(rows_height, day_entries.len(), count as usize);
+                    let more = count.saturating_sub(shown as u64);
                     let space = motion::GlideSpace::new();
-                    if week_capacity > 0 && (!day_entries.is_empty() || more > 0) {
+                    if shown > 0 || (more > 0 && rows_height >= MORE_HEIGHT) {
                         let mut list = div()
                             .mt(px(LIST_GAP))
                             .flex()
@@ -1759,7 +1749,7 @@ impl Render for CalendarView {
                             list = list.child(
                                 div()
                                     .flex_none()
-                                    .h(px(ITEM_HEIGHT))
+                                    .h(px(MORE_HEIGHT))
                                     .flex()
                                     .items_center()
                                     .text_meta()
