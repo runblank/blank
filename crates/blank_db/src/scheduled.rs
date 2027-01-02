@@ -501,6 +501,41 @@ impl Database {
         })
     }
 
+    /// Hands the action of somebody who may no longer log in to the admin, as one that couldn't
+    /// run: trying it again is up to them. Gives `false` and leaves it alone when it came from
+    /// that person's own mailbox.
+    pub fn hand_action_over(
+        &self,
+        due: &DueAction,
+    ) -> impl Future<Output = anyhow::Result<bool>> + Send + 'static {
+        let db = self.clone();
+        let (id, key, person) = (due.id, due.key.clone(), due.person.clone());
+        self.run(async move {
+            let why: Option<String> = sqlx::query_scalar(
+                "UPDATE blank_core.proposals p \
+                    SET person = 'admin', status = 'failed', again = true, token = NULL, \
+                        token_actor = NULL, decided_at = date_trunc('second', now()), \
+                        error = $3 || coalesce( \
+                            (SELECT coalesce(nullif(btrim(w.name), ''), w.email) \
+                               FROM blank_core.people w WHERE w.login = p.person), p.person) \
+                            || ' was removed before this ran.' \
+                  WHERE p.id = $1 AND p.token = $2::uuid AND p.status = 'scheduled' \
+                    AND NOT EXISTS (SELECT 1 FROM blank_core.mail_suggestions s WHERE s.id = p.id) \
+                  RETURNING p.error",
+            )
+            .bind(id)
+            .bind(&key)
+            .bind(blank_core::WHOLE_REASON_PREFIX)
+            .fetch_optional(db.core())
+            .await
+            .context("hand an action to the admin")?;
+            if let Some(why) = &why {
+                note(&db, &person, "proposal.failed", id, Some(why)).await?;
+            }
+            Ok(why.is_some())
+        })
+    }
+
     /// Looks after the actions that were running when Blank stopped. Changes in the database
     /// are made all at once: what is still marked as running didn't go through and runs
     /// again. How far a function or an edit to a file came nobody knows, so a person decides.

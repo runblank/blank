@@ -176,6 +176,11 @@ async fn carry_out(
     stop: Stop,
 ) -> anyhow::Result<()> {
     let Some(person) = person_of(shared, db, &due.person).await? else {
+        if shared.on_machine() && db.hand_action_over(due).await? {
+            tell(shared, "admin", Notice::Changed);
+            tell(shared, "admin", Notice::Scheduled);
+            return Ok(());
+        }
         return db.let_go_of_action(due).await;
     };
     let db = person.database().context("the workspace of a person")?;
