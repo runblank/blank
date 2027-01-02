@@ -46,7 +46,7 @@ mod macos {
     use blank_ui::{
         BackLink, Button, HeaderScope, Logo, Scrollbar, StepState, TextInput, TopBar, TopBarMark,
         TopBarNotice, TopBarStep, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize, field_box,
-        icons, ui_font_features,
+        icons, sizes::SIDEBAR_WIDTH, ui_font_features,
     };
     use blank_update::{CheckOutcome, CheckedDownload, Install, SelfUpdate, UpdateOffer, Version};
     use gpui::{
@@ -19889,8 +19889,8 @@ mod macos {
         )))
     }
 
-    /// Where a block's chart draws at a page 1440 wide: left and right content edges, the
-    /// top of its row and the block's height.
+    /// Where a block's chart draws on a page in the live window: left and right content
+    /// edges, the top of its row and the block's height.
     fn chart_block_place(page: &blank_core::Page, index: usize) -> Option<(f32, f32, f32, f32)> {
         let height_of = |row: usize, col: usize, block: &blank_core::Block| {
             let fallback = match block {
@@ -19903,7 +19903,7 @@ mod macos {
                 .and_then(|layout| layout.height_px())
                 .unwrap_or(fallback)
         };
-        let mut top = 96.0;
+        let mut top = 54.0;
         let mut at = 0usize;
         for (row_index, row) in page.rows.iter().enumerate() {
             let row_height = row
@@ -19913,14 +19913,10 @@ mod macos {
                 .fold(0.0, f32::max);
             if index < at + row.len() {
                 let col = index - at;
-                let width = 1440.0 / row.len() as f32;
+                let width = (LIVE_WINDOW.0 - SIDEBAR_WIDTH) / row.len() as f32;
+                let left = SIDEBAR_WIDTH + width * col as f32;
                 let height = height_of(row_index, col, &row[col]);
-                return Some((
-                    width * col as f32 + 26.0,
-                    width * (col + 1) as f32 - 26.0,
-                    top,
-                    height,
-                ));
+                return Some((left + 26.0, left + width - 26.0, top, height));
             }
             at += row.len();
             top += row_height;
