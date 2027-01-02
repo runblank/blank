@@ -51,6 +51,7 @@ pub fn figure_tile(
                 .text_size(px(17.0))
                 .line_height(px(24.0))
                 .font_weight(FontWeight::SEMIBOLD)
+                .truncate()
                 .child(value),
         )
         .child(small().children(under))

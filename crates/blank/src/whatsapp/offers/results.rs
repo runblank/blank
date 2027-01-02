@@ -21,20 +21,23 @@ use gpui::{
 };
 
 use super::compared::compared;
-use crate::whatsapp::{
-    Frame, Place, PlaceView, TemplateKey, TemplateStart,
-    chats::Files,
-    links::one::read_shown_name,
-    parts::{
-        FormCell, Pictures,
-        amount::{cost, count, price},
-        ask, figure_tile, form_page, form_section, phone_side,
-        taps::{has_link, tap_words},
-        template_phone,
-        when::written_day,
-        why_words,
+use crate::{
+    room::Room,
+    whatsapp::{
+        Frame, Place, PlaceView, TemplateKey, TemplateStart,
+        chats::Files,
+        links::one::read_shown_name,
+        parts::{
+            FormCell, Pictures,
+            amount::{cost, count, price},
+            ask, figure_tile, form_page, form_section, phone_side,
+            taps::{has_link, tap_words},
+            template_phone,
+            when::written_day,
+            why_words,
+        },
+        templates::rows::percent,
     },
-    templates::rows::percent,
 };
 
 /// The times that can be looked at, in days, and the one that is compared with others.
@@ -47,6 +50,10 @@ const MONTH: u32 = 30;
 
 /// A message longer than this is a long one.
 const LONG: usize = 160;
+
+/// Under this width the figures stand in two rows, and what is beside each other under them goes
+/// below each other.
+const NARROW: f32 = 450.0;
 
 /// One of the figures of a template.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -98,6 +105,7 @@ pub struct TemplateResults {
     /// The figure that is shown day by day.
     shown: Figure,
     reading: [Option<Task<()>>; 4],
+    room: Room,
     _heard: [Subscription; 2],
 }
 
@@ -124,6 +132,7 @@ impl TemplateResults {
             month: None,
             shown: Figure::Delivered,
             reading: Default::default(),
+            room: Room::new(),
             _heard: [fetched, picked],
         };
         this.read(cx);
@@ -193,7 +202,13 @@ impl PlaceView for TemplateResults {
 
 impl TemplateResults {
     /// Every figure of the whole time. A click shows it day by day.
-    fn figures(&self, results: &Results, template: &Template, cx: &mut Context<Self>) -> Div {
+    fn figures(
+        &self,
+        results: &Results,
+        template: &Template,
+        narrow: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let sum = |figure: Figure| figure.sum(&results.days);
         let (sent, delivered) = (sum(Figure::Sent), sum(Figure::Delivered));
         let tiles = Figure::ALL.map(|figure| {
@@ -218,10 +233,12 @@ impl TemplateResults {
             self.tile(figure, words, value, under, cx)
         });
         div()
+            .relative()
             .col_span(4)
             .grid()
-            .grid_cols(5)
+            .grid_cols(if narrow { 3 } else { 5 })
             .gap(px(8.0))
+            .child(self.room.probe(cx.weak_entity()))
             .children(tiles)
     }
 
@@ -280,7 +297,7 @@ impl TemplateResults {
                 .px(px(11.0))
                 .when(at > 0, |row| row.border_t_1().border_color(colors.line))
                 .child(icon.text_color(colors.bad))
-                .child(div().flex_1().child(why_words(reason.why)))
+                .child(div().flex_1().truncate().child(why_words(reason.why)))
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
@@ -350,14 +367,16 @@ impl TemplateResults {
 }
 
 impl Render for TemplateResults {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let row = div().flex().flex_1().min_w_0().min_h_0();
         let (Some(found), Some(results)) = (&self.found, &self.results) else {
             return row;
         };
         let template = &found.template;
+        let narrow = self.room.width(window) < NARROW;
+        let half = if narrow { 4 } else { 2 };
         let by_day = form_section(true, cx)
-            .child(self.figures(results, template, cx))
+            .child(self.figures(results, template, narrow, cx))
             .child(self.by_day(results));
         let month = self.month.as_ref().map(|month| {
             let sum = |figure: Figure| figure.sum(&month.days);
@@ -368,8 +387,8 @@ impl Render for TemplateResults {
                 .children(others.and_then(|others| self.suggested(others, template, cx)))
         });
         let why = form_section(false, cx)
-            .child(div().col_span(2).min_w_0().children(month))
-            .child(self.not_delivered(&results.not_delivered, cx));
+            .child(div().col_span(half).min_w_0().children(month))
+            .child(self.not_delivered(&results.not_delivered, cx).columns(half));
         let business = self.business.clone();
         let phone = template_phone(
             "results-phone",
