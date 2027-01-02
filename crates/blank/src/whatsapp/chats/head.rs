@@ -17,6 +17,10 @@ use crate::whatsapp::{
     },
 };
 
+/// Where the name has less room than this beside the buttons, the buttons stand under it.
+const NAME_LEAST: f32 = 130.0;
+/// How much the picture of a group and the gap after it take.
+const PICTURE_ROOM: f32 = 42.0;
 const BLOCK: &str = "block";
 const UNBLOCK: &str = "unblock";
 
@@ -195,16 +199,17 @@ impl Render for ChatHead {
                 cx,
             )
         });
-        div()
+        let least = match photo.is_some() {
+            true => NAME_LEAST + PICTURE_ROOM,
+            false => NAME_LEAST,
+        };
+        let who = div()
             .flex()
-            .flex_none()
+            .flex_grow(1.0)
+            .flex_basis(px(least))
+            .min_w_0()
             .items_center()
             .gap(px(10.0))
-            .h(px(56.0))
-            .pl(px(22.0))
-            .pr(px(14.0))
-            .border_b_1()
-            .border_color(colors.line)
             .children(photo)
             .child(
                 div()
@@ -226,7 +231,12 @@ impl Render for ChatHead {
                             .text_color(colors.soft)
                             .child(self.head.phone.clone()),
                     ),
-            )
+            );
+        let buttons = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(10.0))
             .when(self.head.can_call && !self.head.blocked, |this| {
                 this.child(self.call.clone())
             })
@@ -262,6 +272,21 @@ impl Render for ChatHead {
                         .plain()
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(HeadEvent::Info))),
                 )
-            })
+            });
+        div()
+            .flex()
+            .flex_none()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(10.0))
+            .gap_y(px(6.0))
+            .min_h(px(56.0))
+            .py(px(9.0))
+            .pl(px(22.0))
+            .pr(px(14.0))
+            .border_b_1()
+            .border_color(colors.line)
+            .child(who)
+            .child(buttons)
     }
 }
