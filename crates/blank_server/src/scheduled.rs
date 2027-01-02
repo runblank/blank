@@ -156,7 +156,7 @@ async fn carry_out(
             let end = today::run_due(shared, &person, &db, due.id, function).await;
             db.action_ended(due, end).await.map(drop)
         }
-        DueWork::File(file) => files::run_due(shared, &person, &db, due, file).await,
+        DueWork::File(file) => files::run_due(shared, &person, &db, due, file, stop).await,
     }
 }
 

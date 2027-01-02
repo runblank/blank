@@ -6,19 +6,22 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use anyhow::Context;
 use blank_core::{PLAIN_REFUSAL_PREFIX, WHOLE_REASON_PREFIX, file_field::FILES_FOLDER};
-use blank_db::{ActionEnd, Database, DueAction};
+use blank_db::{ActionEnd, Database, DueAction, Stop};
 use blank_editors::{
     FileKind,
     tools::ToolAnswer,
     whole::{FileCopy, NotReplaced, hash_of, is_open_elsewhere, replace},
 };
+use blank_protocol::{Notice, Progress};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
+use super::tell;
 use crate::{
     files::{FileError, FileTurn, new_folder, own_file_name},
     files_web,
@@ -30,6 +33,9 @@ use crate::{
 
 /// What stands in the steps for the path of the file.
 const FILE: &str = "{file}";
+
+/// How often a person's windows hear at most how far an edit is.
+const TOLD_EVERY: Duration = Duration::from_secs(1);
 
 /// The folder in the workspace's own one with the copies that are worked on.
 const WORK: &str = "actions/work";
@@ -92,6 +98,8 @@ enum StepEnded {
     /// The editor said no, in its own words.
     No(String),
     Editor(FileError),
+    /// A person stopped it after so many steps.
+    Stopped(usize),
 }
 
 /// Why a file could not be read or replaced, in words.
@@ -136,12 +144,53 @@ fn name_of(path: &Path) -> String {
     own_file_name(&path.to_string_lossy()).to_string()
 }
 
-/// Runs the steps on the copy, one after the other.
-async fn run_steps(kind: FileKind, steps: &[FileStep], copy: &FileCopy) -> Result<(), StepEnded> {
+/// The action that runs the steps of an edit, and whether it was told to stop.
+struct Running<'a> {
+    shared: &'a Shared,
+    db: &'a Database,
+    due: &'a DueAction,
+    stop: Stop,
+}
+
+impl Running<'_> {
+    /// Keeps how many of the steps are over, and tells the person's windows.
+    async fn moved_on(&self, done: usize, of: usize) {
+        let progress = Progress {
+            done: done as u32,
+            of: of as u32,
+            what: "steps".to_string(),
+        };
+        let progress = json!(progress).to_string();
+        if let Err(error) = self.db.action_moved_on(self.due, progress).await {
+            tracing::warn!(reason = %format!("{error:#}"), "how far an action is was not kept");
+        }
+        tell(self.shared, &self.due.person, Notice::Scheduled);
+    }
+}
+
+/// Runs the steps on the copy, one after the other. The action that does it can be stopped
+/// between two of them.
+async fn run_steps(
+    kind: FileKind,
+    steps: &[FileStep],
+    copy: &FileCopy,
+    action: Option<&Running<'_>>,
+) -> Result<(), StepEnded> {
     let editor = Arc::new(FileTurn::in_folder(Some(copy.folder().to_path_buf())));
     let path = copy.file().to_string_lossy().into_owned();
     let mut went = Ok(());
-    for step in steps {
+    let mut told = None::<Instant>;
+    for (at, step) in steps.iter().enumerate() {
+        if let Some(action) = action
+            && told.is_none_or(|told| told.elapsed() >= TOLD_EVERY)
+        {
+            told = Some(Instant::now());
+            action.moved_on(at, steps.len()).await;
+        }
+        if action.is_some_and(|action| *action.stop.borrow()) {
+            went = Err(StepEnded::Stopped(at));
+            break;
+        }
         let (program, tool) = (editor.clone(), step.tool.clone());
         let arguments = with_path(&step.arguments, &|text| {
             (text == FILE).then(|| path.clone())
@@ -201,8 +250,9 @@ pub(super) async fn run_due(
     db: &Database,
     due: &DueAction,
     file: &str,
+    stop: Stop,
 ) -> anyhow::Result<()> {
-    let why = match make_edit(shared, person, due, file).await {
+    let why = match make_edit(shared, person, db, due, file, stop).await {
         Ok(after) => return db.file_written(due, after).await.map(drop),
         Err(Ended::Refused { why, again }) => ActionEnd::Failed { why, again },
         Err(Ended::Broke(error)) => return Err(error),
@@ -214,8 +264,10 @@ pub(super) async fn run_due(
 async fn make_edit(
     shared: &Arc<Shared>,
     person: &Arc<Person>,
+    db: &Database,
     due: &DueAction,
     file: &str,
+    stop: Stop,
 ) -> Result<String, Ended> {
     let edit: FileEdit = serde_json::from_str(file).context("read an edit to a file")?;
     let kind = FileKind::from_key(&edit.kind).context("the kind of a file")?;
@@ -232,8 +284,18 @@ async fn make_edit(
         return Err(has_changed(&name));
     }
 
-    let went = run_steps(kind, &edit.steps, &copy).await;
+    let of = edit.steps.len();
+    let action = Running {
+        shared,
+        db,
+        due,
+        stop,
+    };
+    let went = run_steps(kind, &edit.steps, &copy, Some(&action)).await;
     went.map_err(|ended| match ended {
+        StepEnded::Stopped(done) => {
+            whole(format!("You stopped it after {done} of {of} steps."), true)
+        }
         StepEnded::No(said) => Ended::Refused {
             why: format!("{PLAIN_REFUSAL_PREFIX}{said}"),
             again: false,
