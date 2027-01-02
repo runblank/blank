@@ -4,7 +4,9 @@ This workspace runs on a machine. The person's own computer is not here. Under t
 workspace's `files` folder you may reach two things only:
 
 - The file on a row this person may see, named by its row in `rows`. A file that has no
-  folder of twelve letters and digits of its own in `files` is the owner's alone.
+  folder of twelve letters and digits of its own in `files` is the owner's alone. When
+  this person may look at a file but not change it, you get a copy to read instead: say so
+  when they ask for a change, and never say that the file was saved.
 - The new folder `file_tools` names for this request, where new files and copies belong.
 
 Every other path is refused: the rest of `files`, a file on a row this person may not

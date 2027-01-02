@@ -26,7 +26,7 @@ use super::{
     tools::{at_takes, waits_until},
 };
 use crate::{
-    files::{FileError, FileTurn, new_folder, own_file_name},
+    files::{FileError, FileTurn, new_folder, only_to_read, own_file_name},
     files_web,
     person::Person,
     private_file,
@@ -538,11 +538,15 @@ pub(crate) async fn propose_file(
         return Said::no(editor_failed(kind, FileError::Stopped));
     };
     state.prepare(db, person.admin()).await;
-    let Some(path) = asked
-        .steps
-        .iter()
-        .find_map(|step| path_in(&step.arguments, &state))
-    else {
+    let named = |may: &dyn Fn(&Path) -> bool| {
+        let mut steps = asked.steps.iter();
+        steps.find_map(|step| path_in(&step.arguments, may))
+    };
+    if let Some(copy) = named(&|path| state.is_copy(path)) {
+        let only = only_to_read(&name_of(&copy));
+        return Said::no(format!("{only} Nothing was prepared."));
+    }
+    let Some(path) = named(&|path| state.may_use(path)) else {
         return Said::no(
             "The steps name no file you may use. The first one opens the file by its full path, \
              as file_tools gave it, and the file has to be there already. Nothing was prepared.",
@@ -594,14 +598,14 @@ pub(crate) async fn propose_file(
     }
 }
 
-/// The first text in there that is the full path of a file this request may use.
-fn path_in(value: &Value, state: &FileTurn) -> Option<PathBuf> {
+/// The first text in there that is the full path of a file `may` says yes to.
+fn path_in(value: &Value, may: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
     match value {
         Value::String(text) if Path::new(text).is_absolute() => fs::canonicalize(text)
             .ok()
-            .filter(|path| path.is_file() && state.may_use(path)),
-        Value::Array(items) => items.iter().find_map(|item| path_in(item, state)),
-        Value::Object(fields) => fields.values().find_map(|item| path_in(item, state)),
+            .filter(|path| path.is_file() && may(path)),
+        Value::Array(items) => items.iter().find_map(|item| path_in(item, may)),
+        Value::Object(fields) => fields.values().find_map(|item| path_in(item, may)),
         _ => None,
     }
 }

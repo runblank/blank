@@ -14,6 +14,8 @@ use blank_protocol::ContextItem;
 use rand::{RngExt, distr::Alphanumeric};
 use serde_json::Value;
 
+use crate::files_web::{self, Located};
+
 /// The folder inside a workspace that holds its files.
 const FILES_FOLDER: &str = "files";
 
@@ -42,6 +44,11 @@ pub(crate) struct FileTurn {
     found: Mutex<Vec<(PathBuf, SheetRef, String)>>,
     /// The files its editors were told about, which they may hold open until it is over.
     used: Mutex<Vec<PathBuf>>,
+    /// The files the person may look at and not change, each with the copy that stands for it
+    /// here until the request is over.
+    copies: Mutex<Vec<(PathBuf, PathBuf)>>,
+    /// Held while a file is copied, so that each is copied once.
+    copying: tokio::sync::Mutex<()>,
     stop: AtomicBool,
     starting: Mutex<()>,
     editors: Mutex<HashMap<FileKind, Arc<ToolClient>>>,
@@ -127,6 +134,8 @@ impl FileTurn {
             row_files: Vec::new(),
             found: Mutex::new(Vec::new()),
             used: Mutex::new(Vec::new()),
+            copies: Mutex::new(Vec::new()),
+            copying: tokio::sync::Mutex::new(()),
             stop: AtomicBool::new(false),
             starting: Mutex::new(()),
             editors: Mutex::new(HashMap::new()),
@@ -194,7 +203,7 @@ impl FileTurn {
         }
         for (at, value) in &self.row_files {
             if let Some(found) = crate::files_web::locate(db, workspace, at, value, admin).await {
-                self.add_row_file(&found.path, at, value);
+                self.take_row_file(db, admin, &found, at, value).await;
             }
         }
     }
@@ -215,12 +224,92 @@ impl FileTurn {
                 key: key.clone(),
             };
             let located = crate::files_web::locate(db, workspace, &at, value, admin).await?;
-            found.push((located.path, at, value));
+            found.push((located, at, value));
         }
-        for (path, at, value) in &found {
-            self.add_row_file(path, at, value);
+        let mut paths = Vec::with_capacity(found.len());
+        for (found, at, value) in &found {
+            paths.push(self.take_row_file(db, admin, found, at, value).await?);
         }
-        Some(found.into_iter().map(|(path, _, _)| path).collect())
+        Some(paths)
+    }
+
+    /// Lets this request use the file of a row and gives its path. Somebody who may look at it
+    /// and not change it gets a copy, and nothing of the file itself.
+    async fn take_row_file(
+        &self,
+        db: &Database,
+        admin: bool,
+        found: &Located,
+        at: &SheetRef,
+        value: &str,
+    ) -> Option<PathBuf> {
+        if admin || !files_web::on_machine() || self.may_change(db, found).await {
+            self.add_row_file(&found.path, at, value);
+            return Some(found.path.clone());
+        }
+        self.copy_to_read(&found.path).await
+    }
+
+    async fn may_change(&self, db: &Database, found: &Located) -> bool {
+        let may = files_web::may_change(db, found).await;
+        may.unwrap_or_else(|error| {
+            tracing::error!(reason = %format!("{error:#}"), "could not ask whether a file may be changed");
+            false
+        })
+    }
+
+    /// The copy of the file at `path` for this request, in a folder of its own. It is made when
+    /// the request first needs it.
+    async fn copy_to_read(&self, path: &Path) -> Option<PathBuf> {
+        let _one = self.copying.lock().await;
+        if let Some(copy) = self.copy_of(path) {
+            return Some(copy);
+        }
+        let (fresh, of) = (self.fresh.clone()?, path.to_path_buf());
+        let copied = tokio::task::spawn_blocking(move || {
+            let folder = new_folder(&fresh, 0)?;
+            let copy = folder.join(of.file_name()?);
+            if let Err(error) = fs::copy(&of, &copy) {
+                tracing::warn!(%error, "could not copy a file to read");
+                let _ = fs::remove_dir_all(&folder);
+                return None;
+            }
+            Some(copy)
+        });
+        let copy = copied.await.ok().flatten()?;
+        let mut copies = lock(&self.copies);
+        if self.stop.load(Ordering::SeqCst) {
+            remove_copy(&copy);
+            return None;
+        }
+        copies.push((path.to_path_buf(), copy.clone()));
+        Some(copy)
+    }
+
+    fn copy_of(&self, path: &Path) -> Option<PathBuf> {
+        let copies = lock(&self.copies);
+        let made = copies.iter().find(|(of, _)| of == path);
+        made.map(|(_, copy)| copy.clone())
+    }
+
+    /// Whether the file at `path`, whose links were followed, is a copy to read.
+    pub(crate) fn is_copy(&self, path: &Path) -> bool {
+        let copies = lock(&self.copies);
+        let same = |copy: &Path| fs::canonicalize(copy).is_ok_and(|copy| copy == path);
+        copies.iter().any(|(_, copy)| same(copy))
+    }
+
+    /// The copies to read, each with what the AI is told of it.
+    pub(crate) fn copies(&self) -> Vec<(PathBuf, String)> {
+        let copies = lock(&self.copies);
+        let told = copies.iter().map(|(of, copy)| {
+            let only = only_to_read(own_file_name(&of.to_string_lossy()));
+            (
+                copy.clone(),
+                format!("{only} {} is a copy to read.", copy.display()),
+            )
+        });
+        told.collect()
     }
 
     /// The folders the editor programs of this request may use.
@@ -329,6 +418,9 @@ impl FileTurn {
     pub(crate) fn end(&self) {
         self.stop.store(true, Ordering::SeqCst);
         self.end_editors();
+        for (_, copy) in lock(&self.copies).drain(..) {
+            remove_copy(&copy);
+        }
         if let Some(fresh) = &self.fresh
             && let Err(error) = fs::remove_dir(fresh)
             && error.kind() != std::io::ErrorKind::NotFound
@@ -346,6 +438,20 @@ impl FileTurn {
         for client in editors {
             client.end();
         }
+    }
+}
+
+/// What the AI is told of a file that its person may look at and not change.
+pub(crate) fn only_to_read(name: &str) -> String {
+    format!("This person may look at {name} but not change it.")
+}
+
+/// Removes a copy to read with its folder.
+fn remove_copy(copy: &Path) {
+    if let Some(folder) = copy.parent()
+        && let Err(error) = fs::remove_dir_all(folder)
+    {
+        tracing::warn!(%error, "a copy to read was left in place");
     }
 }
 

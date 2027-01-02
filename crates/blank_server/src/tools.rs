@@ -3090,12 +3090,17 @@ async fn file_tools(
             .map(|folder| folder.display().to_string())
             .collect();
         let fresh = state.fresh().map(|folder| folder.display().to_string());
-        Ok::<_, FileError>(json!({
+        let mut answer = json!({
             "folders": folders,
             "new": fresh,
             "paths": paths,
             "tools": tools,
-        }))
+        });
+        let copies: Vec<String> = state.copies().into_iter().map(|(_, told)| told).collect();
+        if !copies.is_empty() {
+            answer["copies"] = json!(copies);
+        }
+        Ok::<_, FileError>(answer)
     })
     .await;
     match listing {
@@ -3182,10 +3187,11 @@ async fn file_tool(
             None => return Said::no("There is no such file on that row."),
         }
     };
-    let paths: Vec<String> = paths
-        .into_iter()
-        .map(|path| path.display().to_string())
-        .collect();
+    let copies = state.copies().into_iter();
+    let copies = copies.filter(|(copy, _)| paths.contains(copy));
+    let told: Vec<String> = copies.map(|(_, told)| told).collect();
+    let paths = paths.iter().map(|path| path.display().to_string());
+    let paths: Vec<String> = paths.chain(told).collect();
     let answer = tokio::task::spawn_blocking(move || state.call_tool(kind, &tool, arguments)).await;
     match answer {
         Ok(Ok(answer)) => {
