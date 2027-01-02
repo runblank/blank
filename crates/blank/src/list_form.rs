@@ -40,8 +40,9 @@ const LIST_EDGES: f32 = 52.0;
 fn field_least(kind: FieldKind) -> f32 {
     match kind {
         FieldKind::Flag => 0.0,
+        FieldKind::Date => 132.0,
         // A day and a time stand beside each other.
-        FieldKind::Moment => 220.0,
+        FieldKind::Moment => 240.0,
         _ => 110.0,
     }
 }
