@@ -7864,7 +7864,7 @@ mod macos {
         view.into()
     }
 
-    /// Today rows with exactly `count` rows that ask a person, for the Today badge pictures.
+    /// Today rows with exactly `count` rows that ask a person, for the pictures of the number beside Today.
     fn today_with_asking(count: usize) -> Vec<TodayItem> {
         (1..=count as i64)
             .map(|id| TodayItem {
@@ -7891,13 +7891,13 @@ mod macos {
             .collect()
     }
 
-    /// A window whose Today mark has a badge for 3 rows that ask.
+    /// A window whose sidebar says that 3 rows ask.
     fn today_badge_3(window: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|cx| BlankWindow::new(sample_workspace(), today_with_asking(3), window, cx))
             .into()
     }
 
-    /// A window whose Today mark has a badge for 120 rows that ask, shown as 99+.
+    /// A window whose sidebar says that 120 rows ask.
     fn today_badge_120(window: &mut Window, cx: &mut App) -> AnyView {
         cx.new(|cx| BlankWindow::new(sample_workspace(), today_with_asking(120), window, cx))
             .into()
