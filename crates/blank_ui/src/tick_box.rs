@@ -3,8 +3,8 @@ use std::time::Instant;
 use blank_theme::ActiveTheme;
 use gpui::{
     App, BoxShadow, ClickEvent, Context, EventEmitter, FocusHandle, Focusable, IntoElement,
-    KeyBinding, Render, SharedString, Transformation, Window, actions, div, prelude::*, px, size,
-    svg,
+    KeyBinding, NoAction, Render, SharedString, Transformation, Window, actions, div, prelude::*,
+    px, size, svg,
 };
 
 use crate::{TextStyles, icons, motion};
@@ -257,6 +257,8 @@ pub fn bind_control_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("space", TickBoxToggle, Some("TickBox")),
         KeyBinding::new("enter", TickBoxToggle, Some("TickBox")),
+        // Enter presses the button that has the keyboard, whatever it does elsewhere.
+        KeyBinding::new("enter", NoAction, Some("Button")),
         KeyBinding::new("up", crate::pick_list::PickListMoveUp, Some("PickList")),
         KeyBinding::new("down", crate::pick_list::PickListMoveDown, Some("PickList")),
         KeyBinding::new(

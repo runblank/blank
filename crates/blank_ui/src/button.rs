@@ -1,7 +1,7 @@
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, ClickEvent, ElementId, FontWeight, Hsla, IntoElement, RenderOnce, SharedString, Window,
-    div, prelude::*, px, rgb, svg,
+    App, ClickEvent, ElementId, FocusHandle, FontWeight, Hsla, IntoElement, MouseButton,
+    RenderOnce, SharedString, Window, div, prelude::*, px, rgb, svg,
 };
 
 use crate::TextStyles;
@@ -68,6 +68,7 @@ pub struct Button {
     red: bool,
     on: bool,
     waiting: bool,
+    focus: Option<FocusHandle>,
     on_click: Option<ClickHandler>,
 }
 
@@ -91,6 +92,7 @@ impl Button {
             red: false,
             on: false,
             waiting: false,
+            focus: None,
             on_click: None,
         }
     }
@@ -202,6 +204,13 @@ impl Button {
         self
     }
 
+    /// Lets the keyboard reach the button, which shows it with a line. A press with the mouse
+    /// leaves the keyboard where it was.
+    pub fn by_keyboard(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone().tab_stop(true));
+        self
+    }
+
     /// Registers a click handler for the button.
     pub fn on_click(
         mut self,
@@ -239,6 +248,7 @@ impl RenderOnce for Button {
             red,
             on,
             waiting,
+            focus,
             on_click,
         } = self;
 
@@ -266,6 +276,7 @@ impl RenderOnce for Button {
             (false, Some(_)) => 9.0,
             (false, None) => 12.0,
         };
+        let inner_padding = if icon_only { 0.0 } else { side_padding - 1.0 };
         let wide =
             large && !icon_only && !matches!(variant, ButtonVariant::Text | ButtonVariant::Quiet);
 
@@ -393,6 +404,17 @@ impl RenderOnce for Button {
                     .when_some(on_click, |this, handler| {
                         this.on_click(move |event, window, cx| handler(event, window, cx))
                     })
+            })
+            .when_some(focus, |this, focus| {
+                this.track_focus(&focus)
+                    .key_context("Button")
+                    .focus_visible(move |style| {
+                        style
+                            .border_2()
+                            .border_color(colors.focus)
+                            .px(px(inner_padding))
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             });
 
         if working {
