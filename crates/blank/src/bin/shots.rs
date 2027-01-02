@@ -51,8 +51,8 @@ mod macos {
     use blank_update::{CheckOutcome, CheckedDownload, Install, SelfUpdate, UpdateOffer, Version};
     use gpui::{
         AnyView, AnyWindowHandle, App, AppContext, Context, Entity, Focusable, IntoElement,
-        Modifiers, MouseButton, Render, ScrollHandle, VisualTestAppContext, Window, WindowHandle,
-        div, point, prelude::*, px, size,
+        Modifiers, MouseButton, Pixels, Render, ScrollHandle, Size, VisualTestAppContext, Window,
+        WindowHandle, div, point, prelude::*, px, size,
     };
 
     /// The AI the live run's server is told to use: the stand-in that needs no real AI.
@@ -70,43 +70,46 @@ mod macos {
     /// folder.
     const FIRST_RUN_WORKSPACE: &str = "first-run-workspace";
 
-    /// Where the button `Set up` sits in the 1440 × 900 Settings window.
-    const SET_UP_CLICK: (f32, f32) = (783.0, 158.0);
+    /// The size of the live sessions' window: the sidebar with 1440 × 858 beside it.
+    const LIVE_WINDOW: (f32, f32) = (1640.0, 858.0);
 
-    /// Where the link `Cancel` sits in the 1440 × 900 Settings window.
-    const CANCEL_CLICK: (f32, f32) = (783.0, 170.0);
+    /// Where the button `Set up` sits in Settings in the live window.
+    const SET_UP_CLICK: (f32, f32) = (983.0, 116.0);
 
-    /// Where the button `Connect Stand-in` sits in the 1440 × 900 first-run choice.
-    const FIRST_RUN_CONNECT_CLICK: (f32, f32) = (720.0, 590.0);
+    /// Where the link `Cancel` sits in Settings in the live window.
+    const CANCEL_CLICK: (f32, f32) = (983.0, 128.0);
 
-    /// Where the first offered AI's row sits in the 1440 × 900 first-run choice.
-    const FIRST_RUN_FIRST_ROW_CLICK: (f32, f32) = (720.0, 497.0);
+    /// Where the button `Connect Stand-in` sits in the live window's first-run choice.
+    const FIRST_RUN_CONNECT_CLICK: (f32, f32) = (820.0, 558.0);
 
-    /// Where the button `Approve workspace` sits in the 1440 × 900 first-run window with
-    /// two proof rows.
-    const FIRST_RUN_APPROVE_CLICK: (f32, f32) = (130.0, 389.0);
+    /// Where the first offered AI's row sits in the live window's first-run choice.
+    const FIRST_RUN_FIRST_ROW_CLICK: (f32, f32) = (820.0, 450.0);
 
-    /// Where the `Board` choice of a list's view switch sits in a 1440 × 900 window.
-    const BOARD_VIEW_CLICK: (f32, f32) = (1045.0, 72.0);
+    /// Where the button `Approve workspace` sits in the live window's first run with two
+    /// proof rows.
+    const FIRST_RUN_APPROVE_CLICK: (f32, f32) = (134.0, 374.0);
 
-    /// Where the `Calendar` choice of a list's view switch sits in a 1440 × 900 window.
-    const CALENDAR_VIEW_CLICK: (f32, f32) = (1132.0, 72.0);
+    /// Where the `Board` choice of a list's view switch sits in the live window.
+    const BOARD_VIEW_CLICK: (f32, f32) = (1245.0, 30.0);
 
-    /// Where the `List` choice of a list's view switch sits in a 1440 × 900 window.
-    const LIST_VIEW_CLICK: (f32, f32) = (974.0, 72.0);
+    /// Where the `Calendar` choice of a list's view switch sits in the live window.
+    const CALENDAR_VIEW_CLICK: (f32, f32) = (1332.0, 30.0);
 
-    /// Where the `Timeline` choice of a list's view switch sits in a 1440 × 900 window.
-    const TIMELINE_VIEW_CLICK: (f32, f32) = (1135.0, 72.0);
+    /// Where the `List` choice of a list's view switch sits in the live window.
+    const LIST_VIEW_CLICK: (f32, f32) = (1174.0, 30.0);
 
-    /// Where the `Months` and `Weeks` choices of a list's timeline sit in a 1440 × 900 window.
-    const TIMELINE_MONTHS_CLICK: (f32, f32) = (1236.0, 111.0);
-    const TIMELINE_WEEKS_CLICK: (f32, f32) = (1169.0, 111.0);
+    /// Where the `Timeline` choice of a list's view switch sits in the live window.
+    const TIMELINE_VIEW_CLICK: (f32, f32) = (1335.0, 30.0);
 
-    /// Where the view switch's choices sit when the list also has a timeline, in a
-    /// 1440 × 900 window.
-    const TIMELINE_LIST_CLICK: (f32, f32) = (880.0, 72.0);
-    const TIMELINE_BOARD_CLICK: (f32, f32) = (952.0, 72.0);
-    const TIMELINE_CALENDAR_CLICK: (f32, f32) = (1040.0, 72.0);
+    /// Where the `Months` and `Weeks` choices of a list's timeline sit in the live window.
+    const TIMELINE_MONTHS_CLICK: (f32, f32) = (1436.0, 69.0);
+    const TIMELINE_WEEKS_CLICK: (f32, f32) = (1369.0, 69.0);
+
+    /// Where the view switch's choices sit when the list also has a timeline, in the live
+    /// window.
+    const TIMELINE_LIST_CLICK: (f32, f32) = (1080.0, 30.0);
+    const TIMELINE_BOARD_CLICK: (f32, f32) = (1152.0, 30.0);
+    const TIMELINE_CALENDAR_CLICK: (f32, f32) = (1240.0, 30.0);
 
     /// The list the first-run stand-in prepares.
     const FIRST_RUN_LIST_NAME: &str = "Orders";
@@ -16819,13 +16822,17 @@ mod macos {
         Vec<String>,
     );
 
+    fn live_size() -> Size<Pixels> {
+        size(px(LIVE_WINDOW.0), px(LIVE_WINDOW.1))
+    }
+
     fn live_session(
         cx: &mut VisualTestAppContext,
         store: &Entity<Store>,
         output_dir: &Path,
     ) -> Result<LiveOutcome> {
         let mut blank_window = None;
-        let window = cx.open_offscreen_window(size(px(1440.0), px(900.0)), |window, cx| {
+        let window = cx.open_offscreen_window(live_size(), |window, cx| {
             let view = cx.new(|cx| BlankWindow::with_store(store.clone(), window, cx));
             blank_window = Some(view.clone());
             view.focus_handle(cx).focus(window, cx);
@@ -19650,13 +19657,13 @@ mod macos {
         ))
     }
 
-    /// Opens a 1440 × 900 window on `store` with the keyboard on it, as `live_session` does.
+    /// Opens the live window on `store` with the keyboard on it, as `live_session` does.
     fn open_live_window(
         cx: &mut VisualTestAppContext,
         store: &Entity<Store>,
     ) -> Result<(AnyWindowHandle, Entity<BlankWindow>)> {
         let mut blank_window = None;
-        let window = cx.open_offscreen_window(size(px(1440.0), px(900.0)), |window, cx| {
+        let window = cx.open_offscreen_window(live_size(), |window, cx| {
             let view = cx.new(|cx| BlankWindow::with_store(store.clone(), window, cx));
             blank_window = Some(view.clone());
             view.focus_handle(cx).focus(window, cx);
