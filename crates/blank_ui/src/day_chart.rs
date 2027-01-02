@@ -156,11 +156,10 @@ fn draw(
     let [one, two, three] = [first, middle, last].map(|words| wide(words, window));
     let free = (plot.size.width - one - two - three) / 2.0;
     let under = plot.bottom() + px(8.0);
-    for (words, left) in [
-        (first, px(0.0)),
-        (middle, one + free),
-        (last, plot.size.width - three),
-    ] {
+    // In a narrow chart the day in the middle would run into the others.
+    let middle = (free >= px(8.0)).then_some((middle, one + free));
+    let ends = [(first, px(0.0)), (last, plot.size.width - three)];
+    for (words, left) in ends.into_iter().chain(middle) {
         let at = point(plot.left() + left, under);
         write_line(words, META, colors.soft, at, window, cx);
     }
