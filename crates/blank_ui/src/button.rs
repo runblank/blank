@@ -1,7 +1,9 @@
+use std::time::{Duration, Instant};
+
 use blank_theme::ActiveTheme;
 use gpui::{
-    App, ClickEvent, ElementId, FocusHandle, FontWeight, Hsla, IntoElement, MouseButton,
-    RenderOnce, SharedString, Window, div, prelude::*, px, rgb, svg,
+    App, ClickEvent, ElementId, FocusHandle, FontWeight, Global, Hsla, IntoElement, Keystroke,
+    MouseButton, RenderOnce, SharedString, Window, div, prelude::*, px, rgb, svg,
 };
 
 use crate::TextStyles;
@@ -22,6 +24,37 @@ const LARGE_MIN_WIDTH: f32 = 232.0;
 const LARGE_CORNER: f32 = 8.0;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+/// How soon a key that comes again is still held down: no finger is that quick.
+const STILL_HELD: Duration = Duration::from_millis(200);
+
+/// The key that presses a button, so that one press counts once however long it lasts. With
+/// X11 a key held down can look as if it was let go and pressed again, over and over.
+#[derive(Default)]
+struct PressKey {
+    seen: Option<Instant>,
+    /// Whether it has pressed a button since it went down.
+    spent: bool,
+}
+
+impl Global for PressKey {}
+
+impl PressKey {
+    fn see(&mut self, keystroke: &Keystroke, down: bool) {
+        if !matches!(keystroke.key.as_str(), "enter" | "space") {
+            return;
+        }
+        if down && self.seen.is_none_or(|seen| seen.elapsed() > STILL_HELD) {
+            self.spent = false;
+        }
+        self.seen = Some(Instant::now());
+    }
+
+    /// Takes the press for a button. Returns whether it was still to be had.
+    fn spend(&mut self) -> bool {
+        !std::mem::replace(&mut self.spent, true)
+    }
+}
 
 /// The green of a button that takes a call, and under the pointer.
 const ANSWER: [u32; 2] = [0x1a8a4b, 0x157740];
@@ -402,12 +435,24 @@ impl RenderOnce for Button {
                     .hover(move |style| style.bg(hover_bg).border_color(hover_border))
                     .active(move |style| style.bg(down_bg).border_color(down_border))
                     .when_some(on_click, |this, handler| {
-                        this.on_click(move |event, window, cx| handler(event, window, cx))
+                        this.on_click(move |event, window, cx| {
+                            if !matches!(event, ClickEvent::Keyboard(_))
+                                || cx.default_global::<PressKey>().spend()
+                            {
+                                handler(event, window, cx)
+                            }
+                        })
                     })
             })
             .when_some(focus, |this, focus| {
                 this.track_focus(&focus)
                     .key_context("Button")
+                    .on_key_down(|event, _, cx| {
+                        cx.default_global::<PressKey>().see(&event.keystroke, true)
+                    })
+                    .on_key_up(|event, _, cx| {
+                        cx.default_global::<PressKey>().see(&event.keystroke, false)
+                    })
                     .focus_visible(move |style| {
                         style
                             .border_2()
