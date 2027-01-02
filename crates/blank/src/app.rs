@@ -698,6 +698,7 @@ impl BlankWindow {
         }
         self.leave_whatsapp(cx);
         self.whatsapp.set_store(self.store.clone(), cx);
+        self.scheduled.update(cx, |view, cx| view.clear(cx));
         if self.mail.is_open() {
             self.mail.close(cx);
         }
@@ -1382,6 +1383,8 @@ impl BlankWindow {
         this.mail_write
             .update(cx, |view, cx| view.set_store(store.clone(), cx));
         this.whatsapp.set_store(Some(store.clone()), cx);
+        this.scheduled
+            .update(cx, |view, cx| view.set_store(store.clone(), cx));
         this.refresh_sign_in(cx);
         this.refresh_first_run(window, cx);
         this.refresh_ended(cx);
