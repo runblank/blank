@@ -1472,6 +1472,10 @@ impl BlankWindow {
         &self.today
     }
 
+    pub fn scheduled(&self) -> &Entity<ScheduledView> {
+        &self.scheduled
+    }
+
     pub fn list(&self) -> &Entity<ListView> {
         &self.list
     }

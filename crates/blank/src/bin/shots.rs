@@ -31,16 +31,16 @@ mod macos {
         BoardView, CalendarAdd, CalendarDayPage, CalendarItemRow, CalendarPage,
         CalendarView as ListCalendarView, ColumnKind, DayMove, Fact, FailedSetup, FieldKind,
         FieldSpec, GroupAdd, ItemState, Json, ListColumn, ListEdit, ListPage, ListScope,
-        ListSummary, ListViewKind, ListViews, Memory, Place, Proof, ProofLine, QuotePiece,
-        SetupFailure as CoreSetupFailure, SetupStep as CoreSetupStep, Sheet, SheetField,
-        SheetGroup, SheetRef, SheetRow, SpanColumn, SpanMove, TimelinePage,
+        ListSummary, ListViewKind, ListViews, Memory, Place, Proof, ProofLine, ProofTable,
+        QuotePiece, SetupFailure as CoreSetupFailure, SetupStep as CoreSetupStep, Sheet,
+        SheetField, SheetGroup, SheetRef, SheetRow, SpanColumn, SpanMove, TimelinePage,
         TimelineRow as ListTimelineRow, TimelineView as ListTimelineView, TodayItem, TurnNewest,
         TurnPreview, TurnTab, Workspace, parse_json,
     };
     use blank_editor_wire::FileKind;
     use blank_protocol::{
-        MailAttachment, MailFolder, MailKind, MailMessage, MailParty, MailStanding, MailThreadLine,
-        Mailbox,
+        AskedWords, MailAttachment, MailFolder, MailKind, MailMessage, MailParty, MailStanding,
+        MailThreadLine, Mailbox, Progress, ScheduledAction, ScheduledRow, ScheduledState,
     };
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{
@@ -3049,6 +3049,118 @@ mod macos {
         view.update(cx, |view, cx| {
             let today = view.today().clone();
             today.update(cx, |today, cx| today.open_menu_for_scene(cx));
+        });
+        view.into()
+    }
+
+    /// An action that happens `from_now` seconds from now, or did when it is less than none.
+    fn sample_action(id: i64, name: &str, state: ScheduledState, from_now: i64) -> ScheduledAction {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.map_or(0, |passed| passed.as_secs() as i64);
+        let words = |words: &[&str]| words.iter().map(|word| word.to_string()).collect();
+        let table = ProofTable {
+            columns: words(&["Service", "Now", "After"]),
+            rows: vec![
+                words(&["Gutter cleaning", "$180", "$189"]),
+                words(&["Roof inspection", "$240", "$252"]),
+                words(&["Full gutter install", "$1,400", "$1,470"]),
+            ],
+            more: Some("33 more services".to_string()),
+        };
+        let progress = (state == ScheduledState::Running).then(|| Progress {
+            done: 212,
+            of: 340,
+            what: "jobs".to_string(),
+        });
+        let failed = state == ScheduledState::Failed;
+        ScheduledAction {
+            row: ScheduledRow {
+                id,
+                name: name.to_string(),
+                state,
+                at: now + from_now,
+                late: None,
+                progress,
+            },
+            plan: "Change 38 prices in Services.".to_string(),
+            why: failed.then(|| "Hours 2026.xlsx was open in another program.".to_string()),
+            again: failed,
+            undo: state == ScheduledState::Completed,
+            asked: Some(AskedWords {
+                words: "Raise all my service prices by 5% on January 15 at 9 in the morning."
+                    .to_string(),
+                by: None,
+                at: now - 5_400,
+            }),
+            approved_at: Some(now - 5_280),
+            proof: Some(Proof {
+                source: String::new(),
+                quote: Vec::new(),
+                facts: Vec::new(),
+                lines: Vec::new(),
+                more: None,
+                table: Some(table),
+            }),
+        }
+    }
+
+    /// Actions in every part of the Scheduled page, in the order they stand there.
+    fn sample_actions() -> Vec<ScheduledAction> {
+        use ScheduledState::{Completed, Failed, Running, Scheduled};
+        let day = 86_400;
+        vec![
+            sample_action(
+                1,
+                "Fill in warranty dates from the job files",
+                Running,
+                -600,
+            ),
+            sample_action(2, "Raise service prices by 5%", Scheduled, 13 * day),
+            sample_action(3, "Create the January invoices", Scheduled, 29 * day),
+            sample_action(4, "Mark invoice 1038 as paid", Completed, -9_600),
+            sample_action(5, "Add December hours to Hours 2026.xlsx", Failed, -day),
+            sample_action(6, "Create the December invoices", Completed, -2 * day),
+        ]
+    }
+
+    /// A window on the Scheduled page with these actions, the one at `opened` beside them.
+    fn window_scheduled(
+        actions: &[ScheduledAction],
+        opened: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<BlankWindow> {
+        let view = cx.new(|cx| BlankWindow::new(sample_workspace(), sample_today(), window, cx));
+        view.update(cx, |view, cx| {
+            view.go_to(Place::Scheduled, cx);
+            view.scheduled()
+                .clone()
+                .update(cx, |page, cx| page.show_for_scene(actions, opened, cx));
+        });
+        view
+    }
+
+    fn blank_window_scheduled(window: &mut Window, cx: &mut App) -> AnyView {
+        window_scheduled(&sample_actions(), 1, window, cx).into()
+    }
+
+    fn blank_window_scheduled_running(window: &mut Window, cx: &mut App) -> AnyView {
+        window_scheduled(&sample_actions(), 0, window, cx).into()
+    }
+
+    fn blank_window_scheduled_failed(window: &mut Window, cx: &mut App) -> AnyView {
+        window_scheduled(&sample_actions(), 4, window, cx).into()
+    }
+
+    fn blank_window_scheduled_empty(window: &mut Window, cx: &mut App) -> AnyView {
+        window_scheduled(&[], 0, window, cx).into()
+    }
+
+    fn blank_window_scheduled_time(window: &mut Window, cx: &mut App) -> AnyView {
+        let view = window_scheduled(&sample_actions(), 1, window, cx);
+        view.update(cx, |view, cx| {
+            let page = view.scheduled().clone();
+            page.update(cx, |page, cx| page.open_change_for_scene(window, cx));
         });
         view.into()
     }
@@ -12968,6 +13080,42 @@ mod macos {
                 name: "today-menu-open",
                 size: (1440.0, 900.0),
                 build: blank_window_today_menu,
+                hover: None,
+            },
+            Scene {
+                name: "scheduled",
+                size: (1440.0, 900.0),
+                build: blank_window_scheduled,
+                hover: None,
+            },
+            Scene {
+                name: "scheduled-small",
+                size: (640.0, 420.0),
+                build: blank_window_scheduled,
+                hover: None,
+            },
+            Scene {
+                name: "scheduled-running",
+                size: (1440.0, 900.0),
+                build: blank_window_scheduled_running,
+                hover: None,
+            },
+            Scene {
+                name: "scheduled-failed",
+                size: (1440.0, 900.0),
+                build: blank_window_scheduled_failed,
+                hover: None,
+            },
+            Scene {
+                name: "scheduled-time",
+                size: (1440.0, 900.0),
+                build: blank_window_scheduled_time,
+                hover: None,
+            },
+            Scene {
+                name: "scheduled-empty",
+                size: (1440.0, 900.0),
+                build: blank_window_scheduled_empty,
                 hover: None,
             },
             Scene {

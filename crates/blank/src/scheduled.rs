@@ -280,6 +280,29 @@ impl ScheduledView {
         }
     }
 
+    /// Shows these actions with the one at `opened` beside them, for pictures.
+    pub fn show_for_scene(
+        &mut self,
+        actions: &[ScheduledAction],
+        opened: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.action = actions.get(opened).cloned();
+        self.opened = self.action.as_ref().map(|action| action.row.id);
+        let firsts = PARTS.map(|part| {
+            let rows = actions.iter().map(|action| &action.row);
+            let rows: Vec<_> = rows.filter(|row| part_of(row) == part).cloned().collect();
+            let count = rows.len() as u64;
+            ScheduledRows { rows, count }
+        });
+        self.take_firsts("", firsts, cx);
+    }
+
+    /// Opens the calendar on the time of the opened action, for pictures.
+    pub fn open_change_for_scene(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.change_time(window, cx);
+    }
+
     /// Takes all of the action `id`, or that it is gone.
     fn take_action(&mut self, id: i64, action: Option<ScheduledAction>, cx: &mut Context<Self>) {
         if self.opened != Some(id) {
@@ -638,6 +661,15 @@ async fn read_to(
         if rows.is_whole() || rows.rows.len() >= known {
             return Some(rows);
         }
+    }
+}
+
+/// The part a row stands in.
+fn part_of(row: &ScheduledRow) -> ScheduledPart {
+    match row.state {
+        ScheduledState::Running => ScheduledPart::Running,
+        ScheduledState::Scheduled => ScheduledPart::Scheduled,
+        ScheduledState::Completed | ScheduledState::Failed => ScheduledPart::Completed,
     }
 }
 
