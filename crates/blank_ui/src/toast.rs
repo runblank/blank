@@ -38,7 +38,7 @@ const MARK_GAP: f32 = 9.0;
 /// How large the check or mark in front of the words is.
 const MARK_SIZE: f32 = 16.0;
 /// How far an action stands from the words.
-const ACTION_GAP: f32 = 16.0;
+const ACTION_GAP: f32 = 7.0;
 
 /// The tone of a [`Toast`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -398,8 +398,8 @@ impl Render for ToastHolder {
                         true => this.min_h(px(36.0)).py(px(8.0)),
                         false => this.h(px(36.0)),
                     })
-                    .pl(px(11.0))
-                    .pr(if has_action { px(4.0) } else { px(11.0) })
+                    .pl(px(12.0))
+                    .pr(if has_action { px(4.0) } else { px(12.0) })
                     .rounded(px(8.0))
                     .border_1()
                     .border_color(colors.edge)
@@ -410,14 +410,12 @@ impl Render for ToastHolder {
                     .child(words_row);
 
                 if let Some(label) = action {
-                    let button =
-                        Button::new(("toast-action", id), label)
-                            .quiet()
-                            .on_click(cx.listener(
-                                move |this, _event: &ClickEvent, _window, cx| {
-                                    this.dismiss(id, cx);
-                                },
-                            ));
+                    let button = Button::new(("toast-action", id), label)
+                        .quiet()
+                        .low(24.0)
+                        .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+                            this.dismiss(id, cx);
+                        }));
                     toast = toast.child(div().flex_none().child(button));
                 }
 

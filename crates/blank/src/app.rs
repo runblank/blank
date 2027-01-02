@@ -6430,7 +6430,7 @@ impl Render for BlankWindow {
                                 .absolute()
                                 .left_0()
                                 .right(px(16.0))
-                                .bottom(px(4.0))
+                                .bottom(px(11.0))
                                 .flex()
                                 .justify_end()
                                 .child(self.toasts.clone()),
