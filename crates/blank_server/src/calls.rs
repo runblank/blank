@@ -413,23 +413,24 @@ pub(crate) async fn answer(
                 let id = decision.proposal;
                 let db = open(&caller)?;
                 let login = db.person().to_string();
-                if crate::scheduled::undo(shared, &db, id)
-                    .await
-                    .map_err(failed)?
-                {
-                    let done = DecisionOutcome {
-                        outcome: Outcome::Done,
-                        tell: vec![login],
-                    };
-                    return decided(shared, "undo", id, Ok(done)).await;
-                }
                 let decision = WhatsAppDecision::Undo;
-                let outcome = match today::decide(shared, &caller, &db, id, decision).await {
+                let outcome =
+                    match crate::scheduled::undo(shared, caller.person.as_ref(), &db, id).await {
+                        Ok(None) => today::decide(shared, &caller, &db, id, decision).await,
+                        taken => taken,
+                    };
+                let outcome = match outcome {
                     Ok(None) => db.undo_proposal(id, login).await,
                     Ok(Some(outcome)) => Ok(outcome),
                     Err(error) => Err(error),
                 };
-                let answer = decided(shared, "undo", id, outcome).await;
+                let mut answer = decided(shared, "undo", id, outcome).await;
+                if let Ok(answer) = &mut answer
+                    && !answer.done
+                    && let Some(why) = crate::scheduled::why_not_undone(&db, id).await
+                {
+                    answer.refusal = Some(why);
+                }
                 crate::scheduled::tell(shared, db.person(), Notice::Scheduled);
                 answer
             })

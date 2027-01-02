@@ -6,7 +6,7 @@ pub(crate) mod tools;
 
 use std::{
     sync::{Arc, Mutex, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::Context;
@@ -33,6 +33,9 @@ use crate::{
 /// The longest time between two looks at the clock: the timers of a computer that sleeps stand
 /// still.
 const LOOKS_AT_LEAST: Duration = Duration::from_secs(20);
+
+/// How often the files from before are looked through.
+const TIDIES_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The shortest wait, for a time that is almost there.
 const SOON: Duration = Duration::from_millis(10);
@@ -81,9 +84,19 @@ impl Scheduler {
 /// Runs every action once its time has come, as long as the server runs.
 pub(crate) async fn work(shared: Arc<Shared>) {
     let mut watch = shared.workspace_watch();
+    let mut tidied = None::<Instant>;
     loop {
         // While the business moves, nothing runs here.
-        let wait = match shared.database().filter(|_| !shared.is_moving()) {
+        let open = shared.database().filter(|_| !shared.is_moving());
+        if let Some(db) = &open
+            && tidied.is_none_or(|tidied| tidied.elapsed() > TIDIES_EVERY)
+        {
+            tidied = Some(Instant::now());
+            if let Err(error) = files::tidy(&shared, db).await {
+                tracing::warn!(reason = %format!("{error:#}"), "the files from before were not looked through");
+            }
+        }
+        let wait = match open {
             Some(db) => round(&shared, &db).await.unwrap_or_else(|error| {
                 tracing::warn!(reason = %format!("{error:#}"), "the actions with a time were not looked at");
                 LOOKS_AT_LEAST
@@ -219,14 +232,31 @@ pub(crate) async fn approve(
     }
 }
 
-/// Takes the yes to a row back that still waits for its time. Gives whether there was one.
-pub(crate) async fn undo(shared: &Shared, db: &Database, id: i64) -> anyhow::Result<bool> {
-    let back = db.disagree_to_action(id).await?;
-    if back {
+/// Takes the yes to a row back that still waits for its time, or an edit to a file. Nothing
+/// when the row is neither.
+pub(crate) async fn undo(
+    shared: &Arc<Shared>,
+    person: Option<&Arc<Person>>,
+    db: &Database,
+    id: i64,
+) -> anyhow::Result<Option<DecisionOutcome>> {
+    if db.disagree_to_action(id).await? {
         shared.scheduled.wake();
-        tell(shared, db.person(), Notice::Scheduled);
+        return Ok(Some(DecisionOutcome {
+            outcome: Outcome::Done,
+            tell: vec![db.person().to_string()],
+        }));
     }
-    Ok(back)
+    match person {
+        Some(person) => files::undo(shared, person, db, id).await,
+        None => Ok(None),
+    }
+}
+
+/// Why an action could not be taken back, as the page shows it.
+pub(crate) async fn why_not_undone(db: &Database, id: i64) -> Option<String> {
+    let action = db.action(id).await.ok().flatten()?;
+    action.error.map(|why| why_not(&why, true))
 }
 
 /// Waits a short while until the action stands as it should.
@@ -335,7 +365,7 @@ pub(crate) async fn answer(
         call::ScheduledAction::NAME => {
             reply::<call::ScheduledAction, _, _>(params, |asked: Decision| async move {
                 let action = db.action(asked.proposal).await.map_err(failed)?;
-                let action = action.map(in_full);
+                let action = action.map(|action| in_full(shared, action));
                 Ok(ScheduledFound { action })
             })
             .await
@@ -422,7 +452,8 @@ pub(crate) fn shown(row: ActionRow) -> ScheduledRow {
 }
 
 /// An action with everything the page shows when it is open.
-fn in_full(action: Action) -> ScheduledAction {
+fn in_full(shared: &Shared, action: Action) -> ScheduledAction {
+    let undo = action.undo && (!action.file || files::is_kept(shared, action.row.id));
     let row = shown(action.row);
     let moment = Moment {
         clock: String::new(),
@@ -444,7 +475,7 @@ fn in_full(action: Action) -> ScheduledAction {
         proof: card.proof,
         why: action.error.map(|why| why_not(&why, taking_back)),
         again: action.again,
-        undo: action.undo,
+        undo,
         asked: action.asked.map(|asked| AskedWords {
             words: asked.words,
             by: asked.by,

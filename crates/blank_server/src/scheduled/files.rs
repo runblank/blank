@@ -3,7 +3,7 @@
 //! file holds all of them or none.
 
 use std::{
-    io,
+    fs, io,
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
@@ -11,7 +11,7 @@ use std::{
 
 use anyhow::Context;
 use blank_core::{PLAIN_REFUSAL_PREFIX, WHOLE_REASON_PREFIX, file_field::FILES_FOLDER};
-use blank_db::{ActionEnd, Database, DueAction, Stop};
+use blank_db::{ActionEnd, Database, DecisionOutcome, DueAction, Stop};
 use blank_editors::{
     FileKind,
     tools::ToolAnswer,
@@ -37,7 +37,9 @@ const FILE: &str = "{file}";
 /// How often a person's windows hear at most how far an edit is.
 const TOLD_EVERY: Duration = Duration::from_secs(1);
 
-/// The folder in the workspace's own one with the copies that are worked on.
+/// The folders in the workspace's own one: the files from before, by the action's number, and
+/// the copies that are worked on.
+const KEPT: &str = "actions/kept";
 const WORK: &str = "actions/work";
 
 /// An edit to a file, as its row keeps it.
@@ -47,8 +49,10 @@ struct FileEdit {
     /// The file's full path, or its place inside the workspace's folder of files.
     path: String,
     steps: Vec<FileStep>,
-    /// What the file held when the edit was prepared.
+    /// What the file held when the edit was prepared, and once it was made.
     hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after: Option<String>,
 }
 
 /// One step: a tool of the editor with what it takes.
@@ -60,7 +64,7 @@ struct FileStep {
     arguments: Value,
 }
 
-/// Why an edit didn't go through. The file is as it was.
+/// Why an edit, or taking one back, didn't go through. The file is as it was.
 enum Ended {
     /// A reason for the person, as the row keeps it.
     Refused { why: String, again: bool },
@@ -131,11 +135,16 @@ async fn copy_of(
 }
 
 /// Puts the file at `new` in the place of the one at `path`, when that still holds `held`.
-async fn put_in_place(new: PathBuf, path: PathBuf, held: String) -> Result<(), Ended> {
+async fn put_in_place(
+    new: PathBuf,
+    path: PathBuf,
+    held: String,
+    keep: Option<PathBuf>,
+) -> Result<(), Ended> {
     let name = name_of(&path);
     let lock = files_web::file_lock(&path);
     let _writes = lock.lock().await;
-    let put = tokio::task::spawn_blocking(move || replace(&new, &path, &held, None));
+    let put = tokio::task::spawn_blocking(move || replace(&new, &path, &held, keep.as_deref()));
     let put = put.await.context("write a file")?;
     put.map_err(|ended| from_disk(ended, &name))
 }
@@ -304,6 +313,82 @@ async fn make_edit(
     })?;
 
     let after = hash_of(copy.file()).map_err(|error| from_disk(error.into(), &name))?;
-    put_in_place(copy.file().to_path_buf(), path, edit.hash).await?;
+    let kept = workspace.join(KEPT);
+    private_file::make_folder(&kept).context("make the folder for the files from before")?;
+    let keep = kept.join(due.id.to_string());
+    put_in_place(copy.file().to_path_buf(), path, edit.hash, Some(keep)).await?;
     Ok(after)
+}
+
+/// Whether the file from before an action is still there.
+pub(super) fn is_kept(shared: &Shared, id: i64) -> bool {
+    let folder = shared.folder();
+    folder.is_some_and(|folder| folder.join(KEPT).join(id.to_string()).is_file())
+}
+
+/// Puts the file from before an edit back, as long as nobody changed it since. Nothing when
+/// the row isn't an edit that was made.
+pub(super) async fn undo(
+    shared: &Arc<Shared>,
+    person: &Arc<Person>,
+    db: &Database,
+    id: i64,
+) -> anyhow::Result<Option<DecisionOutcome>> {
+    let Some(back) = db.take_file_back(id).await? else {
+        return Ok(None);
+    };
+    let why = match put_back(shared, person, id, &back.file).await {
+        Ok(()) => None,
+        Err(Ended::Refused { why, .. }) => Some(why),
+        Err(Ended::Broke(error)) => Some(format!("{error:#}")),
+    };
+    Ok(Some(db.file_taken_back(back, why).await?))
+}
+
+async fn put_back(
+    shared: &Arc<Shared>,
+    person: &Arc<Person>,
+    id: i64,
+    file: &str,
+) -> Result<(), Ended> {
+    let edit: FileEdit = serde_json::from_str(file).context("read an edit to a file")?;
+    let name = own_file_name(&edit.path).to_string();
+    let workspace = shared.folder().context("the workspace's folder")?;
+    let found = find(shared, person, &edit);
+    let path = found.ok_or_else(|| is_gone(&name))?;
+    let kept = workspace.join(KEPT).join(id.to_string());
+    let after = edit.after.context("what the file held after the edit")?;
+    let put = put_in_place(kept.clone(), path, after, None).await;
+    put.map_err(|ended| match ended {
+        // Today has its own words for what can't be taken back any more.
+        Ended::Refused { again: false, .. } => Ended::Refused {
+            why: format!("{name} has changed since"),
+            again: false,
+        },
+        other => other,
+    })?;
+    let _ = private_file::remove(&kept);
+    Ok(())
+}
+
+/// Removes the files from before that nobody can go back to any more, and what was left of
+/// work that broke off.
+pub(super) async fn tidy(shared: &Shared, db: &Database) -> anyhow::Result<()> {
+    let Some(workspace) = shared.folder() else {
+        return Ok(());
+    };
+    let _ = fs::remove_dir_all(workspace.join(WORK));
+    let kept = workspace.join(KEPT);
+    let Ok(files) = fs::read_dir(&kept) else {
+        return Ok(());
+    };
+    let ids: Vec<i64> = files
+        .flatten()
+        .filter_map(|file| file.file_name().to_str()?.parse().ok())
+        .collect();
+    let needed = db.files_to_keep(ids.clone()).await?;
+    for id in ids.into_iter().filter(|id| !needed.contains(id)) {
+        private_file::remove(&kept.join(id.to_string())).context("remove a file from before")?;
+    }
+    Ok(())
 }

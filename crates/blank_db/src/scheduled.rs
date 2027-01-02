@@ -149,6 +149,8 @@ pub struct Action {
     pub again: bool,
     /// Whether it can be taken back.
     pub undo: bool,
+    /// Whether it edits a file. Taking it back needs the file from before.
+    pub file: bool,
     pub agreed_at: Option<i64>,
     /// The words it was asked for with.
     pub asked: Option<ActionAsked>,
@@ -521,6 +523,13 @@ impl Database {
             .execute(db.core())
             .await
             .context("end the interrupted actions")?;
+            sqlx::query(
+                "UPDATE blank_core.proposals SET token = NULL, token_actor = NULL \
+                  WHERE status = 'approved' AND token IS NOT NULL AND file IS NOT NULL",
+            )
+            .execute(db.core())
+            .await
+            .context("let go of the files that were being taken back")?;
             Ok(())
         })
     }
@@ -622,15 +631,17 @@ impl Database {
             let Some(row) = row else {
                 return Ok(None);
             };
-            let (card, error, again, undo, agreed_at): (
+            let (card, error, again, undo, file, agreed_at): (
                 String,
                 Option<String>,
+                bool,
                 bool,
                 bool,
                 Option<i64>,
             ) = sqlx::query_as(
                 "SELECT card::text, error, again, \
                         status = 'approved' AND (function IS NULL OR function->'undo' IS NOT NULL), \
+                        file IS NOT NULL, \
                         floor(extract(epoch FROM agreed_at))::bigint \
                    FROM blank_core.proposals WHERE id = $1",
             )
@@ -658,6 +669,7 @@ impl Database {
                 error,
                 again,
                 undo,
+                file,
                 agreed_at,
                 asked: asked.map(|(words, by, at)| ActionAsked { words, by, at }),
             }))
