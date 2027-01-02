@@ -2,6 +2,7 @@
 
 pub mod back_link;
 pub mod button;
+pub mod calendar;
 pub mod chip;
 pub mod date_picker;
 pub mod field;
@@ -47,6 +48,7 @@ pub mod whatsapp;
 
 pub use back_link::BackLink;
 pub use button::{Button, ButtonVariant};
+pub use calendar::{Calendar, CalendarEvent};
 pub use chip::{Chip, ChipTone};
 pub use date_picker::{DatePicker, DatePickerEvent};
 pub use field::{FieldSize, bind_field_keys};

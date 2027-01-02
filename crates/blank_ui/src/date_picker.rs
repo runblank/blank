@@ -63,10 +63,10 @@ const WEEKDAYS_SUNDAY: [&str; 7] = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
 /// A day in the calendar. Valid days run from 1900-01-01 to 2199-12-31.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Day {
-    year: i32,
-    month: u8,
-    day: u8,
+pub(crate) struct Day {
+    pub(crate) year: i32,
+    pub(crate) month: u8,
+    pub(crate) day: u8,
 }
 
 const MIN_YEAR: i32 = 1900;
@@ -78,7 +78,7 @@ fn is_leap_year(year: i32) -> bool {
 }
 
 /// How many days the month has.
-fn days_in_month(year: i32, month: u8) -> u8 {
+pub(crate) fn days_in_month(year: i32, month: u8) -> u8 {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
@@ -135,7 +135,7 @@ impl Day {
     }
 
     /// Adds a number of days, keeping within the range.
-    fn add_days(self, delta: i64) -> Self {
+    pub(crate) fn add_days(self, delta: i64) -> Self {
         let days = days_from_civil(self.year as i64, self.month as i64, self.day as i64) + delta;
         let min = days_from_civil(MIN_YEAR as i64, 1, 1);
         let max = days_from_civil(MAX_YEAR as i64, 12, 31);
@@ -149,7 +149,7 @@ impl Day {
 
     /// Turns the calendar by months, keeping the day's number or the month's last day when
     /// it has fewer.
-    fn add_months(self, months: i32) -> Self {
+    pub(crate) fn add_months(self, months: i32) -> Self {
         let index = self.year * 12 + (self.month as i32 - 1) + months;
         let year = index.div_euclid(12);
         let month = index.rem_euclid(12) as u8 + 1;
@@ -170,7 +170,7 @@ impl Day {
     }
 
     /// The day as `YYYY-MM-DD`.
-    fn iso(self) -> String {
+    pub(crate) fn iso(self) -> String {
         format!("{:04}-{:02}-{:02}", self.year, self.month, self.day)
     }
 
@@ -185,13 +185,13 @@ impl Day {
     }
 
     /// The month and year: `December 2026`.
-    fn month_title(self) -> String {
+    pub(crate) fn month_title(self) -> String {
         format!("{} {}", MONTHS[self.month as usize - 1], self.year)
     }
 }
 
 /// The column the 1st of a month sits in, Monday first or Sunday first.
-fn first_column(year: i32, month: u8, sunday_first: bool) -> usize {
+pub(crate) fn first_column(year: i32, month: u8, sunday_first: bool) -> usize {
     let weekday = Day {
         year,
         month,
@@ -206,7 +206,7 @@ fn first_column(year: i32, month: u8, sunday_first: bool) -> usize {
 }
 
 /// Reads `YYYY-MM-DD`, or `None` when the text is not a real day.
-fn parse_day(text: &str) -> Option<Day> {
+pub(crate) fn parse_day(text: &str) -> Option<Day> {
     let bytes = text.as_bytes();
     if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
         return None;
