@@ -176,7 +176,7 @@ pub struct TodayRows {
     pub scheduled: u64,
 }
 
-/// The workspace's lists, in the order the top bar shows them.
+/// The workspace's lists, lowest `order` first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lists {
     pub lists: Vec<ListSummary>,

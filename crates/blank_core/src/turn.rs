@@ -132,7 +132,7 @@ pub enum TurnNewest {
 /// How the workspace would look after the parts of a turn's change that passed so far.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnPreview {
-    /// The lists the workspace would have, in the order the top bar shows them.
+    /// The lists the workspace would have, lowest `order` first.
     pub lists: Vec<TurnTab>,
     /// The pages it would have, in the same way.
     pub pages: Vec<TurnTab>,

@@ -5,7 +5,7 @@ use anyhow::Context;
 use blank_core::{Page, PageSummary};
 use sqlx::PgConnection;
 
-/// Reads the workspace's pages, in the order the top bar shows them, on `conn`.
+/// Reads the workspace's pages, lowest `order` first, on `conn`.
 pub(crate) async fn read_pages(conn: &mut PgConnection) -> anyhow::Result<Vec<PageSummary>> {
     let rows: Vec<(String, String, Option<String>, Option<i64>)> = sqlx::query_as(
         "SELECT p.id, p.name, b.in_group, b.place \
@@ -60,7 +60,7 @@ pub(crate) async fn read_page(conn: &mut PgConnection, id: &str) -> anyhow::Resu
 }
 
 impl Database {
-    /// The workspace's pages, in the order the top bar shows them.
+    /// The workspace's pages, lowest `order` first.
     pub fn pages(&self) -> impl Future<Output = anyhow::Result<Vec<PageSummary>>> + Send + 'static {
         let db = self.clone();
         self.run(async move {

@@ -43,13 +43,13 @@ pub struct LookSize {
     pub height: u32,
 }
 
-/// What the top bar and the day show around a screen.
+/// What the sidebar and the day show around a screen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LookWorkspace {
-    /// The workspace's lists, in the order the top bar shows them.
+    /// The workspace's lists, lowest `order` first.
     #[serde(default)]
     pub lists: Vec<ListSummary>,
-    /// The workspace's pages, in the order the top bar shows them.
+    /// The workspace's pages, lowest `order` first.
     #[serde(default)]
     pub pages: Vec<PageSummary>,
     /// The day as Today's title says it. `None` when it could not be read.

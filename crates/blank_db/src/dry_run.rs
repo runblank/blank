@@ -36,12 +36,12 @@ pub enum Screen {
     Page { page: String },
 }
 
-/// What the top bar and the day show around a screen.
+/// What the sidebar and the day show around a screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScreenWorkspace {
-    /// The workspace's lists, in the order the top bar shows them.
+    /// The workspace's lists, lowest `order` first.
     pub lists: Vec<ListSummary>,
-    /// The workspace's pages, in the order the top bar shows them.
+    /// The workspace's pages, lowest `order` first.
     pub pages: Vec<PageSummary>,
     /// The day as Today's title says it. `None` when it could not be read.
     pub day: Option<String>,
@@ -67,7 +67,7 @@ pub enum ScreenView {
     Page(Page),
 }
 
-/// One screen as it is shown, with what the top bar shows around it.
+/// One screen as it is shown, with what the sidebar shows around it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScreenContent {
     pub workspace: ScreenWorkspace,

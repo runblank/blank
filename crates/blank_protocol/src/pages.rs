@@ -3,7 +3,7 @@
 use blank_core::{Page, PageSummary};
 use serde::{Deserialize, Serialize};
 
-/// The workspace's pages, in the order the top bar shows them.
+/// The workspace's pages, lowest `order` first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pages {
     /// Every page the workspace has, in tab order.

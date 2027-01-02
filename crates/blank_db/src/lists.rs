@@ -422,7 +422,7 @@ pub(crate) async fn read_list_summaries(
     Ok(lists)
 }
 
-/// Reads the workspace's lists, in the order the top bar shows them, on `conn`.
+/// Reads the workspace's lists, lowest `order` first, on `conn`.
 pub(crate) async fn read_lists(conn: &mut PgConnection) -> anyhow::Result<Vec<ListSummary>> {
     let mut lists = read_list_summaries(conn).await?;
     add_list_details(conn, &mut lists).await?;
@@ -475,7 +475,7 @@ async fn add_list_details(
 }
 
 impl Database {
-    /// The workspace's lists, in the order the top bar shows them.
+    /// The workspace's lists, lowest `order` first.
     pub fn lists(&self) -> impl Future<Output = anyhow::Result<Vec<ListSummary>>> + Send + 'static {
         let db = self.clone();
         self.run(async move {

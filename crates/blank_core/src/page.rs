@@ -1,4 +1,4 @@
-//! The pages a workspace has: screens of blocks named in the top bar.
+//! The pages a workspace has: screens of blocks named in the sidebar.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -11,7 +11,7 @@ const MOST_ROWS: usize = 40;
 /// The most blocks a row of a page keeps, a guard against a runaway page.
 const MOST_BLOCKS: usize = 12;
 
-/// One page as the top bar shows it.
+/// One page as the sidebar shows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageSummary {
     /// The id of the page: the part after `page_` in its function's name.

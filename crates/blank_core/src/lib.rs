@@ -96,9 +96,9 @@ impl WorkspaceSession {
 /// day.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Workspace {
-    /// The workspace's own pages, in the order the top bar shows them.
+    /// The workspace's own pages, lowest `order` first.
     pub pages: Vec<PageSummary>,
-    /// The workspace's own lists, in the order the top bar shows them.
+    /// The workspace's own lists, lowest `order` first.
     pub lists: Vec<ListSummary>,
     /// The day as Today's title says it: `Friday, December 18`. `None` until it is known.
     pub day: Option<String>,
@@ -119,7 +119,7 @@ pub struct ListScope {
     pub tiles: Vec<Block>,
 }
 
-/// One list as the top bar shows it. It has no derived `Debug`, so that the values a
+/// One list as the sidebar shows it. It has no derived `Debug`, so that the values a
 /// saved view filters by are never printed by accident.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListSummary {

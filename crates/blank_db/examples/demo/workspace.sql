@@ -71,7 +71,7 @@ CREATE INDEX invoices_due_idx ON org.invoices (due, number);
 CREATE INDEX invoices_status_due_idx ON org.invoices (status, due, number);
 CREATE INDEX invoices_status_number_idx ON org.invoices (status, number);
 
--- The lists the top bar shows. A column named in "links" as a key is not shown: it tells
+-- The lists the sidebar shows. A column named in "links" as a key is not shown: it tells
 -- which sheet a name in that row opens. Nor is the column named as "scope": it splits the
 -- list by process, and the processes are offered beside the list's title. "aside" names
 -- the function that says one line beside the list's title.

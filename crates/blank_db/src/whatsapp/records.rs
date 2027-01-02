@@ -70,7 +70,7 @@ impl Database {
 }
 
 /// The lists whose settings say what stands beside a chat: the view, what it is called, and
-/// the columns. In the order of the top bar.
+/// the columns. Lowest `order` first.
 async fn lists_beside(
     conn: &mut PgConnection,
 ) -> anyhow::Result<Vec<(String, String, Vec<String>)>> {
