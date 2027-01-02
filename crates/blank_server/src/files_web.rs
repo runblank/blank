@@ -73,7 +73,8 @@ pub(crate) fn workspace_folder() -> Option<&'static Path> {
 pub(crate) fn on_machine() -> bool {
     FOLDER.get().is_some()
 }
-fn file_lock(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
+/// The writers' lock for the file at `path`.
+pub(crate) fn file_lock(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
     let locks = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut map = locks
         .lock()

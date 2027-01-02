@@ -3190,7 +3190,7 @@ fn kind_of(key: &str) -> Result<FileKind, Said> {
 }
 
 /// What the AI is told when an editor could not list or call its tools.
-fn editor_failed(kind: FileKind, error: FileError) -> String {
+pub(crate) fn editor_failed(kind: FileKind, error: FileError) -> String {
     match error {
         FileError::Download => format!(
             "The editor for {} files could not be downloaded. Check the internet connection \

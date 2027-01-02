@@ -110,6 +110,17 @@ impl FileTurn {
             folders: Mutex::new(folders),
             fresh,
             row_files,
+            ..FileTurn::in_folder(None)
+        }
+    }
+
+    /// Work in one folder, outside of any request.
+    pub(crate) fn in_folder(folder: Option<PathBuf>) -> FileTurn {
+        FileTurn {
+            workspace: None,
+            folders: Mutex::new(folder.into_iter().collect()),
+            fresh: None,
+            row_files: Vec::new(),
             stop: AtomicBool::new(false),
             starting: Mutex::new(()),
             editors: Mutex::new(HashMap::new()),
@@ -289,8 +300,9 @@ impl FileTurn {
     }
 }
 
-/// A new folder of twelve random letters and digits for one request's files.
-fn new_folder(files: &Path, turn: i64) -> Option<PathBuf> {
+/// A new folder of twelve random letters and digits for one request's files, or for one
+/// action's.
+pub(crate) fn new_folder(files: &Path, turn: i64) -> Option<PathBuf> {
     for _ in 0..8 {
         let name: String = rand::rng()
             .sample_iter(&Alphanumeric)
