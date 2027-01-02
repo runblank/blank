@@ -290,7 +290,8 @@ pub fn why_not(reason: &str, undo: bool) -> String {
 /// `undo` is true when taking an approval back was refused. A reason marked as a rule's
 /// own message or as plain is shown as it is after "Not done." or "Not taken back.", and one
 /// marked as whole is shown alone; a technical reason that says the change is out of date
-/// gives the out-of-date sentence; anything else gives the sentence for an unknown failure.
+/// gives the out-of-date sentence, one about a right the person doesn't have says that, and
+/// anything else gives the sentence for an unknown failure.
 fn refusal_sentence(reason: Option<&str>, undo: bool) -> String {
     if let Some(whole) = reason.and_then(|reason| reason.strip_prefix(WHOLE_REASON_PREFIX)) {
         return whole.to_string();
@@ -315,6 +316,9 @@ fn refusal_sentence(reason: Option<&str>, undo: bool) -> String {
     {
         return "This is out of date: what it would change has changed since. Ask for it again."
             .to_string();
+    }
+    if line.starts_with("permission denied for ") {
+        return "You are not allowed to change this. Nothing was saved.".to_string();
     }
     if undo {
         "This could not be taken back, and nothing was changed. Ask for it again in other words."
@@ -625,6 +629,10 @@ mod tests {
         assert_eq!(
             failed_row.plan,
             "This is out of date: what it would change has changed since. Ask for it again."
+        );
+        assert_eq!(
+            why_not("permission denied for table jobs", false),
+            "You are not allowed to change this. Nothing was saved."
         );
         let failed_without_reason = TodayItem::from_card(
             4,
