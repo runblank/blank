@@ -1,12 +1,16 @@
 //! The sidebar at the left of a window: the places with what waits there, the lists and pages
 //! under their groups, and Settings. What it shows is given to it, and it says what is pressed.
 
+use std::collections::{BTreeSet, HashMap};
+use std::f32::consts::FRAC_PI_2;
+
 use blank_theme::ActiveTheme;
 use gpui::{
     AnyElement, Context, Div, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle,
-    SharedString, Window, WindowControlArea, div, prelude::*, px, svg,
+    SharedString, Transformation, Window, WindowControlArea, div, prelude::*, px, radians, svg,
 };
 
+use crate::motion::{Fade, GLIDE};
 use crate::sizes::{CORNER_CONTROL, SIDEBAR_WIDTH, TOP_BAR_HEIGHT};
 use crate::{Button, Logo, TextStyles, TooltipExt, icons};
 
@@ -92,6 +96,8 @@ pub enum SidebarEvent {
     Opened(SharedString),
     /// The button that hides the sidebar was pressed.
     Hidden,
+    /// A group was folded or opened. These are folded now.
+    Folded(BTreeSet<SharedString>),
 }
 
 /// The sidebar of one window.
@@ -99,6 +105,10 @@ pub enum SidebarEvent {
 pub struct Sidebar {
     content: SidebarContent,
     scroll: ScrollHandle,
+    /// The names of the groups that are folded.
+    folded: BTreeSet<SharedString>,
+    /// How far each group that was folded or opened here is open.
+    folds: HashMap<SharedString, Fade>,
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -110,6 +120,40 @@ impl Sidebar {
             self.content = content;
             cx.notify();
         }
+    }
+
+    /// Folds these groups and opens all others, at once.
+    pub fn set_folded(&mut self, folded: BTreeSet<SharedString>, cx: &mut Context<Self>) {
+        self.folded = folded;
+        self.folds.clear();
+        cx.notify();
+    }
+
+    fn fold(&mut self, name: &SharedString, cx: &mut Context<Self>) {
+        let open = self.folded.remove(name);
+        if !open {
+            self.folded.insert(name.clone());
+        }
+        let now = cx.background_executor().now();
+        let (from, to) = if open { (0.0, 1.0) } else { (1.0, 0.0) };
+        let fold = self.folds.entry(name.clone());
+        fold.or_insert_with(|| Fade::new(from).duration(GLIDE))
+            .set(to, now, cx.reduce_motion());
+        cx.emit(SidebarEvent::Folded(self.folded.clone()));
+        cx.notify();
+    }
+
+    /// How far a group is open, from 0 to 1.
+    fn share(&self, name: Option<&SharedString>, window: &Window, cx: &Context<Self>) -> f32 {
+        let Some(name) = name else {
+            return 1.0;
+        };
+        let now = cx.background_executor().now();
+        if let Some(fold) = self.folds.get(name).filter(|fold| fold.moving(now)) {
+            window.request_animation_frame();
+            return fold.value(now);
+        }
+        if self.folded.contains(name) { 0.0 } else { 1.0 }
     }
 
     /// The top: room for the window's own buttons, the button that hides the sidebar, and the
@@ -199,36 +243,89 @@ impl Sidebar {
             .into_any_element()
     }
 
-    fn heading(&self, name: &SharedString, first: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// A group's name. A press on it folds the group or opens it.
+    fn heading(
+        &self,
+        name: &SharedString,
+        first: bool,
+        share: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = cx.theme().colors;
+        let folded = self.folded.contains(name);
+        let key = SharedString::from(format!("sidebar-group:{name}"));
+        let pressed = name.clone();
+        let turned = Transformation::rotate(radians(-FRAC_PI_2 * (1.0 - share)));
+        let chevron = svg()
+            .data(icons::CHEVRON_DOWN)
+            .flex_none()
+            .size(px(12.0))
+            .text_color(colors.soft)
+            .group_hover(key.clone(), |style| style.text_color(colors.ink))
+            .with_transformation(turned);
+        let name = div()
+            .id(key.clone())
+            .group(key.clone())
+            .flex()
+            .items_center()
+            .gap(px(3.0))
+            .cursor_pointer()
+            .text_meta()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(colors.soft)
+            .hover(|style| style.text_color(colors.ink))
+            .on_click(cx.listener(move |this, _, _, cx| this.fold(&pressed, cx)))
+            .child(div().min_w_0().truncate().child(name.clone()))
+            .child(
+                div()
+                    .flex_none()
+                    .when(!folded, |this| {
+                        this.opacity(0.0)
+                            .group_hover(key, |style| style.opacity(1.0))
+                    })
+                    .child(chevron),
+            );
         div()
             .flex_none()
             .h(px(if first { FIRST_HEADING } else { HEADING }))
             .pt(px(if first { 6.0 } else { 11.0 }))
             .px(px(SIDE))
-            .truncate()
-            .text_meta()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(colors.soft)
-            .child(name.clone())
+            .child(name)
             .into_any_element()
     }
 
-    fn groups(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// The groups with their rows. The open place stays in sight in a group that is folded.
+    fn groups(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut shown = Vec::new();
         for (index, group) in self.content.groups.iter().enumerate() {
+            let share = self.share(group.name.as_ref(), window, cx);
             shown.push(match &group.name {
-                Some(name) => self.heading(name, index == 0, cx),
+                Some(name) => self.heading(name, index == 0, share, cx),
                 None => div().flex_none().h(px(NO_HEADING)).into_any_element(),
             });
-            shown.extend(group.rows.iter().map(|row| self.row(row, cx)));
+            for row in &group.rows {
+                let open = self.content.open.as_ref() == Some(&row.key);
+                let share = if open { 1.0 } else { share };
+                if share <= 0.0 {
+                    continue;
+                }
+                let drawn = div()
+                    .flex_none()
+                    .h(px(ROW * share))
+                    .child(self.row(row, cx));
+                shown.push(if share < 1.0 {
+                    drawn.overflow_hidden().opacity(share).into_any_element()
+                } else {
+                    drawn.into_any_element()
+                });
+            }
         }
         shown
     }
 }
 
 impl Render for Sidebar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let places = self.content.places.iter();
         let places: Vec<AnyElement> = places.map(|row| self.row(row, cx)).collect();
@@ -270,7 +367,7 @@ impl Render for Sidebar {
                     })
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .children(self.groups(cx)),
+                    .children(self.groups(window, cx)),
             )
             .children(last.map(|row| {
                 div()
