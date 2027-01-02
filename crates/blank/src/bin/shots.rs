@@ -16611,6 +16611,13 @@ mod macos {
         cx.run_until_parked();
     }
 
+    /// Does what waits for the next frame, which no display asks for here.
+    fn next_frame(cx: &mut VisualTestAppContext, window: AnyWindowHandle) -> Result<()> {
+        cx.update_window(window, |_, window, cx| {
+            window.simulate_next_frame(cx);
+        })
+    }
+
     fn wait_until(
         cx: &VisualTestAppContext,
         what: &str,
@@ -20307,6 +20314,7 @@ mod macos {
             &mut saved,
         )?;
 
+        next_frame(cx, window)?;
         cx.simulate_keystrokes(window, "escape");
         wait_for_setup(cx, "closing Settings with Escape", |cx| {
             view.read(cx).settings().is_none()
@@ -20412,6 +20420,7 @@ mod macos {
             &mut saved,
         )?;
 
+        next_frame(cx, window)?;
         cx.simulate_keystrokes(window, "escape");
         wait_for_setup(cx, "closing Settings with Escape", |cx| {
             view.read(cx).settings().is_none()

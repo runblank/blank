@@ -224,6 +224,7 @@ pub struct BlankWindow {
     workspace: Workspace,
     place: Place,
     focus_handle: FocusHandle,
+    _keyboard_lost: Subscription,
     bar: Entity<Bar>,
     _bar_subscription: Subscription,
     voice: Entity<Voice>,
@@ -540,10 +541,21 @@ impl BlankWindow {
         let mail_write_events = cx.subscribe(&mail_write, |this, _, event: &MailWriteEvent, cx| {
             this.mail_write_event(event, cx)
         });
+        // What has the keyboard can go, as a button does that was pressed once. The window
+        // takes it then, so that its keys go on working. What the keyboard was given to may
+        // stand there only with the next frame.
+        let keyboard_lost = cx.on_focus_lost(window, |_, window, cx| {
+            cx.on_next_frame(window, |this, window, cx| {
+                if !this.preview && !this.focus_handle.contains_focused(window, cx) {
+                    this.focus_handle.focus(window, cx);
+                }
+            });
+        });
         Self {
             workspace,
             place: Place::Today,
             focus_handle: cx.focus_handle(),
+            _keyboard_lost: keyboard_lost,
             bar,
             _bar_subscription: bar_subscription,
             voice,
