@@ -52,6 +52,7 @@ pub struct FindField {
     input: Entity<TextInput>,
     told: String,
     width: Option<f32>,
+    cross: bool,
     pause: Option<Task<()>>,
     _typed: Subscription,
 }
@@ -75,6 +76,7 @@ impl FindField {
             input,
             told: String::new(),
             width: None,
+            cross: true,
             pause: None,
             _typed: typed,
         }
@@ -83,6 +85,12 @@ impl FindField {
     /// Gives the field a width of its own, such as 252 over a table.
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
+        self
+    }
+
+    /// Leaves the cross out. Escape still clears the field.
+    pub fn without_cross(mut self) -> Self {
+        self.cross = false;
         self
     }
 
@@ -163,7 +171,7 @@ impl Render for FindField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
         let held = self.input.focus_handle(cx).is_focused(window);
-        let empty = self.input.read(cx).is_empty();
+        let cross = self.cross && !self.input.read(cx).is_empty();
         find_box(&self.input, cx)
             .id("find-field")
             .when_some(self.width, |this, width| this.flex_none().w(px(width)))
@@ -175,7 +183,7 @@ impl Render for FindField {
             })
             .on_action(cx.listener(Self::dismiss))
             .on_key_down(cx.listener(Self::key_down))
-            .when(!empty, |this| {
+            .when(cross, |this| {
                 this.child(
                     div()
                         .id("find-clear")
