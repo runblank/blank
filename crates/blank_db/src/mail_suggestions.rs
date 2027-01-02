@@ -1,7 +1,7 @@
 //! Suggestions made from email that belong to several people at once.
 
-use crate::Database;
 use crate::dry_run;
+use crate::{ActionTime, Database};
 use anyhow::Context;
 use blank_core::{ItemState, Moment, TodayEmail, TodayItem, TodayLine};
 use serde_json::Value;
@@ -281,7 +281,7 @@ impl Database {
     /// holds all of its emails and whose own rights let them make all of its changes.
     /// A waiting suggestion sharing any of its emails is replaced in the same step. Gives
     /// the id and the people it is for, or that nobody may make it, or why the changes do
-    /// not work.
+    /// not work. With a time it waits for that once one of them says yes.
     pub fn add_mail_suggestion(
         &self,
         actor: impl Into<String>,
@@ -289,6 +289,7 @@ impl Database {
         card: impl Into<String>,
         changes: impl Into<String>,
         people: Vec<String>,
+        time: Option<ActionTime>,
     ) -> impl Future<Output = anyhow::Result<MailSuggestionAdded>> + Send + 'static {
         let _actor = actor.into();
         let db = self.clone();
@@ -347,6 +348,7 @@ impl Database {
             if allowed.is_empty() {
                 return Ok(MailSuggestionAdded::Nobody);
             }
+            let stands = crate::scheduled::stands(&db, time, &changes).await?;
             let mut tx = db
                 .core()
                 .begin()
@@ -363,14 +365,17 @@ impl Database {
             .await
             .context("replace waiting suggestions on the same conversation")?;
             let id: i64 = sqlx::query_scalar(
-                "INSERT INTO blank_core.mail_suggestions (id, card, changes, fingerprints) \
+                "INSERT INTO blank_core.mail_suggestions \
+                        (id, card, changes, fingerprints, run_at, stands) \
                  VALUES (nextval(pg_get_serial_sequence('blank_core.proposals', 'id')), \
-                         $1::jsonb, $2::jsonb, $3::text[]) \
+                         $1::jsonb, $2::jsonb, $3::text[], to_timestamp($4), $5::jsonb) \
                  RETURNING id",
             )
             .bind(&card)
             .bind(&changes)
             .bind(&fingerprints)
+            .bind(time.map(|time| time.at as f64))
+            .bind(&stands)
             .fetch_one(&mut *tx)
             .await
             .context("store the mail suggestion")?;
@@ -394,16 +399,68 @@ impl Database {
     }
 }
 
-/// Whether this id belongs to a suggestion made from email.
+/// Whether this id belongs to a suggestion made from email. One with a time is its person's own
+/// action once they said yes.
 pub(crate) async fn is_suggestion(db: &Database, id: i64) -> anyhow::Result<bool> {
     let found: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM blank_core.mail_suggestions WHERE id = $1)",
+        "SELECT EXISTS (SELECT 1 FROM blank_core.mail_suggestions WHERE id = $1) \
+            AND NOT EXISTS (SELECT 1 FROM blank_core.proposals WHERE id = $1)",
     )
     .bind(id)
     .fetch_one(db.core())
     .await
     .context("look for a mail suggestion")?;
     Ok(found)
+}
+
+/// Makes a waiting suggestion with a time a row of this person alone, under the same number.
+/// Gives the people it was for, or nobody when there is no such suggestion for this person.
+pub(crate) async fn hand_over(db: &Database, id: i64) -> anyhow::Result<Vec<String>> {
+    let taken = sqlx::query(
+        "WITH taken AS ( \
+            UPDATE blank_core.mail_suggestions s SET status = 'withdrawn', withdrawn_at = now() \
+             WHERE s.id = $1 AND s.status = 'waiting' AND s.run_at IS NOT NULL \
+               AND s.token IS NULL AND blank_core.mail_suggestion_visible(s.id, $2) \
+            RETURNING s.id, s.card, s.changes, s.stands, s.run_at, s.created_at) \
+         INSERT INTO blank_core.proposals (id, card, changes, stands, run_at, created_at, person) \
+         OVERRIDING SYSTEM VALUE \
+         SELECT id, card, changes, stands, run_at, created_at, $2 FROM taken",
+    )
+    .bind(id)
+    .bind(db.person())
+    .execute(db.core())
+    .await
+    .context("hand a mail suggestion to the person who says yes")?;
+    if taken.rows_affected() == 0 {
+        return Ok(Vec::new());
+    }
+    people_logins(db, id).await
+}
+
+/// Adds to rows of one person's Today the email they came from, for those that were a
+/// suggestion before, and what each record says now and would become.
+pub(crate) async fn add_emails(
+    db: &Database,
+    viewer: &str,
+    items: &mut [TodayItem],
+) -> anyhow::Result<()> {
+    let ids: Vec<i64> = items.iter().map(|item| item.id).collect();
+    let were: Vec<(i64, Vec<String>, String)> = sqlx::query_as(
+        "SELECT s.id, s.fingerprints, s.changes::text FROM blank_core.mail_suggestions s \
+          WHERE s.id = ANY ($1) \
+            AND EXISTS (SELECT 1 FROM blank_core.proposals p WHERE p.id = s.id)",
+    )
+    .bind(&ids)
+    .fetch_all(db.core())
+    .await
+    .context("read which rows of Today came from an email")?;
+    for (id, fingerprints, changes) in were {
+        if let Some(item) = items.iter_mut().find(|item| item.id == id) {
+            item.email = suggestion_email(db, viewer, &fingerprints).await?;
+            item.lines = build_lines(db, &changes).await.unwrap_or_default();
+        }
+    }
+    Ok(())
 }
 
 async fn visible_status(db: &Database, id: i64, person: &str) -> anyhow::Result<Option<String>> {
@@ -806,6 +863,7 @@ type TodaySuggestionRow = (
     Option<i64>,
     Vec<String>,
     String,
+    Option<i64>,
 );
 
 const TODAY_SUGGESTION_COLUMNS: &str = "\
@@ -815,7 +873,7 @@ const TODAY_SUGGESTION_COLUMNS: &str = "\
     to_char(s.decided_at, 'FMHH12:MI am'), to_char(s.decided_at, 'Mon FMDD'), \
     s.decided_at::date = current_date, floor(extract(epoch FROM now() - s.decided_at))::bigint, \
     s.error, (extract(epoch FROM s.decided_at) * 1000000)::bigint, \
-    s.fingerprints, s.changes::text";
+    s.fingerprints, s.changes::text, floor(extract(epoch FROM s.run_at))::bigint";
 
 async fn prepare_today(
     db: &Database,
@@ -838,6 +896,7 @@ async fn prepare_today(
         decided_micro,
         fingerprints,
         changes,
+        at,
     ) = row;
     let state = match MailSuggestionStatus::from_db(&status)? {
         MailSuggestionStatus::Withdrawn => return Ok(None),
@@ -875,6 +934,7 @@ async fn prepare_today(
     );
     item.email = suggestion_email(db, viewer, &fingerprints).await?;
     item.lines = build_lines(db, &changes).await.unwrap_or_default();
+    item.at = at;
     Ok(Some(SharedToday {
         approved: state == ItemState::Approved,
         decided_micro,

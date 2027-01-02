@@ -12,7 +12,7 @@ use sqlx::AssertSqlSafe;
 pub use files::FileBack;
 
 use crate::{
-    Database, DecisionOutcome, Outcome, audit,
+    Database, DecisionOutcome, Outcome, audit, mail_suggestions,
     proposals::{Agreed, ProposalStatus, carry_out},
 };
 
@@ -226,13 +226,15 @@ pub(crate) async fn stands(
 
 impl Database {
     /// A person says yes to a row. One with a time waits for it from now on, also when it
-    /// couldn't be done before and trying again can help.
+    /// couldn't be done before and trying again can help. One made from an email is theirs
+    /// alone from now on. Gives as well who else had it on Today.
     pub fn agree_to_action(
         &self,
         id: i64,
-    ) -> impl Future<Output = anyhow::Result<ActionAgreed>> + Send + 'static {
+    ) -> impl Future<Output = anyhow::Result<(ActionAgreed, Vec<String>)>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
+            let others = mail_suggestions::hand_over(&db, id).await?;
             let agreed: Option<(i64, bool)> = sqlx::query_as(
                 "UPDATE blank_core.proposals \
                     SET status = 'scheduled', agreed_at = date_trunc('second', now()), \
@@ -250,11 +252,11 @@ impl Database {
             if let Some((at, due)) = agreed {
                 let person = db.person().to_string();
                 note(&db, &person, "proposal.scheduled", id, None).await?;
-                return Ok(if due {
-                    ActionAgreed::Due
-                } else {
-                    ActionAgreed::Waits(at)
-                });
+                let agreed = match due {
+                    true => ActionAgreed::Due,
+                    false => ActionAgreed::Waits(at),
+                };
+                return Ok((agreed, others));
             }
             let timed: Option<bool> = sqlx::query_scalar(
                 "SELECT run_at IS NOT NULL FROM blank_core.proposals WHERE id = $1 AND person = $2",
@@ -264,10 +266,11 @@ impl Database {
             .fetch_optional(db.core())
             .await
             .context("ask whether a row has a time")?;
-            Ok(match timed {
+            let agreed = match timed {
                 Some(true) => ActionAgreed::Decided,
                 _ => ActionAgreed::NoTime,
-            })
+            };
+            Ok((agreed, others))
         })
     }
 

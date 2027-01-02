@@ -205,15 +205,16 @@ pub(crate) async fn approve(
     id: i64,
 ) -> anyhow::Result<Option<(DecisionOutcome, Option<i64>)>> {
     let mut moved = shared.scheduled.moved.subscribe();
-    let at = match db.agree_to_action(id).await? {
+    let (agreed, mut tell) = db.agree_to_action(id).await?;
+    let at = match agreed {
         ActionAgreed::NoTime => return Ok(None),
         ActionAgreed::Decided => anyhow::bail!("row {id} on Today was decided before"),
         ActionAgreed::Waits(at) => Some(at),
         ActionAgreed::Due => None,
     };
     shared.scheduled.wake();
-    tell(shared, db.person(), Notice::Scheduled);
-    let tell = vec![db.person().to_string()];
+    self::tell(shared, db.person(), Notice::Scheduled);
+    tell.push(db.person().to_string());
     let done = |outcome| DecisionOutcome { outcome, tell };
     if at.is_some() {
         return Ok(Some((done(Outcome::Done), at)));

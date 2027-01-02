@@ -922,6 +922,7 @@ impl Database {
                     }
                 }
             }
+            crate::mail_suggestions::add_emails(&db, &viewer, &mut items).await?;
             Ok(items)
         })
     }

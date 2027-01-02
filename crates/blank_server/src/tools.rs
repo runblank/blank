@@ -2335,6 +2335,10 @@ async fn suggest(
         Ok(asked) => asked,
         Err(said) => return said,
     };
+    let time = match action_time(db, asked.at.as_deref(), None) {
+        Ok(time) => time,
+        Err(said) => return said,
+    };
     let card = match card_text(&asked.card) {
         Ok(card) => card,
         Err(said) => return said,
@@ -2358,6 +2362,7 @@ async fn suggest(
             card,
             changes,
             Vec::new(),
+            time,
         )
         .await
     {
