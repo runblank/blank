@@ -5,7 +5,7 @@ use blank_ui::{icons, sizes::CORNER_SMALL};
 use gpui::{App, Div, ElementId, Stateful, div, prelude::*, px, svg};
 
 /// How wide and high a tick box is.
-const TICK: f32 = 15.0;
+pub(super) const TICK: f32 = 15.0;
 
 /// One line to click. It is marked while `lit`, for the one the keys are on.
 pub fn popup_line(id: impl Into<ElementId>, lit: bool, cx: &App) -> Stateful<Div> {

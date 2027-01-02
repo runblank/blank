@@ -13,29 +13,37 @@ use crate::whatsapp::{
     template_form::draft::behind_no_name,
 };
 
-/// The columns. With a side panel beside the list there is only room for some.
+/// The columns. With a side panel beside the list there is only room for some, and in a narrow
+/// room the message goes first.
 pub(super) fn columns(beside: bool) -> Vec<TableColumn> {
     use ColumnWidth::{Fixed, Share};
     let edited = TableColumn::new("edited_at", "Last edited", Fixed(88.0)).number();
-    let category = TableColumn::new("category", "Category", Fixed(88.0));
-    let language = TableColumn::new("language", "Language", Fixed(58.0));
+    let edited = edited.goes(5);
+    let category = TableColumn::new("category", "Category", Fixed(88.0)).goes(4);
+    let language = TableColumn::new("language", "Language", Fixed(58.0)).goes(6);
     if beside {
         return vec![
-            TableColumn::new("name", "Template name", Share(1.0)),
+            TableColumn::new("name", "Template name", Share(1.0)).at_least(150.0),
             category,
             language,
-            TableColumn::new("state", "Status", Fixed(86.0)),
+            TableColumn::new("state", "Status", Fixed(86.0)).goes(7),
             edited,
         ];
     }
     vec![
         TableColumn::new("name", "Template name", Fixed(250.0)),
-        TableColumn::new("text", "Message", Share(1.0)),
+        TableColumn::new("text", "Message", Share(1.0))
+            .at_least(120.0)
+            .goes(1),
         category,
         language,
         TableColumn::new("state", "Status", Fixed(164.0)),
-        TableColumn::new("delivered", "Delivered", Fixed(62.0)).number(),
-        TableColumn::new("read", "Read", Fixed(42.0)).number(),
+        TableColumn::new("delivered", "Delivered", Fixed(62.0))
+            .number()
+            .goes(3),
+        TableColumn::new("read", "Read", Fixed(42.0))
+            .number()
+            .goes(2),
         edited,
     ]
 }

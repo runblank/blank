@@ -11,9 +11,10 @@ use gpui::{
 };
 
 use super::{
-    column::{TableColumn, TableOrder, cell, cells_line, column_name},
-    tick::{Tick, tick_box},
+    column::{GAP, TableColumn, TableOrder, cell, cells_line, column_name, columns_in},
+    tick::{TICK, Tick, tick_box},
 };
+use crate::room::Room;
 
 /// What a [`Table`] tells its owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +47,9 @@ pub type KeysReach = Rc<dyn Fn(usize, &App) -> bool>;
 /// their cells; the table draws the rest.
 pub struct Table {
     columns: Vec<TableColumn>,
+    /// The columns that find room, `None` for each that is left out.
+    shown: Vec<Option<TableColumn>>,
+    room: Room,
     order: Option<TableOrder>,
     cells: DrawCells,
     ticks: Option<RowTick>,
@@ -76,6 +80,8 @@ impl Table {
     ) -> Self {
         Self {
             columns,
+            shown: Vec::new(),
+            room: Room::new(),
             order: None,
             cells: Rc::new(cells),
             ticks: None,
@@ -278,7 +284,9 @@ impl Table {
 
     fn head(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
-        let names = self.columns.iter().enumerate().map(|(at, column)| {
+        let columns = self.shown.iter().enumerate();
+        let columns = columns.filter_map(|(at, column)| Some((at, column.as_ref()?)));
+        let names = columns.map(|(at, column)| {
             let name = column_name(column, self.order.as_ref(), cx);
             let box_ = cell(column).id(("column", at));
             if !column.sorts {
@@ -308,11 +316,9 @@ impl Table {
         let tick = self.ticks.as_ref().map(|tick| tick(at, cx));
         let off = tick == Some(Tick::Off);
         let cells = (self.cells)(at, window, cx);
-        let cells = self
-            .columns
-            .iter()
-            .zip(cells)
-            .map(|(column, content)| cell(column).child(content));
+        let cells = self.shown.iter().zip(cells);
+        let cells =
+            cells.filter_map(|(column, content)| Some(cell(column.as_ref()?).child(content)));
         cells_line(self.sides)
             .id(("row", at))
             .h(px(self.row_height))
@@ -341,8 +347,12 @@ impl Focusable for Table {
 }
 
 impl Render for Table {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
+        let (left, right) = self.sides;
+        let ticks = self.ticks.as_ref().map_or(0.0, |_| TICK + GAP);
+        let width = self.room.width(window) - ticks;
+        self.shown = columns_in(&self.columns, width, (left, right));
         let rows = self.rows.unwrap_or(0);
         let list = uniform_list(
             "rows",
@@ -352,12 +362,14 @@ impl Render for Table {
             }),
         );
         div()
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
+            .child(self.room.probe(cx.weak_entity()))
             .child(self.head(cx))
             .when(self.rows == Some(0), |this| {
                 this.child(
