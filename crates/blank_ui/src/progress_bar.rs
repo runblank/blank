@@ -133,6 +133,7 @@ impl Element for FillView {
 pub struct ProgressLine {
     fraction: f32,
     id: ElementId,
+    on_line: bool,
 }
 
 impl ProgressLine {
@@ -141,7 +142,14 @@ impl ProgressLine {
         Self {
             fraction,
             id: ElementId::from("progress-line"),
+            on_line: false,
         }
+    }
+
+    /// Draws the track as strong as the line under a row, for a bar that stands on one.
+    pub fn on_line(mut self) -> Self {
+        self.on_line = true;
+        self
     }
 
     /// Gives the line an id of its own when several share a screen.
@@ -163,7 +171,11 @@ impl RenderOnce for ProgressLine {
             .w_full()
             .h(px(3.0))
             .rounded(px(2.0))
-            .bg(colors.bone)
+            .bg(if self.on_line {
+                colors.line
+            } else {
+                colors.bone
+            })
             .overflow_hidden()
             .child(FillView {
                 id: self.id,
