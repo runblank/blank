@@ -78,8 +78,12 @@ pub struct ThemeColors {
     pub btn_down: Hsla,
     /// A row under the pointer.
     pub hover: Hsla,
-    /// The new-row form, the bar over ticked rows.
+    /// The new-row form, the bar over ticked rows, the sidebar.
     pub band: Hsla,
+    /// A row of the sidebar under the pointer.
+    pub band_over: Hsla,
+    /// The row of the open place in the sidebar.
+    pub band_pick: Hsla,
     /// A closed day in a calendar.
     pub shut: Hsla,
     /// A settled block (a job in a calendar), a quiet button under the pointer.
@@ -208,6 +212,8 @@ impl ThemeColors {
             btn_down: rgb(0x202831).into(),
             hover: rgb(0x222a33).into(),
             band: rgb(0x242c36).into(),
+            band_over: rgb(0x2d3641).into(),
+            band_pick: rgb(0x31445b).into(),
             shut: rgb(0x141a22).into(),
             fill: rgb(0x2e353e).into(),
             bone: rgb(0x2e353e).into(),
@@ -287,6 +293,8 @@ impl ThemeColors {
             btn_down: rgb(0xe1e6ec).into(),
             hover: rgb(0xf3f5f8).into(),
             band: rgb(0xf2f5f8).into(),
+            band_over: rgb(0xe8ecf1).into(),
+            band_pick: rgb(0xdae4f0).into(),
             shut: rgb(0xf3f5f8).into(),
             fill: rgb(0xebeff3).into(),
             bone: rgb(0xe9edf1).into(),
@@ -384,6 +392,8 @@ impl ThemeColors {
             btn_down,
             hover,
             band,
+            band_over,
+            band_pick,
             shut,
             fill,
             bone,
