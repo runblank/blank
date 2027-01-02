@@ -97,7 +97,7 @@ pub fn own_cards(bar_shown: bool) -> Vec<TourCard> {
     let mut cards = vec![TourCard::new(
         Spot::Row(EMAIL.into()),
         "Read and answer your email",
-        "Press the envelope to open your Gmail or Outlook email here. Only you can see it.",
+        "Press Email to open your Gmail or Outlook here. Only you can see it.",
     )];
     if bar_shown {
         cards.push(TourCard::new(
