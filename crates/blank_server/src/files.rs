@@ -38,6 +38,8 @@ pub(crate) struct FileTurn {
     fresh: Option<PathBuf>,
     /// The files of rows the person had open, on a machine.
     row_files: Vec<(SheetRef, String)>,
+    /// The files of rows that were found, each with its row and the value that names it.
+    found: Mutex<Vec<(PathBuf, SheetRef, String)>>,
     stop: AtomicBool,
     starting: Mutex<()>,
     editors: Mutex<HashMap<FileKind, Arc<ToolClient>>>,
@@ -121,6 +123,7 @@ impl FileTurn {
             folders: Mutex::new(folder.into_iter().collect()),
             fresh: None,
             row_files: Vec::new(),
+            found: Mutex::new(Vec::new()),
             stop: AtomicBool::new(false),
             starting: Mutex::new(()),
             editors: Mutex::new(HashMap::new()),
@@ -132,6 +135,24 @@ impl FileTurn {
         lock(&self.folders)
             .iter()
             .any(|folder| fs::canonicalize(folder).is_ok_and(|folder| path.starts_with(folder)))
+    }
+
+    /// The row that brought the file at `path` into this request, with the value that names it.
+    pub(crate) fn row_of(&self, path: &Path) -> Option<(SheetRef, String)> {
+        let found = lock(&self.found);
+        let row = found.iter().find(|(at, _, _)| at == path);
+        row.map(|(_, at, value)| (at.clone(), value.clone()))
+    }
+
+    /// Remembers a file of a row and lets this request use its folder.
+    fn add_row_file(&self, path: &Path, at: &SheetRef, value: &str) {
+        if let Some(folder) = path.parent() {
+            self.add_root(folder.to_path_buf());
+        }
+        let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if self.row_of(&path).is_none() {
+            lock(&self.found).push((path, at.clone(), value.to_string()));
+        }
     }
 
     /// Adds what this person may reach on a machine: every file for the owner, and the
@@ -148,10 +169,8 @@ impl FileTurn {
             return;
         }
         for (at, value) in &self.row_files {
-            if let Some(found) = crate::files_web::locate(db, workspace, at, value, admin).await
-                && let Some(folder) = found.path.parent()
-            {
-                self.add_root(folder.to_path_buf());
+            if let Some(found) = crate::files_web::locate(db, workspace, at, value, admin).await {
+                self.add_row_file(&found.path, at, value);
             }
         }
     }
@@ -172,14 +191,12 @@ impl FileTurn {
                 key: key.clone(),
             };
             let located = crate::files_web::locate(db, workspace, &at, value, admin).await?;
-            found.push(located.path);
+            found.push((located.path, at, value));
         }
-        for path in &found {
-            if let Some(folder) = path.parent() {
-                self.add_root(folder.to_path_buf());
-            }
+        for (path, at, value) in &found {
+            self.add_row_file(path, at, value);
         }
-        Some(found)
+        Some(found.into_iter().map(|(path, _, _)| path).collect())
     }
 
     /// The folders the editor programs of this request may use.

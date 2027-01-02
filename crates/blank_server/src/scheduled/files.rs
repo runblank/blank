@@ -10,7 +10,7 @@ use std::{
 };
 
 use anyhow::Context;
-use blank_core::{PLAIN_REFUSAL_PREFIX, WHOLE_REASON_PREFIX, file_field::FILES_FOLDER};
+use blank_core::{PLAIN_REFUSAL_PREFIX, SheetRef, WHOLE_REASON_PREFIX, file_field::FILES_FOLDER};
 use blank_db::{ActionEnd, Database, DecisionOutcome, DueAction, NewProposal, Stop};
 use blank_editors::{
     FileKind,
@@ -59,6 +59,9 @@ struct FileEdit {
     hash: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     after: Option<String>,
+    /// The row that brought the file to somebody who reaches files only through their rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    row: Option<FileRow>,
 }
 
 /// One step: a tool of the editor with what it takes.
@@ -68,6 +71,13 @@ struct FileStep {
     tool: String,
     #[serde(default)]
     arguments: Value,
+}
+
+/// The row a file is on, and the value that names the file there.
+#[derive(Serialize, Deserialize)]
+struct FileRow {
+    at: SheetRef,
+    value: String,
 }
 
 /// Why an edit, or taking one back, didn't go through. The file is as it was.
@@ -248,11 +258,13 @@ fn with_path(value: &Value, other: &impl Fn(&str) -> Option<String>) -> Value {
 }
 
 /// Where the file of an edit is for this person now. `None` when it is not there for them.
-fn find(shared: &Shared, person: &Person, edit: &FileEdit) -> Option<PathBuf> {
+async fn find(shared: &Shared, person: &Person, db: &Database, edit: &FileEdit) -> Option<PathBuf> {
     let workspace = shared.folder()?;
     let path = Path::new(&edit.path);
     if files_web::on_machine() && !person.admin() {
-        return None;
+        let row = edit.row.as_ref()?;
+        let found = files_web::locate(db, workspace, &row.at, &row.value, false).await;
+        return found.map(|found| found.path);
     }
     if path.is_absolute() && files_web::on_machine() {
         return None;
@@ -291,7 +303,7 @@ async fn make_edit(
     let kind = FileKind::from_key(&edit.kind).context("the kind of a file")?;
     let name = own_file_name(&edit.path).to_string();
     let workspace = shared.folder().context("the workspace's folder")?;
-    let found = find(shared, person, &edit);
+    let found = find(shared, person, db, &edit).await;
     let path = found.ok_or_else(|| is_gone(&name))?;
     if is_open_elsewhere(&path) {
         return Err(is_open(&name));
@@ -346,7 +358,7 @@ pub(super) async fn undo(
     let Some(back) = db.take_file_back(id).await? else {
         return Ok(None);
     };
-    let why = match put_back(shared, person, id, &back.file).await {
+    let why = match put_back(shared, person, db, id, &back.file).await {
         Ok(()) => None,
         Err(Ended::Refused { why, .. }) => Some(why),
         Err(Ended::Broke(error)) => Some(format!("{error:#}")),
@@ -357,13 +369,14 @@ pub(super) async fn undo(
 async fn put_back(
     shared: &Arc<Shared>,
     person: &Arc<Person>,
+    db: &Database,
     id: i64,
     file: &str,
 ) -> Result<(), Ended> {
     let edit: FileEdit = serde_json::from_str(file).context("read an edit to a file")?;
     let name = own_file_name(&edit.path).to_string();
     let workspace = shared.folder().context("the workspace's folder")?;
-    let found = find(shared, person, &edit);
+    let found = find(shared, person, db, &edit).await;
     let path = found.ok_or_else(|| is_gone(&name))?;
     let kept = workspace.join(KEPT).join(id.to_string());
     let after = edit.after.context("what the file held after the edit")?;
@@ -523,6 +536,7 @@ pub(crate) async fn propose_file(
         steps,
         hash,
         after: None,
+        row: state.row_of(&path).map(|(at, value)| FileRow { at, value }),
     };
     let proposal = NewProposal {
         card,
