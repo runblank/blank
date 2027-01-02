@@ -3,9 +3,11 @@
 
 use crate::Database;
 use crate::dry_run;
+use crate::dry_run::SchemaChange;
 use anyhow::Context;
-use blank_core::{ListSummary, PageSummary, Place};
+use blank_core::{ListSummary, PageSummary, Place, parse_json};
 use sqlx::PgConnection;
+use std::collections::HashMap;
 
 type SidebarRow = (bool, String, String, Option<String>, Option<i64>);
 
@@ -48,6 +50,68 @@ pub(crate) async fn read_sidebar(
         }
     }
     Ok((lists, pages))
+}
+
+/// The group and the number of each list and page, by whether it is a page and by its id.
+pub(crate) type Places = HashMap<(bool, String), (Option<String>, Option<i64>)>;
+
+/// Where the lists and pages stand now.
+pub(crate) async fn places(conn: &mut PgConnection) -> anyhow::Result<Places> {
+    let rows: Vec<SidebarRow> =
+        sqlx::query_as("SELECT page, id, name, in_group, place FROM blank.sidebar()")
+            .fetch_all(&mut *conn)
+            .await
+            .context("read where the lists and pages stand")?;
+    let rows = rows.into_iter();
+    Ok(rows
+        .map(|(page, id, _, group, order)| ((page, id), (group, order)))
+        .collect())
+}
+
+/// Leaves lists and pages where a person put them, after a script that writes their
+/// comments but doesn't move them. `now` is where they stood before the script, `known`
+/// where they stand for whoever wrote it. What the script itself moves stays moved.
+pub(crate) async fn keep_places(
+    conn: &mut PgConnection,
+    now: &Places,
+    known: &Places,
+) -> anyhow::Result<()> {
+    let after = places(&mut *conn).await?;
+    let moves = after.iter().filter_map(|(what, stands)| {
+        let stood = now.get(what)?;
+        let moves = known.get(what) == Some(stands) && stood != stands;
+        moves.then(|| {
+            serde_json::json!({
+                "page": what.0, "id": what.1, "group": stood.0, "order": stood.1,
+            })
+        })
+    });
+    let moves: Vec<serde_json::Value> = moves.collect();
+    if moves.is_empty() {
+        return Ok(());
+    }
+    sqlx::query("SELECT blank.arrange_sidebar($1::jsonb)")
+        .bind(serde_json::Value::Array(moves).to_string())
+        .execute(&mut *conn)
+        .await
+        .context("leave the lists and pages where they stood")?;
+    Ok(())
+}
+
+/// Whether a comment differs only in where its list or page stands in the sidebar.
+pub(crate) fn only_moved(change: &SchemaChange) -> bool {
+    let rest = |said: &Option<String>| {
+        let mut said = said.as_deref().and_then(parse_json)?;
+        let key = ["list", "page"]
+            .into_iter()
+            .find(|key| said[key].is_object())?;
+        let settings = said[key].as_object_mut()?;
+        settings.remove("group");
+        settings.remove("order");
+        Some(said)
+    };
+    change.kind == "comment"
+        && rest(&change.before).is_some_and(|before| Some(before) == rest(&change.after))
 }
 
 impl Database {

@@ -1,5 +1,6 @@
 use crate::Database;
 use crate::org_schema::{self, SchemaItem};
+use crate::sidebar::{self, Places};
 use crate::workspace::{MOST_ROW_CHARS, ReadRows, cut_rows, trimmed_query};
 use anyhow::Context;
 use blank_core::{
@@ -823,16 +824,18 @@ async fn attempt_with_before(
     })
 }
 
-/// Why undoing a change now would lose something, or `None` when it would not.
+/// Why undoing a change now would lose something. When it would not: where the change had
+/// put the lists and pages in the sidebar.
 ///
 /// Runs the down script and then the up script inside a savepoint that is always
 /// rolled back. When that leaves the structure and every row as they are now, nothing
-/// was put into what the change added, so undoing is safe. Call it inside a transaction.
+/// was put into what the change added, so undoing is safe. Moving a list in the sidebar
+/// doesn't count. Call it inside a transaction.
 pub(crate) async fn undo_loses(
     conn: &mut PgConnection,
     up: &str,
     down: &str,
-) -> anyhow::Result<Option<String>> {
+) -> anyhow::Result<Result<Places, String>> {
     let settings_before = role_settings(conn).await?;
     let before = org_schema::read(conn).await?;
     let rows_before = row_fingerprints(conn).await?;
@@ -842,25 +845,25 @@ pub(crate) async fn undo_loses(
         .await
         .context("start the undo check")?;
 
-    let outcome: anyhow::Result<Option<String>> = async {
+    let outcome: anyhow::Result<Result<Places, String>> = async {
         if let ScriptOutcome::Refused(message) =
             run_script(conn, down).await.context("try the down script")?
         {
-            return Ok(Some(format!("The undo could not run: {message}")));
+            return Ok(Err(format!("The undo could not run: {message}")));
         }
         if role_settings(conn).await? != settings_before {
-            return Ok(Some(ROLE_SETTINGS_PROBLEM.to_string()));
+            return Ok(Err(ROLE_SETTINGS_PROBLEM.to_string()));
         }
         if let ScriptOutcome::Refused(message) =
             run_script(conn, up).await.context("try the up script again")?
         {
-            return Ok(Some(format!(
+            return Ok(Err(format!(
                 "Blank could not check that undoing this is safe: {message}"
             )));
         }
         let after = org_schema::read(conn).await?;
-        if !compare(&before, &after).is_empty() {
-            return Ok(Some(
+        if !compare(&before, &after).iter().all(sidebar::only_moved) {
+            return Ok(Err(
                 "Blank could not check that undoing this is safe: the structure did not come back the same"
                     .to_string(),
             ));
@@ -868,12 +871,12 @@ pub(crate) async fn undo_loses(
         let rows_after = row_fingerprints(conn).await?;
         let lost = tables_with_changed_rows(&rows_before, &rows_after);
         if !lost.is_empty() {
-            return Ok(Some(format!(
+            return Ok(Err(format!(
                 "Undoing this change would lose rows added or changed since it was applied: {}",
                 lost.join(", ")
             )));
         }
-        Ok(None)
+        sidebar::places(&mut *conn).await.map(Ok)
     }
     .await;
 

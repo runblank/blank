@@ -1,6 +1,7 @@
 use crate::Database;
 use crate::audit;
 use crate::dry_run::{self, DryRun, ScriptOutcome};
+use crate::sidebar;
 use anyhow::Context;
 use sqlx::PgConnection;
 use sqlx::types::Json;
@@ -12,12 +13,17 @@ pub(crate) async fn apply_in_tx(
     up: &str,
     down: &str,
 ) -> anyhow::Result<Outcome> {
-    let report = dry_run::attempt(conn, up, down, None, None)
+    let stood = sidebar::places(&mut *conn).await?;
+    let mut report = dry_run::attempt(conn, up, down, None, None)
         .await
         .context("check the change before applying it")?;
+    // A list that was moved since this was prepared is no reason to refuse it.
+    let left = &mut report.left_after_undo;
+    left.retain(|change| !sidebar::only_moved(change));
     if let Some(reason) = report.problem() {
         return Ok(Outcome::Failed(reason));
     }
+    let known = sidebar::places(&mut *conn).await?;
     let settings_before = dry_run::role_settings(conn).await?;
     match dry_run::run_script(conn, up)
         .await
@@ -33,6 +39,7 @@ pub(crate) async fn apply_in_tx(
     if dry_run::role_settings(conn).await? != settings_before {
         return Ok(Outcome::Failed(dry_run::ROLE_SETTINGS_PROBLEM.to_string()));
     }
+    sidebar::keep_places(&mut *conn, &stood, &known).await?;
     sqlx::query("SELECT blank.migration_applied($1, $2::uuid)")
         .bind(id)
         .bind(token)
@@ -53,12 +60,14 @@ pub(crate) async fn undo_in_tx(
         .execute(&mut *conn)
         .await
         .context("set the undo statement timeout")?;
-    if let Some(reason) = dry_run::undo_loses(conn, up, down)
+    let stood = sidebar::places(&mut *conn).await?;
+    let known = match dry_run::undo_loses(conn, up, down)
         .await
         .context("check the undo before applying it")?
     {
-        return Ok(Outcome::Failed(reason));
-    }
+        Ok(known) => known,
+        Err(reason) => return Ok(Outcome::Failed(reason)),
+    };
     let settings_before = dry_run::role_settings(conn).await?;
     match dry_run::run_script(conn, down)
         .await
@@ -70,6 +79,7 @@ pub(crate) async fn undo_in_tx(
     if dry_run::role_settings(conn).await? != settings_before {
         return Ok(Outcome::Failed(dry_run::ROLE_SETTINGS_PROBLEM.to_string()));
     }
+    sidebar::keep_places(&mut *conn, &stood, &known).await?;
     sqlx::query("SELECT blank.migration_undone($1, $2::uuid)")
         .bind(id)
         .bind(token)
