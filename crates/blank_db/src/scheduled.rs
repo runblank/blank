@@ -19,6 +19,12 @@ pub(crate) const STOPPED: &str = "You stopped it.";
 const CLOSED: &str = "Blank closed while this was running. Check what went through before you try \
                       again.";
 
+/// How late an action may begin before it counts as late.
+const LATE: &str = "interval '2 minutes'";
+
+/// How many rows are read at once at most.
+const MOST_ROWS: u32 = 200;
+
 /// Says that a running action should stop. It holds `true` once somebody asked.
 pub type Stop = tokio::sync::watch::Receiver<bool>;
 
@@ -81,6 +87,109 @@ pub enum ActionEnd {
         /// Whether trying again can help.
         again: bool,
     },
+}
+
+/// One part of a person's actions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionPart {
+    Running,
+    Scheduled,
+    Over,
+}
+
+impl ActionPart {
+    /// Which rows belong to it, as the indexes name them, and the time they are sorted by.
+    fn sql(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Running => (
+                "status = 'scheduled' AND token IS NOT NULL",
+                "started_at",
+                "",
+            ),
+            Self::Scheduled => ("status = 'scheduled' AND token IS NULL", "run_at", ""),
+            Self::Over => (
+                "run_at IS NOT NULL AND status IN ('approved', 'failed')",
+                "decided_at",
+                "DESC",
+            ),
+        }
+    }
+}
+
+/// One action with a time, as a page shows it in a row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActionRow {
+    pub id: i64,
+    pub name: String,
+    pub status: ProposalStatus,
+    pub running: bool,
+    /// When it will run, when it began or when it ended, in seconds since 1970.
+    pub at: i64,
+    /// How many seconds late it began, when it was late.
+    pub late: Option<i64>,
+    /// How far it is while it runs, as JSON text.
+    pub progress: Option<String>,
+}
+
+/// One action with a time, with everything that is known about it. It has no `Debug`, so that
+/// a person's words are never printed by accident.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Action {
+    pub row: ActionRow,
+    /// What the row says, as JSON text (an object).
+    pub card: String,
+    /// Why it couldn't be done, or not be taken back, as the row keeps it.
+    pub error: Option<String>,
+    pub again: bool,
+    /// Whether it can be taken back.
+    pub undo: bool,
+    pub agreed_at: Option<i64>,
+    /// The words it was asked for with.
+    pub asked: Option<ActionAsked>,
+}
+
+/// The request an action was prepared in.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ActionAsked {
+    pub words: String,
+    /// The name of whoever asked, when it was somebody else.
+    pub by: Option<String>,
+    pub at: i64,
+}
+
+type ActionDbRow = (
+    i64,
+    String,
+    String,
+    bool,
+    Option<i64>,
+    Option<i64>,
+    Option<String>,
+);
+
+fn row_of(row: ActionDbRow) -> anyhow::Result<ActionRow> {
+    let (id, name, status, running, at, late, progress) = row;
+    Ok(ActionRow {
+        id,
+        name,
+        status: ProposalStatus::from_db(&status)?,
+        running,
+        at: at.unwrap_or_default(),
+        late,
+        progress,
+    })
+}
+
+/// The columns of an [`ActionRow`], with the time it is sorted by.
+fn columns(time: &str) -> String {
+    format!(
+        "p.id, coalesce(p.card->>'name', ''), p.status, \
+         p.status = 'scheduled' AND p.token IS NOT NULL, \
+         floor(extract(epoch FROM {time}))::bigint, \
+         CASE WHEN p.started_at > greatest(p.run_at, p.agreed_at) + {LATE} \
+              THEN floor(extract(epoch FROM p.started_at - greatest(p.run_at, p.agreed_at)))::bigint END, \
+         CASE WHEN p.status = 'scheduled' THEN p.progress::text END"
+    )
 }
 
 /// What a row that runs says to whoever wants to change it.
@@ -416,6 +525,132 @@ impl Database {
                 .await
                 .context("put the actions of a copy back on Today")?;
             Ok(())
+        })
+    }
+
+    /// How many actions of this person wait for their time.
+    pub fn scheduled_count(&self) -> impl Future<Output = anyhow::Result<u64>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let (rows, _, _) = ActionPart::Scheduled.sql();
+            let count: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT count(*) FROM blank_core.proposals WHERE person = $1 AND {rows}"
+            )))
+            .bind(db.person())
+            .fetch_one(db.core())
+            .await
+            .context("count the scheduled actions")?;
+            Ok(count.unsigned_abs())
+        })
+    }
+
+    /// Some actions of this person whose name holds `find`, after the row at a time and with
+    /// an id, and how many there are in all.
+    pub fn actions(
+        &self,
+        part: ActionPart,
+        find: String,
+        after: Option<(i64, i64)>,
+        limit: u32,
+    ) -> impl Future<Output = anyhow::Result<(Vec<ActionRow>, u64)>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let (rows, time, order) = part.sql();
+            let found = "($2 = '' OR strpos(lower(p.card->>'name'), lower($2)) > 0)";
+            let beyond = if order.is_empty() { ">" } else { "<" };
+            let (at, id) = after.unzip();
+            let read: Vec<ActionDbRow> = sqlx::query_as(AssertSqlSafe(format!(
+                "SELECT {} FROM blank_core.proposals p \
+                  WHERE p.person = $1 AND {rows} AND {found} \
+                    AND ($3::float8 IS NULL OR (p.{time}, p.id) {beyond} (to_timestamp($3), $4)) \
+                  ORDER BY p.{time} {order}, p.id {order} LIMIT $5",
+                columns(&format!("p.{time}"))
+            )))
+            .bind(db.person())
+            .bind(find.trim())
+            .bind(at.map(|at| at as f64))
+            .bind(id)
+            .bind(i64::from(limit.min(MOST_ROWS)))
+            .fetch_all(db.core())
+            .await
+            .context("read the actions with a time")?;
+            let count: i64 = sqlx::query_scalar(AssertSqlSafe(format!(
+                "SELECT count(*) FROM blank_core.proposals p \
+                  WHERE p.person = $1 AND {rows} AND {found}"
+            )))
+            .bind(db.person())
+            .bind(find.trim())
+            .fetch_one(db.core())
+            .await
+            .context("count the actions with a time")?;
+            let read: anyhow::Result<Vec<ActionRow>> = read.into_iter().map(row_of).collect();
+            Ok((read?, count.unsigned_abs()))
+        })
+    }
+
+    /// One action of this person that has its yes or is over.
+    pub fn action(
+        &self,
+        id: i64,
+    ) -> impl Future<Output = anyhow::Result<Option<Action>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let row: Option<ActionDbRow> = sqlx::query_as(AssertSqlSafe(format!(
+                "SELECT {} FROM blank_core.proposals p \
+                  WHERE p.id = $1 AND p.person = $2 AND p.run_at IS NOT NULL \
+                    AND p.status IN ('scheduled', 'approved', 'failed')",
+                columns(
+                    "CASE WHEN p.status <> 'scheduled' THEN p.decided_at \
+                          WHEN p.token IS NULL THEN p.run_at ELSE p.started_at END"
+                )
+            )))
+            .bind(id)
+            .bind(db.person())
+            .fetch_optional(db.core())
+            .await
+            .context("read an action with a time")?;
+            let Some(row) = row else {
+                return Ok(None);
+            };
+            let (card, error, again, undo, agreed_at): (
+                String,
+                Option<String>,
+                bool,
+                bool,
+                Option<i64>,
+            ) = sqlx::query_as(
+                "SELECT card::text, error, again, \
+                        status = 'approved' AND (function IS NULL OR function->'undo' IS NOT NULL), \
+                        floor(extract(epoch FROM agreed_at))::bigint \
+                   FROM blank_core.proposals WHERE id = $1",
+            )
+            .bind(id)
+            .fetch_one(db.core())
+            .await
+            .context("read what an action says")?;
+            // The number of a request can mean another one in a copy: that one is newer.
+            let asked: Option<(String, Option<String>, i64)> = sqlx::query_as(
+                "SELECT t.said, CASE WHEN th.person <> p.person THEN coalesce(w.name, th.person) END, \
+                        floor(extract(epoch FROM t.created_at))::bigint \
+                   FROM blank_core.proposals p \
+                   JOIN blank_core.turns t ON t.id = p.turn_id AND t.created_at <= p.created_at \
+                   JOIN blank_core.threads th ON th.id = t.thread_id \
+                   LEFT JOIN blank_core.people w ON w.login = th.person \
+                  WHERE p.id = $1",
+            )
+            .bind(id)
+            .fetch_optional(db.core())
+            .await
+            .context("read the words an action was asked for with")?;
+            Ok(Some(Action {
+                row: row_of(row)?,
+                card,
+                error,
+                again,
+                undo,
+                agreed_at,
+                asked: asked.map(|(words, by, at)| ActionAsked { words, by, at }),
+            }))
         })
     }
 }
