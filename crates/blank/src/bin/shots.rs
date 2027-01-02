@@ -44,9 +44,9 @@ mod macos {
     };
     use blank_theme::{ActiveTheme, Theme, ThemeMode};
     use blank_ui::{
-        BackLink, Button, HeaderScope, Logo, Scrollbar, StepState, TextInput, TopBar, TopBarMark,
-        TopBarNotice, TopBarStep, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize, field_box,
-        icons, sizes::SIDEBAR_WIDTH, ui_font_features,
+        BackLink, Button, HeaderScope, Logo, Scrollbar, Sidebar, SidebarContent, SidebarGroup,
+        SidebarNote, SidebarRow, TextInput, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize,
+        field_box, icons, logo_strip, sizes::SIDEBAR_WIDTH, ui_font_features,
     };
     use blank_update::{CheckOutcome, CheckedDownload, Install, SelfUpdate, UpdateOffer, Version};
     use gpui::{
@@ -3617,7 +3617,7 @@ mod macos {
         }
     }
 
-    /// A window whose top bar shows the update notice for a downloaded newer Blank.
+    /// A window whose sidebar shows the update notice for a downloaded newer Blank.
     fn window_update_notice(window: &mut Window, cx: &mut App) -> AnyView {
         let updates = cx.new(|cx| UpdateState::new(sample_update_steps(), cx));
         updates.update(cx, |updates, cx| updates.check_now(cx));
@@ -5055,7 +5055,7 @@ mod macos {
         cx.new(|_| RingGallery).into()
     }
 
-    /// Blank's logo alone, at its default size and at the smaller size the top bar shows.
+    /// Blank's logo alone, at its default size and at the smaller size the sidebar shows.
     struct LogoGallery;
 
     impl Render for LogoGallery {
@@ -5160,11 +5160,10 @@ mod macos {
         cx.new(|_| ViewHeaderAsideGallery).into()
     }
 
-    /// The two bars shown in the picture of a top bar: one with the logo, the Beta badge
-    /// and marks only, then the same bar with a notice at the right end.
-    struct TopBarGallery;
+    /// The sidebar of a window, and the one in the pane of a workspace that is built.
+    struct SidebarGallery([Entity<Sidebar>; 2]);
 
-    impl Render for TopBarGallery {
+    impl Render for SidebarGallery {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let colors = cx.theme().colors;
 
@@ -5177,41 +5176,73 @@ mod macos {
                 .line_height(px(20.0))
                 .font_features(ui_font_features())
                 .flex()
-                .flex_col()
-                .child(top_bar_marks(0))
-                .child(div().h(px(8.0)))
-                .child(top_bar_marks(1).notice(TopBarNotice::new(
-                    ("top-bar-notice", 1usize),
-                    "Connect your AI",
-                )))
+                .gap(px(24.0))
+                .children(self.0.clone())
         }
     }
 
-    fn top_bar_marks(bar: usize) -> TopBar {
-        TopBar::new()
-            .brand()
-            .mark(
-                TopBarMark::new(("top-bar-today", bar), "Today")
-                    .count("4")
-                    .pencil_count()
-                    .active(true),
-            )
-            .mark(TopBarMark::new(("top-bar-leads", bar), "Leads").count("84"))
-            .mark(TopBarMark::new(("top-bar-jobs", bar), "Jobs").count("41"))
-            .mark(TopBarMark::new(("top-bar-invoices", bar), "Invoices").count("63"))
-            .settings(false)
+    fn sidebar_group(name: &'static str, rows: &[(&'static str, &'static str)]) -> SidebarGroup {
+        let rows = rows
+            .iter()
+            .map(|(name, count)| SidebarRow::new(*name, *name).count(*count));
+        SidebarGroup {
+            name: Some(name.into()),
+            rows: rows.collect(),
+        }
     }
 
-    fn top_bar_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
-        cx.new(|_| TopBarGallery).into()
+    fn sidebar_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
+        let today = SidebarRow::new("Today", "Today").icon(icons::SUN);
+        let sales = sidebar_group("Sales", &[("Leads", "84"), ("Quotes", "27")]);
+        let work = sidebar_group(
+            "Work",
+            &[("Jobs", "41"), ("Hours of everybody in the crew", "1,220")],
+        );
+        let money = sidebar_group("Money", &[("Invoices", "63"), ("Payments", "148")]);
+        let window = SidebarContent {
+            places: vec![
+                today.clone().waiting("4"),
+                SidebarRow::new("Scheduled", "Scheduled")
+                    .icon(icons::CLOCK)
+                    .count("5"),
+                SidebarRow::new("Email", "Email").icon(icons::MAIL),
+            ],
+            groups: vec![sales.clone(), work, money],
+            note: Some(SidebarNote::new("No connection. Blank keeps trying.").button("Try now")),
+            last: Some(SidebarRow::new("Settings", "Settings").icon(icons::SETTINGS)),
+            open: Some("Jobs".into()),
+            ..SidebarContent::default()
+        };
+        let pane = SidebarContent {
+            places: vec![today],
+            groups: vec![sales],
+            coming: true,
+            open: Some("Quotes".into()),
+            ..SidebarContent::default()
+        };
+        let window = cx.new(|cx| {
+            let mut sidebar = Sidebar::default();
+            sidebar.show(window, cx);
+            sidebar.set_folded(["Money".into()].into(), cx);
+            sidebar
+        });
+        let pane = cx.new(|cx| {
+            let mut sidebar = Sidebar::drawing();
+            sidebar.show(pane, cx);
+            sidebar
+        });
+        cx.new(|_| SidebarGallery([window, pane])).into()
     }
 
-    /// One narrow bar whose marks run out of room before its notice.
-    struct TopBarSmallGallery;
+    /// The strips at the top of a window without its sidebar.
+    struct SidebarStripGallery(Entity<Sidebar>);
 
-    impl Render for TopBarSmallGallery {
+    impl Render for SidebarStripGallery {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let colors = cx.theme().colors;
+            let strip = self
+                .0
+                .update(cx, |sidebar, cx| sidebar.strip("Jobs".into(), false, cx));
 
             div()
                 .size_full()
@@ -5223,83 +5254,23 @@ mod macos {
                 .font_features(ui_font_features())
                 .flex()
                 .flex_col()
-                .child(
-                    top_bar_marks(0)
-                        .mark(
-                            TopBarMark::new(("top-bar-materials", 0usize), "Materials")
-                                .count("1,200"),
-                        )
-                        .mark(
-                            TopBarMark::new(("top-bar-suppliers", 0usize), "Suppliers").count("12"),
-                        )
-                        .notice(TopBarNotice::new(
-                            ("top-bar-small-notice", 0usize),
-                            "Connect your AI",
-                        )),
-                )
+                .gap(px(8.0))
+                .child(strip)
+                .child(logo_strip(cx))
         }
     }
 
-    fn top_bar_small_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
-        cx.new(|_| TopBarSmallGallery).into()
-    }
-
-    /// The words of the steps shown in the pictures of a top bar with steps.
-    const TOP_BAR_STEPS: [&str; 3] = ["Connect", "Describe", "Build"];
-
-    /// The steps shown in the first picture: step 1 is now.
-    const TOP_BAR_STEPS_ONE: [StepState; 3] = [StepState::Now, StepState::Later, StepState::Later];
-
-    /// The steps shown in the second picture: step 1 is done and step 2 is now.
-    const TOP_BAR_STEPS_TWO: [StepState; 3] = [StepState::Done, StepState::Now, StepState::Later];
-
-    /// The steps shown in the third picture: steps 1 and 2 are done and step 3 is now.
-    const TOP_BAR_STEPS_THREE: [StepState; 3] = [StepState::Done, StepState::Done, StepState::Now];
-
-    /// One bar showing a row of steps.
-    struct TopBarStepsGallery {
-        states: [StepState; 3],
-    }
-
-    impl Render for TopBarStepsGallery {
-        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let colors = cx.theme().colors;
-            let bar = TOP_BAR_STEPS
-                .iter()
-                .zip(self.states)
-                .fold(TopBar::new().settings(false), |bar, (word, state)| {
-                    bar.step(TopBarStep::new(*word).state(state))
-                });
-
-            div()
-                .size_full()
-                .bg(colors.bg)
-                .text_color(colors.ink)
-                .font_family(UI_FONT)
-                .text_size(px(14.0))
-                .line_height(px(20.0))
-                .font_features(ui_font_features())
-                .flex()
-                .flex_col()
-                .child(bar)
-        }
-    }
-
-    /// A bar showing the steps in `states`.
-    fn top_bar_steps_gallery(cx: &mut App, states: [StepState; 3]) -> AnyView {
-        cx.new(|_| TopBarStepsGallery { states }).into()
-    }
-
-    fn top_bar_steps_1(_window: &mut Window, cx: &mut App) -> AnyView {
-        top_bar_steps_gallery(cx, TOP_BAR_STEPS_ONE)
-    }
-
-    fn top_bar_steps_2(_window: &mut Window, cx: &mut App) -> AnyView {
-        top_bar_steps_gallery(cx, TOP_BAR_STEPS_TWO)
-    }
-
-    fn top_bar_steps_3(_window: &mut Window, cx: &mut App) -> AnyView {
-        top_bar_steps_gallery(cx, TOP_BAR_STEPS_THREE)
+    fn sidebar_strip_gallery(_window: &mut Window, cx: &mut App) -> AnyView {
+        let shown = SidebarContent {
+            note: Some(SidebarNote::new("Connect your AI").pressed()),
+            ..SidebarContent::default()
+        };
+        let sidebar = cx.new(|cx| {
+            let mut sidebar = Sidebar::default();
+            sidebar.show(shown, cx);
+            sidebar
+        });
+        cx.new(|_| SidebarStripGallery(sidebar)).into()
     }
 
     struct FieldGallery {
@@ -13164,39 +13135,15 @@ mod macos {
                 hover: None,
             },
             Scene {
-                name: "top-bar",
-                size: (960.0, 96.0),
-                build: top_bar_gallery,
-                hover: Some((938.0, 74.0)),
+                name: "sidebar",
+                size: (404.0, 480.0),
+                build: sidebar_gallery,
+                hover: Some((60.0, 200.0)),
             },
             Scene {
-                name: "top-bar-small",
-                size: (640.0, 44.0),
-                build: top_bar_small_gallery,
-                hover: None,
-            },
-            Scene {
-                name: "top-bar-steps-1",
-                size: (960.0, 44.0),
-                build: top_bar_steps_1,
-                hover: None,
-            },
-            Scene {
-                name: "top-bar-steps-2",
-                size: (960.0, 44.0),
-                build: top_bar_steps_2,
-                hover: None,
-            },
-            Scene {
-                name: "top-bar-steps-3",
-                size: (960.0, 44.0),
-                build: top_bar_steps_3,
-                hover: None,
-            },
-            Scene {
-                name: "top-bar-steps-small",
-                size: (640.0, 44.0),
-                build: top_bar_steps_2,
+                name: "sidebar-strip",
+                size: (640.0, 96.0),
+                build: sidebar_strip_gallery,
                 hover: None,
             },
             Scene {
@@ -20440,7 +20387,7 @@ mod macos {
         connected: String,
         /// How many prepared rows the ready screen showed.
         prepared: usize,
-        /// The names in the top bar after approval, joined by a comma and a space.
+        /// The names in the sidebar after approval, joined by a comma and a space.
         lists: String,
     }
 
