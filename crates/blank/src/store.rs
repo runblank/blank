@@ -88,6 +88,8 @@ pub enum StoreEvent {
     },
     /// What the workspace holds may have changed.
     Changed,
+    /// An action that has a time started, moved on, ended or got another time.
+    Scheduled,
     /// Something in WhatsApp changed. Says which parts to read again.
     WhatsApp(WhatsAppNews),
     /// Something that was sent before was refused, and nobody looks at where it was written
@@ -275,6 +277,7 @@ pub struct Store {
     pub(crate) mail_state: crate::store_mail::MailState,
     /// What the store holds of WhatsApp.
     pub(crate) whatsapp_state: crate::store_whatsapp::WhatsAppState,
+    pub(crate) today_reading: crate::store_scheduled::TodayReading,
     /// How signing in to Blank stands, as the server last said. Missing reads as not asked.
     pub(crate) account: AccountStanding,
     /// The attempt to sign in that is under way.
@@ -986,6 +989,7 @@ impl Store {
         self.admin = true;
         self.mail_state.clear();
         self.whatsapp_state.clear();
+        self.today_reading = Default::default();
         self.lists.clear();
         self.pages.clear();
         self.today.clear();
@@ -1286,6 +1290,7 @@ impl Store {
             admin: true,
             mail_state: crate::store_mail::MailState::default(),
             whatsapp_state: crate::store_whatsapp::WhatsAppState::default(),
+            today_reading: Default::default(),
             account: AccountStanding::NotAsked,
             sign_in_attempt: None,
             sign_in_problem: None,
@@ -1526,10 +1531,10 @@ impl Store {
                 cx.emit(StoreEvent::Changed);
                 self.read(cx)
             }
+            Notice::Scheduled => self.scheduled_changed(cx),
             Notice::Picture(asked) => self.draw_picture(*asked, cx),
             Notice::Mail(mailbox) => self.mail_changed(*mailbox, cx),
             Notice::WhatsApp(news) => self.whatsapp_changed(news, cx),
-            Notice::Scheduled => self.read(cx),
         }
     }
 
@@ -1604,6 +1609,7 @@ impl Store {
         self.admin = true;
         self.mail_state.clear();
         self.whatsapp_state.clear();
+        self.today_reading = Default::default();
         let was_signing_in = self.sign_in_attempt.is_some();
         self.give_up_sign_in();
         if was_signing_in {
@@ -1728,11 +1734,12 @@ impl Store {
                 self.phase = Phase::Failed(reason);
             }
         }
+        self.read_today_if_stale(cx);
         cx.notify();
     }
 
     /// Takes the rows of Today as they were read last.
-    fn take_today(&mut self, rows: TodayRows, cx: &mut Context<Self>) {
+    pub(crate) fn take_today(&mut self, rows: TodayRows, cx: &mut Context<Self>) {
         let TodayRows {
             day,
             date,
@@ -3156,7 +3163,7 @@ impl Store {
         Some(self.write("withdraw", id, asked, cx))
     }
 
-    fn write(
+    pub(crate) fn write(
         &mut self,
         what: &'static str,
         id: i64,
@@ -3461,6 +3468,7 @@ impl Store {
         self.account = AccountStanding::NotAsked;
         self.mail_state.clear();
         self.whatsapp_state.clear();
+        self.today_reading = Default::default();
         self.following.clear();
         self.changing_setup = None;
         self.conversation = None;

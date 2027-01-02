@@ -3819,8 +3819,8 @@ impl BlankWindow {
     /// Takes what the store says about the request this window sent for the AI.
     fn store_event(&mut self, event: &StoreEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            // WhatsApp's own view hears this.
-            StoreEvent::Changed | StoreEvent::WhatsApp(_) => {}
+            // WhatsApp's own view and the Scheduled page hear these.
+            StoreEvent::Changed | StoreEvent::Scheduled | StoreEvent::WhatsApp(_) => {}
             StoreEvent::NotDone(words) => {
                 self.show_toast(words.clone(), ToastTone::Bad, None, cx);
             }
