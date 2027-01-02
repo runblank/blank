@@ -10,27 +10,51 @@ use crate::quote::quoted;
 
 /// The proof beside the picked row, in the quiet look.
 pub fn proof_view(proof: &Proof, cx: &App) -> Div {
+    let quote = proof_quote(proof, cx);
+    let under = quote.is_some();
+    div()
+        .flex()
+        .flex_col()
+        .children(quote)
+        .children(proof_body(proof, under, cx))
+}
+
+/// Quoted words under a line, and quietly under them where they come from.
+pub fn quote_block(words: Option<Div>, source: Option<String>, cx: &App) -> Div {
     let colors = cx.theme().colors;
-    let has_quote = !proof.quote.is_empty() || !proof.source.is_empty();
+    let quoted = words.is_some();
+    div()
+        .border_t_1()
+        .border_color(colors.line)
+        .pt(px(16.0))
+        .text_body()
+        .text_color(colors.ink)
+        .children(words)
+        .children(source.map(|source| {
+            div()
+                .when(quoted, |this| this.mt(px(3.0)))
+                .text_color(colors.soft)
+                .child(source)
+        }))
+}
+
+/// The words the proof quotes, with their source.
+pub fn proof_quote(proof: &Proof, cx: &App) -> Option<Div> {
+    let words = (!proof.quote.is_empty()).then(|| quoted(&proof.quote, cx));
+    let source = Some(proof.source.clone()).filter(|source| !source.is_empty());
+    (words.is_some() || source.is_some()).then(|| quote_block(words, source, cx))
+}
+
+/// The facts, the table and the lines of the proof. `under` says that a quote stands over
+/// them. `None` when there is nothing of the kind.
+pub fn proof_body(proof: &Proof, under: bool, cx: &App) -> Option<Div> {
+    let colors = cx.theme().colors;
     let has_facts = !proof.facts.is_empty();
     let has_lines = !proof.lines.is_empty();
-    let mut view = div().flex().flex_col();
-    if has_quote {
-        let mut block = div().border_t_1().border_color(colors.line).pt(px(16.0));
-        if !proof.quote.is_empty() {
-            block = block.child(quoted(&proof.quote, cx));
-        }
-        if !proof.source.is_empty() {
-            block = block.child(
-                div()
-                    .when(!proof.quote.is_empty(), |this| this.mt(px(3.0)))
-                    .text_body()
-                    .text_color(colors.soft)
-                    .child(proof.source.clone()),
-            );
-        }
-        view = view.child(block);
+    if !has_facts && !has_lines && proof.more.is_none() {
+        return None;
     }
+    let mut view = div().flex().flex_col();
     if has_facts {
         let mut facts = div()
             .mt(px(16.0))
@@ -62,7 +86,7 @@ pub fn proof_view(proof: &Proof, cx: &App) -> Div {
             .border_t_1()
             .border_color(colors.line)
             .pt(px(6.0))
-            .when(has_quote || has_facts, |this| this.mt(px(16.0)));
+            .when(under || has_facts, |this| this.mt(px(16.0)));
         for line in &proof.lines {
             rows = rows.child(
                 div()
@@ -115,5 +139,5 @@ pub fn proof_view(proof: &Proof, cx: &App) -> Div {
                 .child(more),
         );
     }
-    view
+    Some(view)
 }
