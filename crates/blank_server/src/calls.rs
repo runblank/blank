@@ -240,10 +240,11 @@ pub(crate) async fn answer(
         }
         name if name == call::Lists::NAME => {
             reply::<call::Lists, _, _>(params, |_: Nothing| async move {
-                let lists = open(&caller)?.lists().await.map_err(failed)?;
+                let db = open(&caller)?;
+                let (lists, may_arrange) = tokio::join!(db.lists(), db.may_arrange_sidebar());
                 Ok(Lists {
-                    lists,
-                    may_arrange: false,
+                    lists: lists.map_err(failed)?,
+                    may_arrange: may_arrange.map_err(failed)?,
                 })
             })
             .await
@@ -575,6 +576,22 @@ pub(crate) async fn answer(
             })
             .await
         }
+        name if name == call::MoveInSidebar::NAME => {
+            reply::<call::MoveInSidebar, _, _>(params, |asked| async move {
+                let moved = open(&caller)?
+                    .move_in_sidebar(asked.what, asked.group, asked.before)
+                    .await
+                    .map_err(failed)?;
+                if moved.changed {
+                    shared.tell(Notice::Changed);
+                }
+                Ok(blank_protocol::Arranged {
+                    done: moved.done,
+                    refusal: moved.refusal,
+                })
+            })
+            .await
+        }
         name if name == call::Values::NAME => {
             reply::<call::Values, _, _>(params, |asked: ValuesOf| async move {
                 let found = open(&caller)?
@@ -801,6 +818,7 @@ fn changes_business(method: &str) -> bool {
         call::UndoChange::NAME,
         call::Act::NAME,
         call::Arrange::NAME,
+        call::MoveInSidebar::NAME,
         call::Say::NAME,
         call::Stop::NAME,
         call::SetAi::NAME,

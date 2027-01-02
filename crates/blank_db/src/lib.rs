@@ -38,6 +38,7 @@ mod own_sql;
 mod proposals;
 mod settings;
 mod sheets;
+mod sidebar;
 mod turns;
 mod whatsapp;
 mod workspace;
@@ -68,6 +69,7 @@ pub use org_schema::SchemaItem;
 pub use owner::{Account, OwnerClaim};
 pub use people::{Arrival, ComeInRefusal, Person, PersonState, Standing};
 pub use proposals::{DecisionOutcome, NewProposal, Proposal, ProposalStatus, WaitingSetup};
+pub use sidebar::SidebarMoved;
 pub use turns::{NewTurn, Now, TurnEnd, TurnWork};
 pub use views::{
     BoardColumnAsk, BoardColumnMore, BoardNarrow, CalendarDayAsk, CalendarDayMore, CalendarNarrow,
