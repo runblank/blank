@@ -6396,7 +6396,7 @@ mod macos {
 
         let window = open(cx)?;
         cx.run_until_parked();
-        let day = point(px(442.0), px(560.0));
+        let day = point(px(590.0), px(625.0));
         cx.simulate_mouse_down(window.into(), day, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_up(window.into(), day, MouseButton::Left, Modifiers::default());
         cx.run_until_parked();
@@ -6405,7 +6405,7 @@ mod macos {
 
         let window = open(cx)?;
         cx.run_until_parked();
-        let plus = point(px(806.0), px(429.0));
+        let plus = point(px(891.0), px(404.0));
         cx.simulate_mouse_move(window.into(), plus, None, Modifiers::default());
         cx.run_until_parked();
         cx.simulate_mouse_down(window.into(), plus, MouseButton::Left, Modifiers::default());
@@ -6416,12 +6416,12 @@ mod macos {
 
         let window = open(cx)?;
         cx.run_until_parked();
-        let from = point(px(125.0), px(497.0));
-        let to = point(px(522.0), px(526.0));
+        let from = point(px(300.0), px(564.0));
+        let to = point(px(640.0), px(590.0));
         cx.simulate_mouse_down(window.into(), from, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_move(
             window.into(),
-            point(px(145.0), px(497.0)),
+            point(px(320.0), px(564.0)),
             Some(MouseButton::Left),
             Modifiers::default(),
         );
@@ -12594,13 +12594,13 @@ mod macos {
                 name: "window",
                 size: (1440.0, 900.0),
                 build: blank_window,
-                hover: Some((200.0, 22.0)),
+                hover: Some((100.0, 208.0)),
             },
             Scene {
                 name: "window-name",
                 size: (1440.0, 900.0),
                 build: blank_window_name,
-                hover: Some((70.0, 129.0)),
+                hover: Some((600.0, 35.0)),
             },
             Scene {
                 name: "window-small",
@@ -12702,7 +12702,7 @@ mod macos {
                 name: "window-list-scopes",
                 size: (1440.0, 900.0),
                 build: blank_window_list_scopes,
-                hover: Some((290.0, 82.0)),
+                hover: Some((399.0, 34.0)),
             },
             Scene {
                 name: "window-list-scope",
@@ -12828,7 +12828,7 @@ mod macos {
                 name: "window-list-views-calendar-plus",
                 size: (1440.0, 900.0),
                 build: blank_window_list_views_calendar,
-                hover: Some((806.0, 429.0)),
+                hover: Some((891.0, 404.0)),
             },
             Scene {
                 name: "window-list-views-calendar-900",
@@ -12894,7 +12894,7 @@ mod macos {
                 name: "window-list-links",
                 size: (1440.0, 900.0),
                 build: blank_window_list_links,
-                hover: Some((600.0, 156.0)),
+                hover: Some((690.0, 168.0)),
             },
             Scene {
                 name: "window-sheet",
@@ -12906,7 +12906,7 @@ mod macos {
                 name: "window-sheet-linked",
                 size: (1440.0, 900.0),
                 build: blank_window_sheet_linked,
-                hover: Some((160.0, 177.0)),
+                hover: Some((387.0, 117.0)),
             },
             Scene {
                 name: "window-sheet-small",
@@ -12948,7 +12948,7 @@ mod macos {
                 name: "window-notice",
                 size: (1440.0, 900.0),
                 build: blank_window_notice,
-                hover: Some((1350.0, 22.0)),
+                hover: Some((87.0, 840.0)),
             },
             Scene {
                 name: "window-update-notice",
@@ -14184,7 +14184,7 @@ mod macos {
                 name: "page-chart-title",
                 size: (1440.0, 900.0),
                 build: page_chart_title,
-                hover: Some((65.0, 120.0)),
+                hover: Some((265.0, 77.0)),
             },
             Scene {
                 name: "page-chart-narrow",
@@ -14352,7 +14352,7 @@ mod macos {
                 name: "list-hand-menu-open",
                 size: (1440.0, 900.0),
                 build: print_orders_menu_open,
-                hover: Some((400.0, 150.0)),
+                hover: Some((400.0, 106.0)),
             },
             Scene {
                 name: "list-hand-selected",
@@ -14688,7 +14688,7 @@ mod macos {
                 name: "window-file-download-failed",
                 size: (1440.0, 900.0),
                 build: file_download_failed,
-                hover: Some((720.0, 520.0)),
+                hover: Some((819.0, 470.0)),
             },
             Scene {
                 name: "window-file-starting",
@@ -14706,7 +14706,7 @@ mod macos {
                 name: "window-file-stopped",
                 size: (1440.0, 900.0),
                 build: file_stopped,
-                hover: Some((720.0, 500.0)),
+                hover: Some((819.0, 471.0)),
             },
             Scene {
                 name: "window-file-ai-working",
@@ -14880,7 +14880,7 @@ mod macos {
                 name: "page-timeline-sheet",
                 size: (1440.0, 900.0),
                 build: page_timeline_window,
-                hover: Some((430.0, 325.0)),
+                hover: Some((600.0, 280.0)),
             },
             Scene {
                 name: "timeline-link-dot",
@@ -16167,8 +16167,8 @@ mod macos {
                 name: "window-list-views-timeline-drag-move",
                 size: (1440.0, 900.0),
                 build: blank_window_list_views_timeline,
-                from: (484.0, 185.0),
-                to: (520.0, 185.0),
+                from: (643.0, 145.0),
+                to: (679.0, 145.0),
             },
             DragScene {
                 name: "timeline-drag-stretch",
@@ -16216,8 +16216,8 @@ mod macos {
                 name: "list-calendar-week-drag",
                 size: (1440.0, 900.0),
                 build: blank_window_list_views_calendar_week,
-                from: (500.0, 300.0),
-                to: (740.0, 350.0),
+                from: (700.0, 290.0),
+                to: (860.0, 340.0),
             },
             DragScene {
                 name: "week-drag-all-day",
