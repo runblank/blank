@@ -120,6 +120,8 @@ pub struct LongTextInput {
     read_only: bool,
     /// Whether Escape leaves the words as they are for the holder to handle.
     escape_leaves_text: bool,
+    /// Whether a key that finds nothing to do in the field goes on to the holder.
+    passes_keys_on: bool,
     /// The text the field had when it got the keyboard, for Esc to put back.
     baseline: SharedString,
     /// The spoken words in the field, when there are any.
@@ -167,6 +169,7 @@ impl LongTextInput {
             submit_on_enter: false,
             read_only: false,
             escape_leaves_text: false,
+            passes_keys_on: false,
             baseline: "".into(),
             spoken: None,
             selected_range: 0..0,
@@ -269,6 +272,13 @@ impl LongTextInput {
     /// field got the keyboard.
     pub fn escape_leaves_text(mut self) -> Self {
         self.escape_leaves_text = true;
+        self
+    }
+
+    /// Builder: a key that finds nothing to do in the field goes on to whoever holds it, such
+    /// as Down on the last line, or Enter while there is nothing to send.
+    pub fn passes_keys_on(mut self) -> Self {
+        self.passes_keys_on = true;
         self
     }
 
@@ -830,20 +840,39 @@ impl LongTextInput {
         self.move_vertical(1, true, window, cx);
     }
 
+    /// Hands a key on while the field is empty, when it does that. Returns whether it did.
+    fn hands_on_when_empty(&self, cx: &mut Context<Self>) -> bool {
+        let hands_on = self.passes_keys_on && self.content.is_empty();
+        if hands_on {
+            cx.propagate();
+        }
+        hands_on
+    }
+
     fn page_up(&mut self, _: &PageUp, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_pages(-1, window, cx);
+        if !self.hands_on_when_empty(cx) {
+            self.move_pages(-1, window, cx);
+        }
     }
 
     fn page_down(&mut self, _: &PageDown, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_pages(1, window, cx);
+        if !self.hands_on_when_empty(cx) {
+            self.move_pages(1, window, cx);
+        }
     }
 
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hands_on_when_empty(cx) {
+            return;
+        }
         let offset = self.row_start_at_cursor();
         self.move_to(offset, WrapSide::Later, window, cx);
     }
 
     fn end(&mut self, _: &End, window: &mut Window, cx: &mut Context<Self>) {
+        if self.hands_on_when_empty(cx) {
+            return;
+        }
         let offset = self.row_end_at_cursor();
         self.move_to(offset, WrapSide::Earlier, window, cx);
     }
@@ -863,6 +892,10 @@ impl LongTextInput {
             return;
         }
         if self.submit_on_enter && !window.modifiers().shift {
+            if self.passes_keys_on && self.content.trim().is_empty() {
+                cx.propagate();
+                return;
+            }
             cx.emit(LongTextInputEvent::Submitted(self.content.to_string()));
             return;
         }
@@ -1039,6 +1072,9 @@ impl LongTextInput {
                 .map(|offset| (offset, WrapSide::Earlier))
         };
         let Some((target, side)) = target else {
+            if self.passes_keys_on && !select {
+                cx.propagate();
+            }
             return;
         };
         if select {

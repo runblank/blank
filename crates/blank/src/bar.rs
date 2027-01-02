@@ -128,6 +128,7 @@ impl Bar {
                 .with_placeholder(PLACEHOLDER)
                 .submit_on_enter()
                 .escape_leaves_text()
+                .passes_keys_on()
                 .unboxed(px(FIELD_LINE_HEIGHT))
         });
         let subscription =
