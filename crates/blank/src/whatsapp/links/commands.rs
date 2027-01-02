@@ -7,8 +7,8 @@ use blank_whatsapp::{
     rules::links::{LONGEST_COMMAND, LONGEST_COMMAND_TEXT, MOST_COMMANDS},
 };
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, Subscription,
-    Window, div, prelude::*, px,
+    App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
+    Subscription, Window, div, prelude::*, px,
 };
 
 use super::questions::add_button;
@@ -31,6 +31,11 @@ struct Row {
 }
 
 impl EventEmitter<FormFieldEvent> for Commands {}
+
+/// The place of one of the two fields of a command. In a narrow room both give way.
+fn half() -> Div {
+    div().min_w_0().flex_shrink(1.0).flex_basis(px(NAME_WIDTH))
+}
 
 impl Commands {
     pub fn new(commands: &[Command], window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -134,8 +139,8 @@ impl Render for Commands {
                 .flex()
                 .items_center()
                 .gap(px(6.0))
-                .child(div().flex_none().w(px(NAME_WIDTH)).child(row.name.clone()))
-                .child(div().flex_1().min_w_0().child(row.does.clone()))
+                .child(half().child(row.name.clone()))
+                .child(half().flex_grow(1.0).child(row.does.clone()))
                 .child(div().flex_none().ml(px(-8.0)).mr(px(8.0)).child(remove))
         });
         let rows: Vec<_> = rows.collect();
