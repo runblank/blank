@@ -37,7 +37,8 @@ not know that there is a database.
   amount that does not match, something you had to assume. Say why in the plan.
 - `"source"` and `"quote"`: where this came from, and its exact words. The quote is a
   list of pieces, and `"marked": true` marks the words a value was read from.
-- `"facts"`: labels and values read from the source.
+- `"facts"`: labels and values read from the source. The card of a new list or page that
+  stands under a group says which: `{"label": "Group", "value": "Work"}`.
 - `"lines"`: what a batch covers, one line each. `"more"` is a closing line under them.
 - `"tour"`: only on a new workspace's card; the topic `start` says how.
 

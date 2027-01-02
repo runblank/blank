@@ -60,7 +60,8 @@ into what the change made, so that nothing a person entered is lost.
 
 A new kind of thing is usually three pieces: its table, a list that shows it (the guide
 on `lists`) and a sheet that opens from the list (the guide on `sheets`). Put them in
-one change, so that one approval adds a screen that works.
+one change, so that one approval adds a screen that works. When the lists stand under
+groups, the new one gets its group too (the guide on `lists`).
 
 The up script:
 

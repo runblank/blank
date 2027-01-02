@@ -176,8 +176,9 @@ Before you propose it, try the change and look at the list with `"as"` (the guid
 
 All are optional, inside `{"list": {...}}`.
 
-- `"name"`: what the top bar calls the list. Without it, the view's own name.
-- `"order"`: a number. Lists stand in the top bar lowest first.
+- `"name"`: what the sidebar calls the list. Without it, the view's own name.
+- `"order"`: a whole number. Lists and pages stand in the sidebar lowest first.
+- `"group"`: the group the list stands under in the sidebar, such as `"Work"` (below).
 - `"layout"`: how you arrange the list's columns (above) and its new-row form
   (the guide on `editing`).
 - `"show_as"`: the list also shown as a board, a calendar, a timeline or several (above).
@@ -209,10 +210,75 @@ $f$;
 - `"tiles"`: the name of a function `org.<name>(scope text)` that returns up to four
   figures, shown above the table. The guide on `pages` says how.
 
+## Groups in the sidebar
+
+The sidebar names every list and page. When there are many, they stand under groups, such
+as Sales, Work and Money. A group is one more word in the comment, the same for a list and
+a page:
+
+```sql
+COMMENT ON VIEW org.job_list IS '{"list": {"name": "Jobs", "order": 5, "group": "Work"}}';
+COMMENT ON FUNCTION org.page_crew_week() IS
+    '{"page": {"name": "Crew week", "order": 6, "group": "Work"}}';
+```
+
+Nothing else holds a group. It is there while a list or a page names it, and gone with the
+last one. `"Work"` and `"work"` are two groups, so write it as the others have it.
+
+Lists and pages share one row of numbers. In a group they stand by `"order"`, and a group
+stands where its lowest number stands. So number them through, one group after the other: 1
+to 4 in the first, 5 to 8 in the second. What has no group stands above all groups.
+
+The map (`workspace` without `show`) ends with the sidebar as the person sees it: each group
+with its lists and pages, and the number of each. Look there first. The person can drag a
+list or a page to another place, so it can have changed since you last looked.
+
+When to give groups:
+
+- Up to about eight lists and pages together need none. Leave `"group"` out.
+- With more than that, give every one a group: three to six groups, each with at least two
+  lists or pages in it. Name them in one or two words of this business, as a person would
+  label folders: Sales, Work, Money, Supplies. No "Other", and no group for one list alone.
+- A new list goes into the group it belongs to, beside the list it is used with. Make a new
+  group only when it fits in none of them and something else belongs there too.
+- When you add a list, there are more than eight then, and none has a group, give all of them
+  groups in the same change. The card's `"plan"` says so, and it has one fact for each group:
+  `{"label": "Sales", "value": "Leads, Customers, Quotes"}`.
+- When the person says that there are too many lists, groups are the answer, or better
+  groups when there are some. Never drop a list for it.
+
+The person sees the group before they approve. The card of a new list or page that gets
+one says it as a fact: `{"label": "Group", "value": "Work"}`. In the preview of a new
+workspace the groups stand in its sidebar.
+
+To move what is there already, do not write its comment again. This changes only the group
+and the number in it, and leaves the rest as it is:
+
+```sql
+SELECT blank.arrange_sidebar('[{"list": "quote_list", "group": "Money", "order": 9},
+                               {"page": "cash_flow", "order": 10}]');
+```
+
+`"list"` is the view's name, `"page"` the page's id. What you leave out stays as it is, and
+`"group": null` takes the list out of its group. It is a change to the structure: give it to
+`try_change` as the up script, and the same call with the old groups and numbers as the down
+script.
+
+- "Put Quotes under Money": one entry with the group and a free number. When no number is
+  free at the place they mean, move up the ones behind it in the same call.
+- "Rename the group Work to Jobs": an entry with `"group": "Jobs"` for every list and page
+  that stands under Work, without `"order"`.
+- "Take the groups away": `"group": null` for every one.
+
+Its card says it as the person did: the name is "Quotes under Money", the plan "Move Quotes to
+the group Money in the sidebar."
+
 ## Changing a list
 
 Read the list as it is first: `workspace` with `show` set to the view's name gives the
 view and its comment word for word. The down script needs them.
+
+A list keeps its `"group"` and its `"order"` unless the person asks to move it.
 
 A view whose columns change cannot be altered in place. Drop it and make it again, and
 set its comment again in the same script: a view without its comment is no longer a
