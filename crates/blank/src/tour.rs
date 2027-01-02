@@ -9,10 +9,10 @@ use blank_ui::motion::{Appear, GlideValue, OPEN, QUICK};
 use blank_ui::sizes::{CORNER_CONTAINER, CORNER_CONTROL, STRIP_HEIGHT};
 use blank_ui::{Button, Sidebar, TextStyles, icons};
 use gpui::{
-    AnyElement, App, BorderStyle, Bounds, BoxShadow, Context, Div, Entity, EntityId, EventEmitter,
-    FocusHandle, Focusable, Hsla, IntoElement, Pixels, Point, Render, SharedString, Size, Window,
-    WindowControlArea, anchored, canvas, div, fill, point, prelude::*, px, quad, size,
-    transparent_black,
+    AnyElement, App, BorderStyle, Bounds, BoxShadow, Canvas, Context, Div, Entity, EntityId,
+    EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, Pixels, Point, Render, SharedString,
+    Size, Window, WindowControlArea, anchored, canvas, div, fill, point, prelude::*, px, quad,
+    size, transparent_black,
 };
 
 use crate::actions::{TourClose, TourNext};
@@ -268,6 +268,36 @@ impl Tour {
         ))
     }
 
+    /// Where the part that `spot` lights up was drawn last.
+    fn part(&self, spot: &Spot, viewport: Size<Pixels>, cx: &App) -> Option<Bounds<Pixels>> {
+        let field = || Some(grown(self.bar_field()?, FIELD_BOX_GROW));
+        let part = match spot {
+            Spot::Middle => None,
+            Spot::Row(key) => return self.sidebar.read(cx).row_bounds(key),
+            Spot::BarField => field(),
+            Spot::Plus => {
+                let plus = self.bar.read(cx).plus_bounds();
+                plus.map(|plus| grown(plus, PLUS_BOX_GROW)).or_else(field)
+            }
+        };
+        part.map(|part| inside_window(part, viewport))
+    }
+
+    /// Draws once more when `spot` was drawn somewhere else than at `target`, where the
+    /// light is, because the sidebar scrolled or the window changed its size.
+    fn follow(spot: Spot, target: Option<Bounds<Pixels>>, cx: &Context<Self>) -> Canvas<()> {
+        let tour = cx.entity().downgrade();
+        let look = move |_, window: &mut Window, cx: &mut App| {
+            tour.update(cx, |tour, cx| {
+                if tour.part(&spot, window.viewport_size(), cx) != target {
+                    tour.ask_again(window, cx);
+                }
+            })
+            .ok();
+        };
+        canvas(look, |_, _, _, _| {}).absolute()
+    }
+
     fn layer(
         &self,
         bright: Option<Bounds<Pixels>>,
@@ -450,35 +480,17 @@ impl Render for Tour {
             .duration(QUICK)
             .into_any_element();
 
-        let mut target: Option<Bounds<Pixels>> = None;
-        let region: Option<u8> = match card.spot {
-            Spot::Middle => Some(0),
-            Spot::Row(key) => {
-                if self.revealed != Some(self.at) {
-                    self.revealed = Some(self.at);
-                    self.sidebar
-                        .update(cx, |sidebar, cx| sidebar.reveal(&key, cx));
-                }
-                target = self.sidebar.read(cx).row_bounds(&key);
-                target.map(|_| 1)
-            }
-            Spot::BarField | Spot::Plus => {
-                let raw = if card.spot == Spot::Plus {
-                    self.bar
-                        .read(cx)
-                        .plus_bounds()
-                        .map(|bounds| grown(bounds, PLUS_BOX_GROW))
-                        .or_else(|| self.bar_field().map(|bounds| grown(bounds, FIELD_BOX_GROW)))
-                } else {
-                    self.bar_field().map(|bounds| grown(bounds, FIELD_BOX_GROW))
-                };
-                raw.map(|raw| {
-                    target = Some(inside_window(raw, viewport));
-                    2
-                })
-            }
-        };
-        let Some(region) = region else {
+        if let Spot::Row(key) = &card.spot
+            && self.revealed != Some(self.at)
+        {
+            self.revealed = Some(self.at);
+            self.sidebar
+                .update(cx, |sidebar, cx| sidebar.reveal(key, cx));
+            // The sidebar scrolls to the row when it is drawn the next time.
+            self.ask_again(window, cx);
+        }
+        let target = self.part(&card.spot, viewport, cx);
+        if target.is_none() && card.spot != Spot::Middle {
             if self.waits < BOUNDS_WAIT_FRAMES {
                 self.waits += 1;
                 self.ask_again(window, cx);
@@ -505,7 +517,7 @@ impl Render for Tour {
                 self.layer(None, None, viewport, scrim, line, cx),
             )
             .duration(OPEN);
-        };
+        }
         self.waits = 0;
 
         let now = cx.background_executor().now();
@@ -533,27 +545,22 @@ impl Render for Tour {
             )
         });
 
-        let placement = match region {
-            0 => Some(Placement::Middle),
-            1 => target.map(|lit| {
+        let placement = match (&card.spot, target) {
+            (_, None) => Placement::Middle,
+            (Spot::Row(_), Some(lit)) => {
                 let gap = px(ROW_CARD_GAP);
                 Placement::Row(point(lit.right() + gap, lit.top() - gap))
-            }),
-            _ => target.map(|lit| Placement::Bar {
+            }
+            (_, Some(lit)) => Placement::Bar {
                 left: f32::from(lit.left()),
                 bottom: f32::from(lit.top()) - BAR_CARD_GAP,
-            }),
+            },
         };
+        let follow = Self::follow(card.spot, target, cx);
         Appear::new(
             "tour-layer",
-            self.layer(
-                bright,
-                placement.map(|placement| (body, placement)),
-                viewport,
-                scrim,
-                line,
-                cx,
-            ),
+            self.layer(bright, Some((body, placement)), viewport, scrim, line, cx)
+                .child(follow),
         )
         .duration(OPEN)
     }
