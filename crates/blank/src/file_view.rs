@@ -127,6 +127,9 @@ pub struct FileView {
     reloading: bool,
     /// The file's change time and size when the editor last opened, saved or re-read it.
     seen_file: Option<(SystemTime, u64)>,
+    /// Whether something was typed since then. The editor says nothing of a cell that is still
+    /// being typed in.
+    typed: bool,
     /// The pointer shape the editor asks for over its area.
     cursor: CursorShape,
     /// Whether this view makes an empty file before opening it.
@@ -218,6 +221,7 @@ impl FileView {
             ai_working: false,
             reloading: false,
             seen_file: None,
+            typed: false,
             cursor: CursorShape::Arrow,
             new_file: false,
             cloud: None,
@@ -355,6 +359,13 @@ impl FileView {
         self.save = SaveStatus::Dirty;
         self.send_input(ToEditor::Save);
         cx.notify();
+    }
+
+    /// Saves the open file when something typed in it isn't saved yet.
+    pub fn save_typed(&mut self, cx: &mut Context<Self>) {
+        if self.typed || self.needs_save() {
+            self.save_now(cx);
+        }
     }
 
     /// Notes that the editor has read the copy at the Cloud version it was given.
@@ -1239,6 +1250,9 @@ impl FileView {
             && !text.chars().any(char::is_control)
         {
             self.send_input(ToEditor::TextInput { text: text.clone() });
+            self.typed = true;
+        } else if key == "escape" {
+            self.typed = false;
         }
     }
 
@@ -1317,6 +1331,7 @@ impl FileView {
     /// Records the file the editor has just read or saved.
     fn remember_file(&mut self) {
         self.seen_file = self.stamp_now();
+        self.typed = false;
     }
 
     /// Tells the file view that the AI started working on a file.

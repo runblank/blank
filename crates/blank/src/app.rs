@@ -3169,8 +3169,8 @@ impl BlankWindow {
             return;
         };
         if edits {
-            if !edited && view.read(cx).needs_save() {
-                view.update(cx, |view, cx| view.save_now(cx));
+            if !edited {
+                view.update(cx, |view, cx| view.save_typed(cx));
             }
             self.lock_shown_file(cx);
         } else if !self.file_work_active {
