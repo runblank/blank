@@ -1,14 +1,12 @@
-use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use blank_core::{ItemState, PersonsStep, SheetRef, TodayEmail, TodayItem, keep_places};
 use blank_theme::ActiveTheme;
-use blank_ui::motion::{Appear, GlideSpace, LIT, Leave, Lit, QUICK, Side, Tint};
-use blank_ui::sizes::CORNER_CONTROL;
+use blank_ui::motion::{Appear, Leave, Side, Tint};
 use blank_ui::{Button, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextStyles, icons};
 use gpui::{
-    AnyElement, Context, Div, Entity, EventEmitter, Focusable, FontWeight, IntoElement, Render,
-    ScrollHandle, Subscription, Task, Window, div, prelude::*, px,
+    AnyElement, Context, Div, Entity, EventEmitter, Focusable, IntoElement, Render, ScrollHandle,
+    Subscription, Task, Window, div, prelude::*, px,
 };
 
 use crate::cloud_time::{clock_text, local_time};
@@ -17,6 +15,7 @@ use crate::mail_thread_format::time_text;
 use crate::proof_view::proof_view;
 use crate::quote::quoted;
 use crate::room::Room;
+use crate::side_list::{ListMotion, ROW_MARK, SideRow, first_draw, group_title, side_width};
 use crate::whatsapp::step_button;
 
 /// Which group on Today's list a row belongs to, in the order the groups show.
@@ -76,18 +75,8 @@ pub struct Today {
     clock_key: Option<String>,
     /// The timer that checks whether those words have changed.
     _clock: Option<Task<()>>,
-    /// Where rows and group titles glide inside the list.
-    space: GlideSpace,
-    /// The row picked on the last drawing, to tell a pick change from a list change.
-    shown_pick: Option<i64>,
-    /// The rows and groups the last drawing showed, to tell what changed.
-    shown_rows: HashMap<i64, Group>,
-    shown_groups: HashSet<Group>,
-    /// Rows that have been shown at least once, to tell new rows from returning ones.
-    known_rows: HashSet<i64>,
-    /// Rows whose new-row colour and fade-in are still running.
-    lit_at: HashMap<i64, Instant>,
-    fade_at: HashMap<i64, Instant>,
+    /// How the rows move when they change.
+    motion: ListMotion<Group>,
     /// The plan words and row last drawn, to fade changed words in place.
     shown_plan: Option<(i64, String)>,
     plan_gen: u64,
@@ -149,18 +138,6 @@ fn old_action_view(old: &ActionOld) -> Div {
     row
 }
 
-/// Marks that Today was drawn in the frame just ended.
-struct ShownFrame;
-
-/// Whether this is the first drawing of Today after it was away.
-fn first_draw(window: &mut Window) -> bool {
-    window.with_global_id("today-shown".into(), |global_id, window| {
-        window.with_element_state::<ShownFrame, _>(global_id, |state, _| {
-            (state.is_none(), ShownFrame)
-        })
-    })
-}
-
 /// A row menu kept with the subscription that listens to it.
 struct RowMenuEntry {
     menu: Entity<RowMenu>,
@@ -201,13 +178,7 @@ impl Today {
             open_menu_scene: false,
             clock_key: None,
             _clock: None,
-            space: GlideSpace::new(),
-            shown_pick: None,
-            shown_rows: HashMap::new(),
-            shown_groups: HashSet::new(),
-            known_rows: HashSet::new(),
-            lit_at: HashMap::new(),
-            fade_at: HashMap::new(),
+            motion: ListMotion::default(),
             shown_plan: None,
             plan_gen: 0,
             plan_tint: None,
@@ -706,7 +677,7 @@ impl Render for Today {
         self.watch_clock(clock_key, cx);
         let menu = self.ensure_menu(cx);
         let open_menu = std::mem::take(&mut self.open_menu_scene);
-        let fresh = first_draw(window);
+        let fresh = first_draw("today-shown", window);
         let reduce = cx.reduce_motion();
         let now_at = cx.background_executor().now();
         let total_rows = self.ordered_items().len();
@@ -715,22 +686,11 @@ impl Render for Today {
             .unwrap_or(0)
             .min(total_rows.saturating_sub(1));
         let picked_id = self.ordered_items().get(picked_index).map(|item| item.id);
-        let pick_changed = self.shown_pick.is_some() && self.shown_pick != picked_id;
-        self.shown_pick = picked_id;
         let current_rows: Vec<(i64, Group)> = self
             .ordered_items()
             .into_iter()
             .map(|item| (item.id, Group::of(item.state)))
             .collect();
-        let current_groups: Vec<Group> = GROUPS
-            .iter()
-            .copied()
-            .filter(|&group| self.items.iter().any(|item| Group::of(item.state) == group))
-            .collect();
-        let rows_changed = current_rows.len() != self.shown_rows.len()
-            || current_rows
-                .iter()
-                .any(|(id, group)| self.shown_rows.get(id) != Some(group));
         let first_visible = self.top_row_index().min(total_rows.saturating_sub(1));
         let last_visible = self
             .bottom_row_index()
@@ -738,54 +698,13 @@ impl Render for Today {
             .max(first_visible);
         let first_wrapped = first_visible.saturating_sub(2);
         let last_wrapped = (last_visible + 2).min(total_rows.saturating_sub(1));
-        let wrapped_ids: HashSet<i64> = current_rows[first_wrapped..=last_wrapped]
-            .iter()
-            .map(|(id, _)| *id)
-            .collect();
-        let mut moved_ids = HashSet::new();
-        let mut new_groups = HashSet::new();
-        if fresh {
-            self.shown_rows = current_rows.iter().copied().collect();
-            self.shown_groups = current_groups.iter().copied().collect();
-            self.known_rows
-                .extend(current_rows.iter().map(|(id, _)| *id));
-            self.lit_at.clear();
-            self.fade_at.clear();
-        } else {
-            self.lit_at.retain(|id, at| {
-                wrapped_ids.contains(id) && now_at.saturating_duration_since(*at) < LIT
-            });
-            self.fade_at.retain(|id, at| {
-                wrapped_ids.contains(id) && now_at.saturating_duration_since(*at) < QUICK
-            });
-            for &(id, group) in &current_rows {
-                if let Some(previous) = self.shown_rows.get(&id)
-                    && *previous != group
-                {
-                    moved_ids.insert(id);
-                }
-            }
-            for (index, &(id, _)) in current_rows.iter().enumerate() {
-                if self.shown_rows.contains_key(&id) {
-                    continue;
-                }
-                if index >= first_visible && index <= last_visible {
-                    self.fade_at.insert(id, now_at);
-                    if !self.known_rows.contains(&id) && !reduce {
-                        self.lit_at.insert(id, now_at);
-                    }
-                }
-                self.known_rows.insert(id);
-            }
-            for &group in &current_groups {
-                if !self.shown_groups.contains(&group) {
-                    new_groups.insert(group);
-                }
-            }
-            self.shown_rows = current_rows.iter().copied().collect();
-            self.shown_groups = current_groups.iter().copied().collect();
-        }
-        let snap = !fresh && pick_changed && !rows_changed;
+        self.motion.take(
+            &current_rows,
+            picked_id,
+            first_visible..=last_visible,
+            fresh,
+            cx,
+        );
         let picked = self.ordered_items().get(picked_index).copied().cloned();
         let plan = picked.as_ref().map(|picked| {
             let (plan_text, plan_color) = match picked.state {
@@ -893,32 +812,15 @@ impl Render for Today {
                 |old, _open| old_action_view(old),
             )
             .map(IntoElement::into_any_element);
-        let space = self.space.clone();
         let scroll_offset = self.scroll.offset();
         let groups = self.groups();
-        let wide = self.room.width(window) >= 1000.0;
-        let side_width = if wide { 330.0 } else { 264.0 };
+        let side_width = side_width(self.room.width(window));
 
         let mut list_children = Vec::new();
         let mut row_index = 0usize;
         for (group, items) in &groups {
-            let title = div()
-                .pt(px(14.0))
-                .pb(px(5.0))
-                .pl(px(10.0))
-                .text_meta()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(colors.soft)
-                .child(group.title());
-            let title = Appear::new(("today-group-appear", group.key() as u64), title)
-                .skip(!new_groups.contains(group));
-            list_children.push(
-                space
-                    .glide(("today-group", group.key() as u64), title)
-                    .ground(colors.bg)
-                    .skip(snap)
-                    .into_any_element(),
-            );
+            let title = group_title(group.title(), cx);
+            list_children.push(self.motion.title(*group, group.key() as u64, title, cx));
             for (in_group, item) in items.iter().enumerate() {
                 let index = row_index;
                 let is_picked = picked_index == index;
@@ -931,92 +833,23 @@ impl Render for Today {
                     _ => None,
                 };
                 let id = item.id;
-                let amount = item.amount.clone().unwrap_or_default();
-                let first_line = div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w_0()
-                            .items_center()
-                            .gap(px(6.0))
-                            .when_some(mark, |this, kind| this.child(Mark::new(kind)))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_name()
-                                    .text_color(colors.ink)
-                                    .child(item.name.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .whitespace_nowrap()
-                            .text_body()
-                            .text_color(colors.ink)
-                            .child(amount),
-                    );
-                let mut row = div()
-                    .id(("today-row", id as u64))
-                    .flex()
-                    .flex_col()
-                    .pt(px(7.0))
-                    .pb(px(8.0))
-                    .px(px(10.0))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.mark(id, cx)))
-                    .child(first_line)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_body()
-                            .text_color(colors.soft)
-                            .child(meta),
-                    );
-                if !last_in_group && !is_picked && !next_picked {
-                    row = row.border_b_1().border_color(colors.line);
-                }
-                if is_picked {
-                    row = row.bg(colors.pick).rounded(px(CORNER_CONTROL));
+                let row = SideRow {
+                    id: ("today-row", id as u64).into(),
+                    name: item.name.clone().into(),
+                    mark: mark.map(|kind| Mark::new(kind).size(ROW_MARK).into_any_element()),
+                    amount: item.amount.clone().map(Into::into),
+                    meta: meta.into(),
+                    picked: is_picked,
+                    ruled: !last_in_group && !is_picked && !next_picked,
+                };
+                let row = row
+                    .draw(None, cx)
+                    .on_click(cx.listener(move |this, _, _, cx| this.mark(id, cx)));
+                list_children.push(if (first_wrapped..=last_wrapped).contains(&index) {
+                    self.motion.row(id, row, cx)
                 } else {
-                    row = row.hover(move |style| style.bg(colors.hover));
-                }
-                if index >= first_wrapped && index <= last_wrapped {
-                    let fading = self.fade_at.contains_key(&id);
-                    let lit = self.lit_at.contains_key(&id);
-                    let content = if lit {
-                        let body = div().flex().flex_col().w_full().child(Lit::new(
-                            ("today-lit", id as u64),
-                            colors.pick,
-                            row,
-                        ));
-                        if fading {
-                            Appear::new(("today-appear", id as u64), body).into_any_element()
-                        } else {
-                            body.into_any_element()
-                        }
-                    } else if fading {
-                        Appear::new(("today-appear", id as u64), row).into_any_element()
-                    } else {
-                        row.into_any_element()
-                    };
-                    list_children.push(
-                        space
-                            .glide(("today-row-glide", id as u64), content)
-                            .ground(colors.bg)
-                            .on_top(!fresh && moved_ids.contains(&id))
-                            .skip(snap)
-                            .into_any_element(),
-                    );
-                } else {
-                    list_children.push(row.into_any_element());
-                }
+                    row.into_any_element()
+                });
                 row_index += 1;
             }
         }
@@ -1035,7 +868,7 @@ impl Render for Today {
             .px(px(8.0))
             .pb(px(8.0))
             .children(list_children);
-        let side = space.frame(scroll_offset, list);
+        let side = self.motion.frame(scroll_offset, list);
 
         let Some(picked) = picked else {
             return div()
