@@ -556,7 +556,8 @@ impl Render for MailThreadView {
                 }
                 let summary = div()
                     .id(("mail-recipients", mid as usize))
-                    .min_w_0()
+                    .min_w(px(44.0))
+                    .truncate()
                     .text_body()
                     .text_color(colors.soft)
                     .when(!message.recipients.is_empty(), |this| {
