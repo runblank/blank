@@ -9,6 +9,7 @@ use gpui::{
 
 use crate::actions::{FormActivate, MoveDown, MoveUp};
 use crate::plan::{MAX_SEATS, PaymentState, Prices, UpgradeState, money};
+use crate::room::Room;
 
 /// Registers the upgrade page's key bindings under `CloudSeats` and `CloudControl`.
 pub fn bind_cloud_keys(cx: &mut App) {
@@ -49,6 +50,8 @@ pub enum UpgradeEvent {
 /// The upgrade page: what Cloud costs and how many seats a business wants.
 pub struct UpgradeView {
     state: UpgradeState,
+    /// The room the page has, beside the sidebar or without it.
+    room: Room,
     scroll: ScrollHandle,
     back: FocusHandle,
     less: FocusHandle,
@@ -64,6 +67,7 @@ impl UpgradeView {
     pub fn new(prices: Prices, cx: &mut Context<Self>) -> Self {
         Self {
             state: UpgradeState::new(prices),
+            room: Room::new(),
             scroll: ScrollHandle::new(),
             back: cx.focus_handle().tab_stop(true),
             less: cx.focus_handle().tab_stop(true),
@@ -217,17 +221,17 @@ impl Render for UpgradeView {
             };
             window.focus(&target, cx);
         }
-        let viewport = f32::from(window.viewport_size().width);
-        let narrow = viewport < 760.0;
+        let room = self.room.width(window);
+        let narrow = room < 760.0;
         let side = if narrow { 16.0 } else { 26.0 };
         let table_width = if narrow {
-            (viewport - side * 2.0).max(0.0)
+            (room - side * 2.0).max(0.0)
         } else {
-            (viewport - 52.0).clamp(0.0, 760.0)
+            (room - 52.0).clamp(0.0, 760.0)
         };
         let (label_w, second_w, third_w) = if narrow {
-            let rest = (table_width - 60.0).max(0.0);
-            (60.0, rest * 0.85 / 2.35, rest * 1.5 / 2.35)
+            let rest = (table_width - 84.0).max(0.0);
+            (84.0, rest * 0.85 / 2.35, rest * 1.5 / 2.35)
         } else {
             let rest = (table_width - 96.0).max(0.0);
             (96.0, rest / 2.72, rest * 1.72 / 2.72)
@@ -569,10 +573,12 @@ impl Render for UpgradeView {
             .track_scroll(&self.scroll)
             .child(table);
         div()
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
+            .child(self.room.probe(cx.entity().downgrade()))
             .child(head)
             .child(body)
     }
