@@ -10,7 +10,7 @@ use crate::{
     Button, TextStyles,
     date_picker::{
         Day, Down, FirstDay, LastDay, Left, NextFocus, NextMonth, NextYear, Pick, PrevFocus,
-        PrevMonth, PrevYear, Right, Up, days_in_month, first_column, parse_day,
+        PrevMonth, PrevYear, Right, Up, days_in_month, first_column,
     },
     icons,
     motion::{Appear, QUICK, Side},
@@ -43,22 +43,26 @@ pub struct Calendar {
 }
 
 impl Calendar {
-    /// The month of `day`, both given as `YYYY-MM-DD`. `None` when one is not a real day.
-    pub fn new(day: &str, today: &str, cx: &mut Context<Self>) -> Option<Self> {
-        let (day, today) = (parse_day(day)?, parse_day(today)?);
-        Some(Self {
+    /// The month of `day`, which is picked. A day is its year, month and number.
+    pub fn new(day: (i32, u8, u8), today: (i32, u8, u8), cx: &mut Context<Self>) -> Self {
+        let read = |(year, month, day): (i32, u8, u8)| {
+            Day::clamped(i64::from(year), i64::from(month), i64::from(day))
+        };
+        let day = read(day);
+        Self {
             focus_handle: cx.focus_handle().tab_stop(true),
-            today,
+            today: read(today),
             day,
             shown: Day { day: 1, ..day },
             from: Side::Right,
             still: true,
-        })
+        }
     }
 
-    /// The picked day as `YYYY-MM-DD`.
-    pub fn day(&self) -> String {
-        self.day.iso()
+    /// The picked day.
+    pub fn day(&self) -> (i32, u8, u8) {
+        let Day { year, month, day } = self.day;
+        (year, month, day)
     }
 
     /// Picks `day`, or today when that has passed, and shows its month.

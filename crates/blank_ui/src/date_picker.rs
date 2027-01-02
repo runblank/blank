@@ -121,7 +121,7 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 
 impl Day {
     /// A valid day, clamped to the range the picker works in.
-    fn clamped(year: i64, month: i64, day: i64) -> Self {
+    pub(crate) fn clamped(year: i64, month: i64, day: i64) -> Self {
         let days = days_from_civil(year, month, day);
         let min = days_from_civil(MIN_YEAR as i64, 1, 1);
         let max = days_from_civil(MAX_YEAR as i64, 12, 31);
@@ -206,7 +206,7 @@ pub(crate) fn first_column(year: i32, month: u8, sunday_first: bool) -> usize {
 }
 
 /// Reads `YYYY-MM-DD`, or `None` when the text is not a real day.
-pub(crate) fn parse_day(text: &str) -> Option<Day> {
+fn parse_day(text: &str) -> Option<Day> {
     let bytes = text.as_bytes();
     if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
         return None;
