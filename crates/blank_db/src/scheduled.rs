@@ -5,11 +5,19 @@
 use std::future::Future;
 
 use anyhow::Context;
+use sqlx::AssertSqlSafe;
 
-use crate::{Database, DecisionOutcome, Outcome, audit, proposals::ProposalStatus};
+use crate::{
+    Database, DecisionOutcome, Outcome, audit,
+    proposals::{Agreed, ProposalStatus, carry_out},
+};
 
 /// Why an action ended that the person stopped.
 pub(crate) const STOPPED: &str = "You stopped it.";
+
+/// Why an action ended that was running when Blank closed.
+const CLOSED: &str = "Blank closed while this was running. Check what went through before you try \
+                      again.";
 
 /// Says that a running action should stop. It holds `true` once somebody asked.
 pub type Stop = tokio::sync::watch::Receiver<bool>;
@@ -44,6 +52,35 @@ pub enum ActionAgreed {
     Due,
     /// It was decided before, or it runs already.
     Decided,
+}
+
+/// An action whose time has come. Whoever took it runs it, and nobody else.
+pub struct DueAction {
+    pub id: i64,
+    /// The login it runs as.
+    pub person: String,
+    pub work: DueWork,
+    /// The one-time key that records how it went.
+    key: String,
+}
+
+/// What a due action does.
+pub enum DueWork {
+    /// It changes rows, or how the workspace is built.
+    Changes,
+    /// It runs a function, kept as JSON text (an object).
+    Function(String),
+}
+
+/// How a due action ended that wasn't a change in the database.
+pub enum ActionEnd {
+    Done,
+    Failed {
+        /// The reason as the row keeps it, for Today and the Scheduled page.
+        why: String,
+        /// Whether trying again can help.
+        again: bool,
+    },
 }
 
 /// What a row that runs says to whoever wants to change it.
@@ -204,7 +241,190 @@ impl Database {
             changed(&db, id, back.rows_affected(), "proposal.put_back").await
         })
     }
+
+    /// How many seconds are left until the next action of anybody. `None`: none waits.
+    pub fn next_action(
+        &self,
+    ) -> impl Future<Output = anyhow::Result<Option<f64>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            sqlx::query_scalar(
+                "SELECT extract(epoch FROM run_at - clock_timestamp())::float8 \
+                   FROM blank_core.proposals WHERE status = 'scheduled' AND token IS NULL \
+                  ORDER BY run_at, id LIMIT 1",
+            )
+            .fetch_optional(db.core())
+            .await
+            .context("read when the next action runs")
+        })
+    }
+
+    /// Takes the action whose time came first, of whoever it is.
+    pub fn take_due_action(
+        &self,
+    ) -> impl Future<Output = anyhow::Result<Option<DueAction>>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            let due: Option<(i64, String, String, Option<String>)> = sqlx::query_as(
+                "UPDATE blank_core.proposals \
+                    SET token = gen_random_uuid(), token_actor = person, \
+                        started_at = date_trunc('second', now()) \
+                  WHERE id = (SELECT id FROM blank_core.proposals \
+                               WHERE status = 'scheduled' AND token IS NULL AND run_at <= now() \
+                               ORDER BY run_at, id LIMIT 1 FOR UPDATE SKIP LOCKED) \
+                  RETURNING id, person, token::text, function::text",
+            )
+            .fetch_optional(db.core())
+            .await
+            .context("take the next action")?;
+            Ok(due.map(|(id, person, key, function)| DueAction {
+                id,
+                person,
+                key,
+                work: match function {
+                    Some(function) => DueWork::Function(function),
+                    None => DueWork::Changes,
+                },
+            }))
+        })
+    }
+
+    /// Makes the changes of a due action with the rights of the person the database is open
+    /// as, and keeps how it went.
+    pub fn run_action_changes(
+        &self,
+        due: &DueAction,
+        stop: Stop,
+    ) -> impl Future<Output = anyhow::Result<DecisionOutcome>> + Send + 'static {
+        let db = self.clone();
+        let (id, key) = (due.id, due.key.clone());
+        self.run(async move {
+            let _guard = db.inner.org_writes.lock().await;
+            let kept: Option<(String, String, Option<i64>)> = sqlx::query_as(
+                "SELECT changes::text, stands::text, migration_id FROM blank_core.proposals \
+                  WHERE id = $1 AND token = $2::uuid AND status = 'scheduled'",
+            )
+            .bind(id)
+            .bind(&key)
+            .fetch_optional(db.core())
+            .await
+            .context("read what an action changes")?;
+            let (changes, stands, migration) = kept.context("the action is not running")?;
+            let agreed = Agreed {
+                id,
+                actor: db.person().to_string(),
+                token: key,
+                changes,
+                stands,
+                migration,
+            };
+            carry_out(&db, &agreed, Some(stop)).await
+        })
+    }
+
+    /// Keeps how a due action went that wasn't a change in the database.
+    pub fn action_ended(
+        &self,
+        due: &DueAction,
+        end: ActionEnd,
+    ) -> impl Future<Output = anyhow::Result<DecisionOutcome>> + Send + 'static {
+        let db = self.clone();
+        let (id, key, person) = (due.id, due.key.clone(), due.person.clone());
+        self.run(async move {
+            let (status, why, again, action) = match end {
+                ActionEnd::Done => ("approved", None, false, "proposal.approved"),
+                ActionEnd::Failed { why, again } => ("failed", Some(why), again, "proposal.failed"),
+            };
+            sqlx::query(
+                "UPDATE blank_core.proposals \
+                    SET status = $3, error = $4, again = $5, token = NULL, token_actor = NULL, \
+                        decided_at = date_trunc('second', now()) \
+                  WHERE id = $1 AND token = $2::uuid AND status = 'scheduled'",
+            )
+            .bind(id)
+            .bind(&key)
+            .bind(status)
+            .bind(&why)
+            .bind(again)
+            .execute(db.core())
+            .await
+            .context("keep how an action went")?;
+            note(&db, &person, action, id, why.as_deref()).await?;
+            Ok(match why {
+                None => DecisionOutcome::done(vec![person]),
+                Some(why) => DecisionOutcome::failed(why, vec![person]),
+            })
+        })
+    }
+
+    /// Puts an action back on Today that nobody can run any more, such as one of a person who
+    /// may no longer log in. It waits for a new yes.
+    pub fn let_go_of_action(
+        &self,
+        due: &DueAction,
+    ) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
+        let db = self.clone();
+        let (id, key) = (due.id, due.key.clone());
+        self.run(async move {
+            sqlx::query(AssertSqlSafe(format!(
+                "{WAIT_AGAIN} AND id = $1 AND token = $2::uuid"
+            )))
+            .bind(id)
+            .bind(&key)
+            .execute(db.core())
+            .await
+            .context("put an action back on Today")?;
+            Ok(())
+        })
+    }
+
+    /// Looks after the actions that were running when Blank stopped. Changes in the database
+    /// are made all at once: what is still marked as running didn't go through and runs
+    /// again. How far a function came nobody knows, so a person decides.
+    pub fn recover_actions(&self) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            sqlx::query(
+                "UPDATE blank_core.proposals \
+                    SET token = NULL, token_actor = NULL, started_at = NULL, progress = NULL \
+                  WHERE status = 'scheduled' AND token IS NOT NULL AND function IS NULL",
+            )
+            .execute(db.core())
+            .await
+            .context("let the interrupted actions run again")?;
+            sqlx::query(
+                "UPDATE blank_core.proposals \
+                    SET status = 'failed', error = $1, again = true, token = NULL, \
+                        token_actor = NULL, decided_at = date_trunc('second', now()) \
+                  WHERE status = 'scheduled' AND token IS NOT NULL",
+            )
+            .bind(format!("{}{CLOSED}", blank_core::WHOLE_REASON_PREFIX))
+            .execute(db.core())
+            .await
+            .context("end the interrupted actions")?;
+            Ok(())
+        })
+    }
+
+    /// Puts every action that waits for its time back on Today, so that nothing runs by itself
+    /// in a workspace that was opened from a copy.
+    pub fn actions_wait_again(&self) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
+        let db = self.clone();
+        self.run(async move {
+            sqlx::query(WAIT_AGAIN)
+                .execute(db.core())
+                .await
+                .context("put the actions of a copy back on Today")?;
+            Ok(())
+        })
+    }
 }
+
+/// Puts actions that wait for their time, or run, back on Today.
+const WAIT_AGAIN: &str = "UPDATE blank_core.proposals \
+    SET status = 'waiting', agreed_at = NULL, started_at = NULL, progress = NULL, \
+        token = NULL, token_actor = NULL \
+  WHERE status = 'scheduled'";
 
 /// Writes a line about an action into the audit log.
 async fn note(
