@@ -582,10 +582,11 @@ impl MailBesideView {
                 .gap_y(px(6.0));
             for row in group.rows {
                 grid = grid.child(div().text_body().text_color(colors.soft).child(row.label));
-                let mut value = div().flex().items_baseline().gap(px(7.0));
+                let mut value = div().flex().flex_wrap().items_baseline().gap_x(px(7.0));
                 if !row.now.is_empty() {
                     value = value.child(
                         div()
+                            .min_w_0()
                             .text_body()
                             .text_color(colors.soft)
                             .line_through()
@@ -593,7 +594,8 @@ impl MailBesideView {
                     );
                 }
                 if !row.then.is_empty() {
-                    value = value.child(div().text_body().text_color(colors.ink).child(row.then));
+                    let then = div().min_w_0().text_body().text_color(colors.ink);
+                    value = value.child(then.child(row.then));
                 }
                 grid = grid.child(value);
             }
