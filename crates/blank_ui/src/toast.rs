@@ -1,13 +1,14 @@
 //! Toasts: short lines that tell the person something happened and leave by themselves.
 
+use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
 
 use blank_theme::ActiveTheme;
 use gpui::{
-    Animation, AnimationExt, AnyElement, BoxShadow, ClickEvent, Context, EventEmitter, IntoElement,
-    Render, SharedString, Task, Window, div, point, prelude::*, px,
+    Animation, AnimationExt, AnyElement, BoxShadow, ClickEvent, Context, EventEmitter, FocusHandle,
+    IntoElement, Render, SharedString, Task, Window, div, point, prelude::*, px,
 };
 
 use crate::motion::{self, Appear, CLOSE, OPEN, Side};
@@ -123,7 +124,7 @@ impl Toast {
 struct QueuedToast {
     toast: Toast,
     leaves: Duration,
-    /// The mouse is over it, so it stays.
+    /// The mouse is over it, or its action has the keyboard, so it stays.
     held: bool,
 }
 
@@ -166,14 +167,15 @@ impl ToastQueue {
         self.entries.retain(|entry| entry.toast.id != id);
     }
 
-    /// Keeps the toast with `id` while the mouse is `over` it. Once the mouse moves on it
-    /// leaves, when its time is over.
-    pub fn hold(&mut self, id: u64, over: bool, now: Duration) {
+    /// Keeps the toast with `id` while the mouse or the keyboard is `over` it. Once they move
+    /// on it leaves, when its time is over. Returns whether that changed.
+    pub fn hold(&mut self, id: u64, over: bool, now: Duration) -> bool {
         let mut entries = self.entries.iter_mut();
-        if let Some(entry) = entries.find(|entry| entry.toast.id == id && entry.held != over) {
-            entry.held = over;
-            entry.leaves = entry.leaves.max(now);
-        }
+        let entry = entries.find(|entry| entry.toast.id == id && entry.held != over);
+        let Some(entry) = entry else { return false };
+        entry.held = over;
+        entry.leaves = entry.leaves.max(now);
+        true
     }
 
     /// Lets the toast with `id` leave now.
@@ -238,6 +240,8 @@ pub enum ToastEvent {
 /// The owner of the toast stack. Create it with `cx.new(|cx| ToastHolder::new(cx))`.
 pub struct ToastHolder {
     queue: ToastQueue,
+    /// What has the keyboard for the action of each toast that stands.
+    actions: HashMap<u64, FocusHandle>,
     started: Instant,
     timer: Option<Task<()>>,
     space: motion::GlideSpace,
@@ -248,6 +252,7 @@ impl ToastHolder {
     pub fn new(_cx: &mut Context<Self>) -> Self {
         Self {
             queue: ToastQueue::default(),
+            actions: HashMap::new(),
             started: Instant::now(),
             timer: None,
             space: motion::GlideSpace::new(),
@@ -257,8 +262,31 @@ impl ToastHolder {
     /// Takes a new toast and shows it at the bottom of the stack.
     pub fn push(&mut self, toast: Toast, cx: &mut Context<Self>) {
         let now = self.elapsed();
+        if toast.action.is_some() {
+            self.actions.insert(toast.id, cx.focus_handle());
+        }
         self.queue.push(toast, now);
+        let entries = &self.queue.entries;
+        self.actions
+            .retain(|id, _| entries.iter().any(|entry| entry.toast.id == *id));
         self.look_again(cx);
+    }
+
+    /// Keeps a toast while its action has the keyboard.
+    fn hold_by_keyboard(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let now = self.elapsed();
+        let mut changed = false;
+        for (id, focus) in &self.actions {
+            let plain = |entry: &&QueuedToast| entry.toast.tone != ToastTone::Bad;
+            let mut entries = self.queue.entries.iter().filter(plain);
+            if entries.any(|entry| entry.toast.id == *id) {
+                changed |= self.queue.hold(*id, focus.is_focused(window), now);
+            }
+        }
+        if changed {
+            self.timer = None;
+            self.ensure_timer(cx);
+        }
     }
 
     /// The time since the holder was made.
@@ -339,7 +367,8 @@ impl ToastHolder {
 }
 
 impl Render for ToastHolder {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.hold_by_keyboard(window, cx);
         let colors = cx.theme().colors;
         let now = self.elapsed();
         let reduce_motion = cx.reduce_motion();
@@ -413,6 +442,7 @@ impl Render for ToastHolder {
                     let button = Button::new(("toast-action", id), label)
                         .quiet()
                         .low(24.0)
+                        .when_some(self.actions.get(&id), |this, focus| this.by_keyboard(focus))
                         .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
                             this.dismiss(id, cx);
                         }));
