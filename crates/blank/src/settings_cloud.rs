@@ -2364,7 +2364,7 @@ impl CloudUi {
         if self.people_error && self.remove_confirm.is_none() {
             let colors = cx.theme().colors;
             section = section.child(row_base(cx).child(
-                div().text_body().text_color(colors.bad).child(
+                div().min_w_0().text_body().text_color(colors.bad).child(
                     "Blank could not remove them. Check your internet connection and try again.",
                 ),
             ));
@@ -2455,7 +2455,8 @@ impl CloudUi {
             .child(send)
             .child(cancel);
         if let Some(hint) = hint {
-            buttons = buttons.child(div().text_body().text_color(colors.soft).child(hint));
+            let hint = div().max_w_full().text_body().child(hint);
+            buttons = buttons.child(hint.text_color(colors.soft));
         }
         let mut band = div()
             .flex_none()
