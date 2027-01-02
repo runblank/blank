@@ -56,6 +56,7 @@ pub mod sheet_edit;
 pub mod sheet_emails;
 pub mod sheet_group_add;
 pub mod sheet_whatsapp;
+pub mod side_list;
 pub mod sign_in;
 pub mod store;
 pub mod store_mail;
