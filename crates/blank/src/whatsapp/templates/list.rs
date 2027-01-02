@@ -70,7 +70,7 @@ impl TemplateList {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let find = cx.new(|cx| FindField::new("Search templates", window, cx));
+        let find = cx.new(|cx| FindField::new("Search templates", window, cx).gives_way());
         let filters = cx.new(|cx| FilterRow::new(filters_offered(), cx).wraps());
         let pages = cx.new(|cx| Pages::new(window, cx));
         let list = cx.weak_entity();
@@ -210,7 +210,7 @@ impl Focusable for TemplateList {
 }
 
 impl Render for TemplateList {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
@@ -218,7 +218,7 @@ impl Render for TemplateList {
             .min_w_0()
             .min_h(px(0.0))
             .children(self.notice(cx))
-            .child(self.bar(cx))
+            .child(self.bar(window, cx))
             .children(self.picking_box(cx))
             .child(self.table.clone())
             .child(self.pages.clone())

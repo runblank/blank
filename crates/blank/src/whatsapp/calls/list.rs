@@ -13,7 +13,7 @@ use crate::whatsapp::{
     call::button,
     parts::{
         Filter, FilterEvent, FilterRow, FindEvent, FindField, Pages, PagesEvent, Table, TableEvent,
-        TableOrder, amount::count, list_bar, list_count,
+        TableOrder, amount::count, filter_bar, list_count,
     },
 };
 
@@ -23,6 +23,9 @@ const MISSED: &str = "Missed";
 
 /// How wide the search field is.
 const FIND_WIDTH: f32 = 252.0;
+
+/// The room the line over the list needs without how many there are.
+const LINE: f32 = 700.0;
 
 /// The list with its search field, tabs, filters and pages.
 pub(super) struct CallList {
@@ -70,7 +73,7 @@ impl CallList {
     pub(super) fn new(frame: Frame, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let find = cx.new(|cx| {
             let find = FindField::new("Search name or number", window, cx);
-            find.width(FIND_WIDTH)
+            find.width(FIND_WIDTH).gives_way()
         });
         let tabs = cx.new(|cx| {
             let choices = [ALL, MISSED].map(|name| PickChoice::new(name, name));
@@ -228,18 +231,20 @@ impl CallList {
     }
 
     /// The line over the list: the search field, the tabs, the filters and how many there are.
-    fn bar(&self, cx: &Context<Self>) -> Div {
+    fn bar(&self, window: &Window, cx: &Context<Self>) -> Div {
         // The line with the pages says it too.
         let shown = self.pages.read(cx).is_shown();
         let words = self.total.filter(|_| !shown).map(|total| match total {
             1 => "1 call".to_string(),
             total => format!("{} calls", count(total)),
         });
-        list_bar()
-            .child(self.find.clone())
-            .child(self.tabs.clone())
-            .child(self.filters.clone())
-            .children(words.map(|words| list_count(words, cx)))
+        let first = vec![
+            self.find.clone().into_any_element(),
+            self.tabs.clone().into_any_element(),
+        ];
+        let words = words.map(|words| list_count(words, cx));
+        let room = self.table.read(cx).width(window);
+        filter_bar(first, &self.filters, words, room, LINE)
     }
 }
 
@@ -250,14 +255,14 @@ impl Focusable for CallList {
 }
 
 impl Render for CallList {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
             .size_full()
             .min_w_0()
             .min_h(px(0.0))
-            .child(self.bar(cx))
+            .child(self.bar(window, cx))
             .child(self.table.clone())
             .child(self.pages.clone())
     }

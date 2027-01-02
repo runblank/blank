@@ -3,10 +3,13 @@
 
 use blank_protocol::whatsapp::CampaignTab;
 use blank_ui::{PickChoice, Segmented};
-use gpui::{App, Context, Div, Entity, SharedString, prelude::*, px};
+use gpui::{App, Context, Div, Entity, SharedString, Window, prelude::*, px};
 
 use super::list::CampaignList;
-use crate::whatsapp::parts::{Filter, SpanChoice, amount::count, list_bar, list_count};
+use crate::whatsapp::parts::{Filter, SpanChoice, amount::count, filter_bar, list_count};
+
+/// The room the line needs without how many there are.
+const LINE: f32 = 770.0;
 
 const TABS: [(CampaignTab, &str); 4] = [
     (CampaignTab::All, "All"),
@@ -84,7 +87,7 @@ impl CampaignList {
         });
     }
 
-    pub(super) fn bar(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn bar(&self, window: &Window, cx: &Context<Self>) -> Div {
         // The line with the pages says it too, and a side panel leaves no room for it.
         let hidden = self.pages.read(cx).is_shown() || self.beside.is_some();
         let known = self.known.filter(|_| !hidden);
@@ -95,12 +98,14 @@ impl CampaignList {
                 false => format!("{} of {}", count(known.total), count(known.all)).into(),
             }
         });
-        list_bar()
+        let first = vec![
+            self.find.clone().into_any_element(),
+            self.tabs.clone().into_any_element(),
+        ];
+        let words = words.map(|words| list_count(words, cx));
+        let room = self.table.read(cx).width(window);
+        filter_bar(first, &self.filters, words, room, LINE)
             // Beside a panel the filters stay in one line for as long as they can.
             .when(self.beside.is_some(), |bar| bar.pr(px(10.0)))
-            .child(self.find.clone())
-            .child(self.tabs.clone())
-            .child(self.filters.clone())
-            .children(words.map(|words| list_count(words, cx)))
     }
 }

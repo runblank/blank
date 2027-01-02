@@ -14,6 +14,9 @@ use crate::actions::Dismiss;
 /// How long after the last letter the list is read again.
 const PAUSE: Duration = Duration::from_millis(250);
 
+/// How narrow a field gets that gives way to what stands beside it.
+const LEAST: f32 = 160.0;
+
 /// The box of a search field: a magnifying glass and what is typed.
 pub fn find_box(input: &Entity<TextInput>, cx: &App) -> Div {
     field_box(cx)
@@ -52,6 +55,7 @@ pub struct FindField {
     input: Entity<TextInput>,
     told: String,
     width: Option<f32>,
+    gives_way: bool,
     cross: bool,
     pause: Option<Task<()>>,
     _typed: Subscription,
@@ -76,6 +80,7 @@ impl FindField {
             input,
             told: String::new(),
             width: None,
+            gives_way: false,
             cross: true,
             pause: None,
             _typed: typed,
@@ -85,6 +90,12 @@ impl FindField {
     /// Gives the field a width of its own, such as 252 over a table.
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
+        self
+    }
+
+    /// Lets the field get narrower than its width when what stands beside it needs the room.
+    pub fn gives_way(mut self) -> Self {
+        self.gives_way = true;
         self
     }
 
@@ -180,7 +191,12 @@ impl Render for FindField {
         let cross = self.cross && !self.input.read(cx).is_empty();
         find_box(&self.input, cx)
             .id("find-field")
-            .when_some(self.width, |this, width| this.flex_none().w(px(width)))
+            .when_some(self.width, |this, width| match self.gives_way {
+                true => (this.flex_grow(1.0).flex_shrink_0())
+                    .flex_basis(px(width.min(LEAST)))
+                    .max_w(px(width)),
+                false => this.flex_none().w(px(width)),
+            })
             .when(self.width.is_none(), |this| this.w_full())
             .when(held, |this| {
                 this.border_color(colors.focus).shadow(vec![

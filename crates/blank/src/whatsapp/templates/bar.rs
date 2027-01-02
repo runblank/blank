@@ -1,10 +1,13 @@
 //! The line over the list of templates: the search field, the filters and how many there are.
 
 use blank_protocol::whatsapp::TemplateState;
-use gpui::{Context, Div, SharedString, prelude::*};
+use gpui::{Context, Div, SharedString, Window, prelude::*};
 
 use super::{list::TemplateList, rows::state_name};
-use crate::whatsapp::parts::{Filter, FilterValue, amount::count, list_bar, list_count};
+use crate::whatsapp::parts::{Filter, FilterValue, amount::count, filter_bar, list_count};
+
+/// The room the line needs without how many there are.
+const LINE: f32 = 695.0;
 
 /// The order in which Meta's categories and the ways a template can stand are offered.
 const CATEGORIES: [&str; 3] = ["Marketing", "Utility", "Authentication"];
@@ -52,7 +55,7 @@ pub(super) fn put_in_order(key: &str, values: &mut [FilterValue]) {
 }
 
 impl TemplateList {
-    pub(super) fn bar(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn bar(&self, window: &Window, cx: &Context<Self>) -> Div {
         // The line with the pages says it too.
         let shown = self.pages.read(cx).is_shown();
         let known = self.known.filter(|_| !shown);
@@ -61,9 +64,9 @@ impl TemplateList {
             true => format!("{} templates", count(known.all)),
             false => format!("{} of {}", count(known.total), count(known.all)),
         });
-        list_bar()
-            .child(self.find.clone())
-            .child(self.filters.clone())
-            .children(words.map(|words| list_count(words, cx)))
+        let find = vec![self.find.clone().into_any_element()];
+        let words = words.map(|words| list_count(words, cx));
+        let room = self.table.read(cx).width(window);
+        filter_bar(find, &self.filters, words, room, LINE)
     }
 }

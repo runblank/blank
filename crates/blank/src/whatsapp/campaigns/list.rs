@@ -78,7 +78,7 @@ impl CampaignList {
         cx: &mut Context<Self>,
     ) -> Self {
         let tab = CampaignTab::All;
-        let find = cx.new(|cx| FindField::new("Search campaigns", window, cx));
+        let find = cx.new(|cx| FindField::new("Search campaigns", window, cx).gives_way());
         let tabs = tabs(tab, cx);
         let filters = cx.new(|cx| FilterRow::new(filters_offered(tab), cx).wraps());
         let pages = cx.new(|cx| Pages::new(window, cx));
@@ -265,14 +265,14 @@ impl Focusable for CampaignList {
 }
 
 impl Render for CampaignList {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
             .size_full()
             .min_w_0()
             .min_h(px(0.0))
-            .child(self.bar(cx))
+            .child(self.bar(window, cx))
             .child(self.table.clone())
             .child(self.pages.clone())
     }

@@ -168,6 +168,11 @@ impl Table {
         }
     }
 
+    /// How much room the table has from side to side.
+    pub fn width(&self, window: &Window) -> f32 {
+        self.room.width(window)
+    }
+
     /// Puts the rows in another order without telling the owner, such as for another tab.
     pub fn set_order(&mut self, order: TableOrder, cx: &mut Context<Self>) {
         self.order = Some(order);

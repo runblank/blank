@@ -3,7 +3,12 @@
 
 use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
-use gpui::{App, Div, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, App, Div, Entity, SharedString, div, prelude::*, px};
+
+use super::filter_row::FilterRow;
+
+/// The room that how many there are takes on the line.
+const COUNT: f32 = 96.0;
 
 /// The line over a list under the tabs. Add the search field, the choices and the filters as
 /// children, and [`list_count`] last.
@@ -17,6 +22,25 @@ pub fn list_bar() -> Div {
         .pb(px(10.0))
         .pl(px(26.0))
         .pr(px(20.0))
+}
+
+/// The same with filters in it: what comes `first` on the line, the filters, and `count` at the
+/// right. `needs` is the room all of it takes without the count while the search field is at
+/// its narrowest. In a smaller `room` the filters get a line of their own.
+pub fn filter_bar(
+    first: Vec<AnyElement>,
+    filters: &Entity<FilterRow>,
+    count: Option<Div>,
+    room: f32,
+    needs: f32,
+) -> Div {
+    let needs = needs + count.as_ref().map_or(0.0, |_| COUNT);
+    let filters = div().flex().min_w_0().child(filters.clone());
+    let bar = list_bar().children(first);
+    match room < needs {
+        true => bar.flex_wrap().children(count).child(filters.w_full()),
+        false => bar.child(filters).children(count),
+    }
 }
 
 /// How many the list has, such as `46 campaigns`. Leave it away while the line with the pages
