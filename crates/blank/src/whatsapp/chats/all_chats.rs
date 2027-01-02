@@ -8,8 +8,8 @@ use blank_protocol::{
     whatsapp::{ListOf, Part, Standing, WhatsAppNews},
 };
 use gpui::{
-    AnyElement, App, Context, Entity, IntoElement, Pixels, Render, SharedString, Subscription,
-    Task, Window, div, prelude::*, px,
+    AnyElement, App, Context, Entity, IntoElement, Render, SharedString, Subscription, Task,
+    Window, div, prelude::*,
 };
 
 use super::{
@@ -19,10 +19,13 @@ use super::{
     open_chat::{OpenChat, OpenChatEvent, Who},
     shown,
 };
-use crate::whatsapp::{Frame, Place, PlaceView};
+use crate::{
+    room::Room,
+    whatsapp::{Frame, Place, PlaceView},
+};
 
-/// How wide the window has to be for what stands beside the open chat.
-const ROOM_BESIDE: Pixels = px(1000.0);
+/// How wide the view has to be for what stands beside the open chat.
+const ROOM_BESIDE: f32 = 1000.0;
 
 /// All chats and the open one.
 pub struct ChatsView {
@@ -39,6 +42,8 @@ pub struct ChatsView {
     looking: Option<Task<()>>,
     /// Whether a side panel stands at the right.
     has_side: bool,
+    /// The room the view has beside the sidebar.
+    room: Room,
 }
 
 /// The two halves of the view. They need a window, so they are made when it is first drawn.
@@ -60,6 +65,7 @@ impl ChatsView {
             has_groups: false,
             looking: None,
             has_side: false,
+            room: Room::new(),
         }
     }
 
@@ -348,13 +354,15 @@ impl Render for ChatsView {
             list.update(cx, |list, cx| list.read_again(cx));
         }
         let parts = self.parts.as_ref();
-        let has_room = !self.has_side && window.viewport_size().width >= ROOM_BESIDE;
+        let has_room = !self.has_side && self.room.width(window) >= ROOM_BESIDE;
         let beside = parts.map(|parts| parts.beside.clone());
         let beside = beside.filter(|beside| has_room && !beside.read(cx).is_empty());
         div()
+            .relative()
             .flex()
             .size_full()
             .min_h_0()
+            .child(self.room.probe(cx.entity().downgrade()))
             .children(parts.map(|parts| parts.list.clone()))
             .children(parts.map(|parts| parts.open.clone()))
             .children(beside)
