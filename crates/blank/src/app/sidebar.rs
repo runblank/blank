@@ -1,9 +1,10 @@
 //! The sidebar of a window: what stands in it, and what a press there does.
 
 use blank_core::{Place, sidebar_groups};
+use blank_protocol::MoveInSidebar;
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    Sidebar, SidebarContent, SidebarEvent, SidebarGroup, SidebarNote, SidebarRow, icons,
+    Sidebar, SidebarContent, SidebarEvent, SidebarGroup, SidebarNote, SidebarRow, ToastTone, icons,
     motion::{Fade, OPEN, QUICK, Side},
     sizes::{SIDEBAR_IN_PANE_WIDTH, SIDEBAR_WIDTH, TOP_BAR_HEIGHT},
 };
@@ -164,7 +165,11 @@ impl BlankWindow {
                     self.keep_sidebar(cx);
                 }
             }
-            SidebarEvent::Moved { .. } => {}
+            SidebarEvent::Moved {
+                what,
+                group,
+                before,
+            } => self.move_row(what, group.as_ref(), before.as_ref(), cx),
             SidebarEvent::Folded(folded) => {
                 self.sidebar.kept.folded = folded.clone();
                 self.keep_sidebar(cx);
@@ -287,6 +292,36 @@ impl BlankWindow {
             .collect()
     }
 
+    /// Moves a list or page that was dragged to another place in the sidebar.
+    fn move_row(
+        &mut self,
+        what: &SharedString,
+        group: Option<&SharedString>,
+        before: Option<&SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(store), Some(what)) = (self.store.clone(), place_of(what)) else {
+            return;
+        };
+        let asked = MoveInSidebar {
+            what,
+            group: group.map(SharedString::to_string),
+            before: before.and_then(|before| place_of(before)),
+        };
+        let Some(answer) = store.update(cx, |store, cx| store.move_in_sidebar(asked, cx)) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            if let Some(words) = answer.await {
+                this.update(cx, |this, cx| {
+                    this.show_toast(words, ToastTone::Bad, None, cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
     /// The row of a list or page, or nothing for a place that is not in the workspace.
     fn sidebar_row(&self, place: &Place) -> Option<SidebarRow> {
         let key = row_key(place);
@@ -362,6 +397,7 @@ impl BlankWindow {
         SidebarContent {
             places,
             groups: groups.collect(),
+            movable: !self.preview && store.is_some_and(|store| store.may_arrange()),
             note: self.notice(cx).map(|notice| notice.note()),
             last: (!self.preview).then_some(settings),
             open: Some(self.lit_row(cx)),
