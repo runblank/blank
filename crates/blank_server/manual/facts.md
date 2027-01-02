@@ -45,6 +45,8 @@ It returns one JSON object for each row it wants on Today:
   applied only when a person approves.
 - `"held"`: true makes a row that is shown but cannot be approved. Use it to say why
   nothing was prepared: the invoice is already paid, nobody has that name.
+- `"at"`: a moment as text, such as `"2027-01-15 09:00"`, when the row should run at a
+  later time once it is approved (the guide on `scheduling`).
 
 Returning nothing prepares nothing.
 

@@ -229,7 +229,13 @@ impl Database {
                     return Ok(HandleResult::NoHandler);
                 }
                 match sqlx::query_scalar::<_, String>(
-                    "SELECT coalesce(jsonb_agg(h), '[]'::jsonb)::text FROM blank.handle($1, $2::jsonb) AS h",
+                    "SELECT coalesce(jsonb_agg(CASE \
+                                WHEN jsonb_typeof(h) <> 'object' THEN h \
+                                WHEN h->>'at' IS NULL OR jsonb_typeof(h->'changes') <> 'array' \
+                                    THEN h - 'stands' \
+                                ELSE h || jsonb_build_object('stands', blank.rows_stand(h->'changes')) \
+                            END), '[]'::jsonb)::text \
+                       FROM blank.handle($1, $2::jsonb) AS h",
                 )
                 .bind(&kind)
                 .bind(&data)
