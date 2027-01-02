@@ -34,7 +34,7 @@ pub fn parse_time(text: &str) -> Option<i64> {
 }
 
 /// The zone named `name`, or this computer's own zone when it is not a known name.
-fn zone(name: Option<&str>) -> TimeZone {
+pub(crate) fn zone(name: Option<&str>) -> TimeZone {
     name.and_then(|name| TimeZone::get(name).ok())
         .unwrap_or_else(TimeZone::system)
 }
