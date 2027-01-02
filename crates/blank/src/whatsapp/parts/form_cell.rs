@@ -14,13 +14,18 @@ use gpui::{
 /// The room at both sides of a form.
 pub const FORM_SIDE: f32 = 26.0;
 
+/// The width a form keeps for as long as the phone beside it can give way.
+const FORM_WIDTH: f32 = 440.0;
+
 /// The box that holds the sections of a form and scrolls them.
 pub fn form_page() -> Stateful<Div> {
     div()
         .id("form")
         .flex()
         .flex_col()
-        .flex_1()
+        .flex_grow(1.0)
+        .flex_shrink(1.0)
+        .flex_basis(px(FORM_WIDTH))
         .min_w_0()
         .min_h_0()
         .overflow_y_scroll()

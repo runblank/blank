@@ -25,7 +25,7 @@ use super::{
     beside::{business_name, country_code},
     button_row::LONGEST_PHONE,
     draft::{key_of, named, own_name},
-    notices, phone_band,
+    notices,
     submit::{Submitted, save_and_submit},
     to_fix::to_fix,
     words::{of_button, read, write},
@@ -34,7 +34,8 @@ use crate::whatsapp::{
     Frame, Place, PlaceView, TemplateKey,
     frame::first_why,
     parts::{
-        FormCell, FormFieldEvent, FormText, Mistakes, form_page, form_section, template_phone,
+        FormCell, FormFieldEvent, FormText, Mistakes, form_page, form_section, phone_side,
+        template_phone,
     },
 };
 
@@ -365,7 +366,7 @@ impl UseReady {
             .template
             .as_ref()
             .map(|template| template_phone("use-ready-phone", business, template, None, cx));
-        phone_band(div().size_full().children(phone), cx)
+        phone_side(div().size_full().children(phone), cx)
     }
 }
 

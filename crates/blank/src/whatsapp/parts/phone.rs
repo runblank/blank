@@ -18,6 +18,12 @@ use crate::store::Store;
 /// How wide the choice under a phone is.
 const CHOICE_WIDTH: f32 = 268.0;
 
+/// How narrow the column with the phone gets beside a form that needs the room.
+const LEAST: f32 = 220.0;
+
+/// How much more the column gives way than the form.
+const GIVES: f32 = 1000.0;
+
 /// From when to when a booking is that only shows how one looks, in hours of the day.
 const BEGINS: i64 = 10;
 const ENDS: i64 = 11;
@@ -45,8 +51,9 @@ pub fn phone(id: impl Into<ElementId>, business: impl Into<SharedString>) -> Pho
     })
 }
 
-/// The column beside a form in which `phone` shows what is filled in.
-pub fn phone_side(phone: Phone, cx: &App) -> Div {
+/// The column beside a form in which `phone` shows what is filled in. In a narrow room it gives
+/// way to the form, and the phone gets smaller.
+pub fn phone_side(phone: impl IntoElement, cx: &App) -> Div {
     side(cx).py(px(14.0)).child(phone)
 }
 
@@ -63,6 +70,7 @@ pub fn phone_side_over(phone: Phone, choice: impl IntoElement, cx: &App) -> Div 
             div()
                 .flex_none()
                 .w(px(CHOICE_WIDTH))
+                .max_w_full()
                 .mx_auto()
                 .child(choice),
         )
@@ -71,8 +79,11 @@ pub fn phone_side_over(phone: Phone, choice: impl IntoElement, cx: &App) -> Div 
 fn side(cx: &App) -> Div {
     let colors = cx.theme().colors;
     div()
-        .flex_none()
-        .w(px(SIDE_PANEL_WIDTH))
+        .flex_grow_0()
+        .flex_shrink(GIVES)
+        .flex_basis(px(SIDE_PANEL_WIDTH))
+        .min_w(px(LEAST))
+        .px(px(14.0))
         .h_full()
         .border_l_1()
         .border_color(colors.line)

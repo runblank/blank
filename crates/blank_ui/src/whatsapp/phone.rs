@@ -16,12 +16,9 @@ use super::{
     page::{Page, page},
     touched::Touched,
     writing::{commands, questions, writing_box},
-    zoom::{PHONE_HEIGHT, Zoom},
+    zoom::{PHONE_HEIGHT, PHONE_WIDTH, Zoom},
 };
 use crate::icons;
-
-/// The width of the phone at its full size.
-const PHONE_WIDTH: f32 = 268.0;
 
 /// The thickness of the phone around its screen.
 const EDGE: f32 = 7.0;
@@ -33,7 +30,7 @@ const CHAT_HEIGHT: f32 = 414.0;
 const WALLPAPER: &[u8] = include_bytes!("../../assets/whatsapp/wallpaper.svg");
 
 /// A customer's phone with the chat of a business open in it. It fills the room it is given:
-/// it stands in the middle at the top, at its full size or as much smaller as the height
+/// it stands in the middle at the top, at its full size or as much smaller as the room
 /// asks for.
 #[derive(IntoElement)]
 pub struct Phone {
@@ -366,7 +363,7 @@ impl RenderOnce for Phone {
         });
         container_query(move |room, window, cx| {
             let brush = Brush {
-                zoom: Zoom::to_fit(room.height),
+                zoom: Zoom::to_fit(room),
                 business: self.name.clone(),
                 words: self.words,
                 pictures: self.pictures.clone(),

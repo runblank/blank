@@ -35,7 +35,6 @@ use std::{
 };
 
 use blank_protocol::whatsapp::{Part, WhatsAppNews};
-use blank_theme::ActiveTheme;
 use blank_ui::{Button, Segmented};
 use blank_whatsapp::{
     Category, Fix, Header, Refusal, Template,
@@ -57,12 +56,9 @@ use crate::whatsapp::{
     chats::files::Files,
     flows::behind_button::FlowBehindButton,
     frame::first_why,
-    parts::{Menu, Mistakes, Notice, ValueFields, form_page, template_phone},
+    parts::{Menu, Mistakes, Notice, ValueFields, form_page, phone_side, template_phone},
     write::upload::Uploads,
 };
-
-/// The width of the band with the phone.
-const PHONE_BAND: f32 = 334.0;
 
 /// What stands for the code in the sample of a login code.
 const SAMPLE_CODE: &str = "123456";
@@ -243,23 +239,8 @@ impl TemplateForm {
         let business = self.beside.business.clone();
         let pictures = Some(&self.pictures());
         let phone = template_phone("template-phone", business, &template, pictures, cx);
-        phone_band(self.flow.read(cx).play_on(phone.card(self.card), cx), cx)
+        phone_side(self.flow.read(cx).play_on(phone.card(self.card), cx), cx)
     }
-}
-
-/// The band at the right of a form, with the phone in it.
-fn phone_band(phone: impl IntoElement, cx: &App) -> Div {
-    let colors = cx.theme().colors;
-    div()
-        .flex_none()
-        .w(px(PHONE_BAND))
-        .h_full()
-        .py(px(14.0))
-        .overflow_hidden()
-        .border_l_1()
-        .border_color(colors.line)
-        .bg(colors.band)
-        .child(phone)
 }
 
 /// What stood in the way and belongs to no field, over the fields.
