@@ -60,7 +60,7 @@ pub enum BoardEvent {
 }
 
 /// How wide one column is when the board has room for every column at its smallest.
-const MIN_COLUMN_WIDTH: f32 = 240.0;
+const MIN_COLUMN_WIDTH: f32 = 236.0;
 /// How wide one column is at its widest.
 const MAX_COLUMN_WIDTH: f32 = 320.0;
 /// The gap between cards in a column.

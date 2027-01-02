@@ -75,7 +75,7 @@ You decide how big a block is. Put its keys in the block's own object.
   list. Without it each keeps its usual height.
   A sideways bar chart needs about 28 pixels for each label.
 - A board block can say `"column_width"` to set how wide each of its columns is in
-  pixels. Without it the columns share the board's width, between 240 and 320 pixels
+  pixels. Without it the columns share the board's width, between 236 and 320 pixels
   each.
 - A calendar block can say `"weeks"` from 4 to 6 so its grid has at least that many
   week rows. A month that needs fewer keeps the empty rows, so the block stays the
