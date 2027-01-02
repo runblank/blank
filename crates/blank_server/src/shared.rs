@@ -298,6 +298,8 @@ pub(crate) struct Shared {
     pub(crate) mail_readings: crate::mail_readings::Worker,
     /// What WhatsApp keeps while the server runs.
     pub(crate) whatsapp: crate::whatsapp::WhatsApp,
+    /// What runs the actions with a time.
+    pub(crate) scheduled: crate::scheduled::Scheduler,
     /// Where a session with an AI reaches Blank's tools, once the server listens.
     tools_url: Mutex<Option<String>>,
     /// Whether this server opens a throwaway setup preview workspace.
@@ -370,6 +372,7 @@ impl Shared {
             mail: crate::mail::Runners::new(),
             mail_readings: crate::mail_readings::Worker::new(),
             whatsapp: crate::whatsapp::WhatsApp::new(),
+            scheduled: Default::default(),
             tools_url: Mutex::new(None),
             preview: AtomicBool::new(false),
         }
@@ -417,6 +420,7 @@ impl Shared {
     /// Lets the business work again after a pack was given up.
     pub(crate) fn stop_moving(self: &Arc<Self>) {
         self.moving.store(false, Ordering::SeqCst);
+        self.scheduled.wake();
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             let shared = self.clone();
             handle.spawn(async move {

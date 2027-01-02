@@ -17,6 +17,9 @@ use tokio::io::AsyncReadExt;
 use super::key;
 use crate::shared::{Shared, unix_secs};
 
+/// What a person reads when Meta gave no answer.
+pub(super) const NOT_REACHED: &str = "Blank can't reach Meta.";
+
 /// Meta's address, with the version of it that Blank speaks.
 const ADDRESS: &str = "https://graph.facebook.com/v25.0";
 
@@ -172,7 +175,7 @@ impl MetaError {
     pub(super) fn refusal(&self) -> Refusal {
         Refusal::new(match self {
             MetaError::No(no) => no.why(),
-            _ => "Blank can't reach Meta.".to_string(),
+            _ => NOT_REACHED.to_string(),
         })
     }
 }

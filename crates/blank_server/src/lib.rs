@@ -178,6 +178,7 @@ fn run() -> anyhow::Result<()> {
         }
         runtime.spawn(crate::mail::start_on_open(shared.clone()));
         runtime.spawn(crate::mail_readings::start_on_open(shared.clone()));
+        runtime.spawn(crate::scheduled::work(shared.clone()));
         runtime.spawn(crate::whatsapp::library::came_in::start_on_open(
             shared.clone(),
         ));
@@ -323,6 +324,7 @@ pub fn run_machine(settings_path: &Path) -> anyhow::Result<()> {
     ));
     runtime.spawn(crate::mail::start_on_open(shared.clone()));
     runtime.spawn(crate::mail_readings::start_on_open(shared.clone()));
+    runtime.spawn(crate::scheduled::work(shared.clone()));
     runtime.spawn(crate::whatsapp::library::came_in::start_on_open(
         shared.clone(),
     ));
@@ -477,7 +479,8 @@ fn open_preview_workspace(
 }
 
 /// Starts the workspace's database and reads the work asked of the AI. What an earlier run
-/// left waiting or running is ended first, and is never run again. Blocks, and is not for
+/// left waiting or running is ended first, and is never run again. Actions with a time that
+/// were running are looked after as well. Blocks, and is not for
 /// the runtime's threads.
 fn open_workspace(config: DbConfig) -> anyhow::Result<(Database, Vec<Turn>)> {
     let db = Database::start(config)?;
@@ -487,6 +490,7 @@ fn open_workspace(config: DbConfig) -> anyhow::Result<(Database, Vec<Turn>)> {
             if ended > 0 {
                 tracing::info!(ended, "ended the turns an earlier run left unfinished");
             }
+            db.recover_actions().await?;
             db.turns(KEPT_TURNS).await
         })
         .context("read the work asked of the AI")?;

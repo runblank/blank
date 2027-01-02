@@ -103,6 +103,7 @@ pub(crate) async fn pack_up(shared: &Arc<Shared>, db: &Database) -> Result<Packe
     let _packing = shared.packing_lock().await;
     shared.start_moving().await;
     wait_for_ai(shared, db).await?;
+    shared.scheduled.rests().await;
 
     let target = state_dir.join(MOVING_FILE);
     let copy_db = db.clone();

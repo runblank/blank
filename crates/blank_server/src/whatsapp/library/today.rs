@@ -5,7 +5,8 @@
 use std::sync::Arc;
 
 use blank_db::{
-    Database, DecisionOutcome, WHATSAPP_ABOUT, WhatsAppDecision, WhatsAppRefused, WhatsAppWaiting,
+    ActionEnd, Database, DecisionOutcome, WHATSAPP_ABOUT, WhatsAppDecision, WhatsAppRefused,
+    WhatsAppWaiting,
 };
 use blank_whatsapp::{
     ChangeCampaign, Function, Listed, Money, Reach, Refusal, SendGroupLink, function,
@@ -17,7 +18,10 @@ use super::words;
 use crate::{
     person::Person,
     shared::{Caller, Shared},
-    whatsapp::functions::{self, By, Outcome, RUNS, Step, Work, broke},
+    whatsapp::{
+        functions::{self, By, Outcome, RUNS, Step, Work, broke},
+        meta::NOT_REACHED,
+    },
 };
 
 /// A function that waits on Today, as its row keeps it.
@@ -230,6 +234,24 @@ pub(crate) async fn decide(
     let refused = run_waiting(shared, person, db, id, &waiting, decision).await;
     let refused = refused.err();
     Ok(Some(db.whatsapp_decided(id, decision, refused).await?))
+}
+
+/// Runs the function of a row whose time has come, and says how it ended.
+pub(crate) async fn run_due(
+    shared: &Arc<Shared>,
+    person: &Arc<Person>,
+    db: &Database,
+    id: i64,
+    waiting: &str,
+) -> ActionEnd {
+    let decision = WhatsAppDecision::Approve;
+    match run_waiting(shared, person, db, id, waiting, decision).await {
+        Ok(()) => ActionEnd::Done,
+        Err(refused) => ActionEnd::Failed {
+            again: matches!(&refused, WhatsAppRefused::Because(why) if why == NOT_REACHED),
+            why: refused.kept(),
+        },
+    }
 }
 
 /// Does what was decided about a row that was taken.
