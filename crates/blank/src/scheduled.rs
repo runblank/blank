@@ -39,6 +39,8 @@ const NEAR: f32 = 300.0;
 const MANY: usize = 500;
 /// How near the end of the rows the next page is read.
 const AHEAD: f32 = 1000.0;
+/// When the button shows that a decision is still under way.
+const SLOW_AFTER: Duration = Duration::from_millis(300);
 /// What is said when a decision didn't reach the workspace.
 const NOT_DONE: &str = "Blank could not do this. Nothing was changed.";
 
@@ -85,8 +87,9 @@ pub struct ScheduledView {
     opened: Option<i64>,
     action: Option<ScheduledAction>,
     opening: Option<Task<()>>,
-    /// The action a decision is under way for.
+    /// The action a decision is under way for, and whether that takes longer than a moment.
     deciding: Option<i64>,
+    slow: bool,
     changing: Option<Changing>,
     /// Where the calendar was closed by a press, so that the same press doesn't open it.
     closed_at: Option<Point<Pixels>>,
@@ -138,6 +141,7 @@ impl ScheduledView {
             action: None,
             opening: None,
             deciding: None,
+            slow: false,
             changing: None,
             closed_at: None,
             shown: None,
@@ -540,9 +544,19 @@ impl ScheduledView {
         };
         self.deciding = Some(id);
         cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SLOW_AFTER).await;
+            this.update(cx, |this, cx| {
+                this.slow = this.deciding == Some(id);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
             let result = asked.await;
             this.update(cx, |this, cx| {
                 this.deciding = None;
+                this.slow = false;
                 let refusal = match result {
                     Ok(decided) if decided.done => {
                         if let Some((words, back)) = said {
@@ -815,6 +829,7 @@ impl ScheduledView {
         let button = |id: &'static str, label: &'static str| {
             Button::new((id, row.id.unsigned_abs()), label)
                 .plain()
+                .working(self.slow && self.deciding == Some(row.id))
                 .by_keyboard(&self.button_focus)
         };
         let step = |id, label, step: ActionStep| {
