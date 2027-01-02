@@ -9,8 +9,8 @@ use blank_core::{TurnNewest, TurnPreview, TurnTab};
 use blank_theme::{ActiveTheme, ThemeColors};
 use blank_ui::motion::{Appear, Lit, OPEN, Press, QUICK, Side};
 use blank_ui::{
-    Button, Logo, LongTextInput, LongTextInputEvent, Mark, MarkKind, ProgressLine, TextStyles,
-    WorkingRing, WorkingRingSize, icons,
+    Button, Logo, LongTextInput, LongTextInputEvent, Mark, MarkKind, ProgressLine, RunningRing,
+    TextStyles, WorkingRing, WorkingRingSize, icons,
     sizes::{CORNER_CONTAINER, CORNER_CONTROL, CORNER_MARK},
 };
 use gpui::{
@@ -1096,17 +1096,9 @@ fn rail_body(text: &str, top: f32, colors: ThemeColors) -> Div {
 /// One row of the rail: a 12 px mark, a 10 px gap, and the words on one line cut with an
 /// ellipsis, 26 px high.
 fn rail_row(row: &FirstRunRow, colors: ThemeColors) -> Div {
-    let (mark, words_colour, words_weight) = match row.state {
-        FirstRunRowState::Done => (
-            Mark::new(MarkKind::Check).into_any_element(),
-            colors.ink,
-            FontWeight::NORMAL,
-        ),
-        FirstRunRowState::Working => (
-            WorkingRing::new(WorkingRingSize::Small).into_any_element(),
-            colors.ink,
-            FontWeight::MEDIUM,
-        ),
+    let (mark, words_colour) = match row.state {
+        FirstRunRowState::Done => (Mark::new(MarkKind::Check).into_any_element(), colors.ink),
+        FirstRunRowState::Working => (RunningRing::new(12.0).into_any_element(), colors.ink),
         FirstRunRowState::Later => (
             svg()
                 .data(icons::CIRCLE_DASHED)
@@ -1115,7 +1107,6 @@ fn rail_row(row: &FirstRunRow, colors: ThemeColors) -> Div {
                 .text_color(colors.edge)
                 .into_any_element(),
             colors.soft,
-            FontWeight::NORMAL,
         ),
     };
 
@@ -1140,7 +1131,6 @@ fn rail_row(row: &FirstRunRow, colors: ThemeColors) -> Div {
                 .min_w_0()
                 .truncate()
                 .text_body()
-                .font_weight(words_weight)
                 .text_color(words_colour)
                 .child(row.words.clone()),
         )

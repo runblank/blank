@@ -705,7 +705,7 @@ impl ScheduledView {
     ) -> AnyElement {
         let id = row.id;
         let mark = match row.state {
-            ScheduledState::Running => Some(RunningRing.into_any_element()),
+            ScheduledState::Running => Some(RunningRing::new(13.0).into_any_element()),
             ScheduledState::Failed => {
                 Some(Mark::new(MarkKind::Fail).size(ROW_MARK).into_any_element())
             }

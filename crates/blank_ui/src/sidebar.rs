@@ -19,7 +19,7 @@ use crate::sizes::{
     CORNER_CONTAINER, CORNER_CONTROL, CORNER_MARK, SIDEBAR_IN_PANE_WIDTH, SIDEBAR_WIDTH,
     TOP_BAR_HEIGHT,
 };
-use crate::{Button, Logo, TextStyles, TooltipExt, WorkingRing, WorkingRingSize, icons};
+use crate::{Button, Logo, RunningRing, TextStyles, TooltipExt, icons};
 
 use drag::{Held, Slot};
 
@@ -233,7 +233,7 @@ fn coming(colors: ThemeColors) -> Div {
         .gap(px(8.0))
         .h(px(ROW))
         .px(px(SIDE))
-        .child(WorkingRing::new(WorkingRingSize::Small))
+        .child(RunningRing::new(11.0))
         .child(
             div()
                 .w(px(74.0))

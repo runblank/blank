@@ -95,7 +95,7 @@ pub fn how_it_stands(row: &ScheduledRow, why: Option<&str>, clock: &ActionClock,
             .mt(px(10.0))
             .text_body()
             .text_color(cx.theme().colors.soft)
-            .child(RunningRing)
+            .child(RunningRing::new(13.0))
             .child(words)
     });
     let bar = progress_line(row, "opened-bar")

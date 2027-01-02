@@ -72,7 +72,16 @@ const QUARTER: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0
 /// The ring before something that runs by itself: a quarter in the main colour that turns on
 /// a quiet ring.
 #[derive(IntoElement)]
-pub struct RunningRing;
+pub struct RunningRing {
+    across: f32,
+}
+
+impl RunningRing {
+    /// A ring this many pixels across.
+    pub fn new(across: f32) -> Self {
+        Self { across }
+    }
+}
 
 impl RenderOnce for RunningRing {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -81,7 +90,7 @@ impl RenderOnce for RunningRing {
         div()
             .relative()
             .flex_none()
-            .size(px(13.0))
+            .size(px(self.across))
             .child(layer(TRACK).text_color(colors.line))
             .child(
                 layer(QUARTER)
