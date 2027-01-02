@@ -3,10 +3,10 @@ use crate::audit;
 use crate::dry_run;
 use crate::lists::read_only;
 use crate::migrations::Outcome;
-use crate::scheduled;
+use crate::scheduled::{self, STOPPED, Stop};
 use crate::sheets::sheet_kinds;
 use anyhow::Context;
-use blank_core::{ItemState, Moment, TodayItem};
+use blank_core::{ItemState, Moment, TodayItem, WHOLE_REASON_PREFIX};
 use sqlx::PgConnection;
 
 /// Where a proposal stands.
@@ -106,6 +106,8 @@ struct StepFailure {
     for_person: String,
     /// How the failure is told apart for a log line.
     kind: dry_run::RefusalKind,
+    /// Whether trying again can help.
+    again: bool,
 }
 
 impl StepFailure {
@@ -116,6 +118,7 @@ impl StepFailure {
             technical: refusal.technical,
             for_person: refusal.for_person,
             kind: refusal.kind,
+            again: false,
         }
     }
 
@@ -125,6 +128,16 @@ impl StepFailure {
             for_person: reason.clone(),
             technical: reason,
             kind: dry_run::RefusalKind::Other,
+            again: false,
+        }
+    }
+
+    /// The person stopped it before it was over.
+    fn stopped() -> Self {
+        Self {
+            for_person: format!("{WHOLE_REASON_PREFIX}{STOPPED}"),
+            again: true,
+            ..Self::plain(STOPPED.to_string())
         }
     }
 }
@@ -198,12 +211,26 @@ async fn approve_in_tx(
     id: i64,
     token: &str,
     changes: &str,
+    stands: &str,
     rule: Option<&Rule>,
 ) -> anyhow::Result<StepOutcome> {
     sqlx::query("SET LOCAL statement_timeout = '30s'")
         .execute(&mut *conn)
         .await
         .context("set the approve statement timeout")?;
+    match sqlx::query("SELECT blank.rows_still_stand($1::jsonb)")
+        .bind(stands)
+        .execute(&mut *conn)
+        .await
+    {
+        Ok(_) => {}
+        Err(sqlx::Error::Database(database)) => {
+            return Ok(StepOutcome::Failed(StepFailure::from_database(
+                database.as_ref(),
+            )));
+        }
+        Err(error) => return Err(error).context("look whether the rows still stand"),
+    }
     if let Some(rule) = rule {
         match crate::migrations::apply_in_tx(conn, rule.id, &rule.token, &rule.up, &rule.down)
             .await?
@@ -254,10 +281,11 @@ async fn record_approve_failure(
         .await
         .context("begin the failure transaction")?;
     sqlx::query(
-        "UPDATE blank_core.proposals SET status = 'failed', error = $2, decided_at = now(), token = NULL, token_actor = NULL WHERE id = $1 AND status = 'waiting'",
+        "UPDATE blank_core.proposals SET status = 'failed', error = $2, again = $3, decided_at = CASE WHEN run_at IS NULL THEN now() ELSE date_trunc('second', now()) END, token = NULL, token_actor = NULL WHERE id = $1 AND status IN ('waiting', 'scheduled')",
     )
     .bind(id)
     .bind(&failure.for_person)
+    .bind(failure.again)
     .execute(&mut *tx)
     .await
     .context("record the failed proposal")?;
@@ -282,12 +310,19 @@ pub(crate) struct Agreed {
     pub token: String,
     /// The row changes, as JSON text (a list).
     pub changes: String,
+    /// What the rows they touch must still hold, as JSON text (a list).
+    pub stands: String,
     pub migration: Option<i64>,
 }
 
 /// Makes the changes of a row and marks it approved, in one transaction, or keeps why not.
-/// The caller holds the lock for writes.
-pub(crate) async fn carry_out(db: &Database, agreed: &Agreed) -> anyhow::Result<DecisionOutcome> {
+/// The caller holds the lock for writes. What is asked to stop before it is over leaves
+/// everything as it was.
+pub(crate) async fn carry_out(
+    db: &Database,
+    agreed: &Agreed,
+    stop: Option<Stop>,
+) -> anyhow::Result<DecisionOutcome> {
     let (id, actor) = (agreed.id, agreed.actor.as_str());
     let person = db.person().to_string();
     let rule: Option<Rule> = match agreed.migration {
@@ -319,6 +354,10 @@ pub(crate) async fn carry_out(db: &Database, agreed: &Agreed) -> anyhow::Result<
     };
 
     let mut conn = db.org().acquire().await.context("take an org connection")?;
+    let process: i32 = sqlx::query_scalar("SELECT pg_catalog.pg_backend_pid()")
+        .fetch_one(&mut *conn)
+        .await
+        .context("read which connection carries a row out")?;
     let result: anyhow::Result<StepOutcome> = async {
         let mut tx = sqlx::Connection::begin(&mut *conn)
             .await
@@ -332,7 +371,26 @@ pub(crate) async fn carry_out(db: &Database, agreed: &Agreed) -> anyhow::Result<
             .await
             .context("switch to org for the structure work")?;
         }
-        let steps = approve_in_tx(&mut tx, id, &agreed.token, &agreed.changes, rule.as_ref()).await;
+        let steps = approve_in_tx(
+            &mut tx,
+            id,
+            &agreed.token,
+            &agreed.changes,
+            &agreed.stands,
+            rule.as_ref(),
+        );
+        let steps = tokio::select! {
+            steps = steps => steps,
+            () = scheduled::asked_to_stop(stop) => {
+                // Once its connection is gone, so is everything it did.
+                sqlx::query("SELECT pg_catalog.pg_terminate_backend($1, 10000)")
+                    .bind(process)
+                    .execute(&db.inner.admin)
+                    .await
+                    .context("stop the approve transaction")?;
+                return Ok(StepOutcome::Failed(StepFailure::stopped()));
+            }
+        };
         match steps {
             Ok(StepOutcome::Done) => {
                 tx.commit()
@@ -994,8 +1052,8 @@ impl Database {
                 return crate::mail_suggestions::approve(&db, id, actor.clone()).await;
             }
             let _guard = db.inner.org_writes.lock().await;
-            let key: Option<(String, String, Option<i64>)> = sqlx::query_as(
-                "UPDATE blank_core.proposals SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'waiting' AND run_at IS NULL AND person = $3 AND function IS NULL RETURNING token::text, changes::text, migration_id",
+            let key: Option<(String, String, String, Option<i64>)> = sqlx::query_as(
+                "UPDATE blank_core.proposals SET token = gen_random_uuid(), token_actor = $2 WHERE id = $1 AND status = 'waiting' AND run_at IS NULL AND person = $3 AND function IS NULL RETURNING token::text, changes::text, stands::text, migration_id",
             )
             .bind(id)
             .bind(&actor)
@@ -1003,7 +1061,7 @@ impl Database {
             .fetch_optional(db.core())
             .await
             .context("issue the approve key")?;
-            let Some((token, changes, migration)) = key else {
+            let Some((token, changes, stands, migration)) = key else {
                 if is_withdrawn(&db, id).await? {
                     anyhow::bail!("proposal {id} was withdrawn and can no longer be approved");
                 }
@@ -1014,9 +1072,10 @@ impl Database {
                 actor,
                 token,
                 changes,
+                stands,
                 migration,
             };
-            carry_out(&db, &agreed).await
+            carry_out(&db, &agreed, None).await
         })
     }
 

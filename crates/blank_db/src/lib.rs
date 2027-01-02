@@ -70,6 +70,7 @@ pub use org_schema::SchemaItem;
 pub use owner::{Account, OwnerClaim};
 pub use people::{Arrival, ComeInRefusal, Person, PersonState, Standing};
 pub use proposals::{DecisionOutcome, NewProposal, Proposal, ProposalStatus, WaitingSetup};
+pub use scheduled::Stop;
 pub use sidebar::SidebarMoved;
 pub use turns::{NewTurn, Now, TurnEnd, TurnWork};
 pub use views::{
