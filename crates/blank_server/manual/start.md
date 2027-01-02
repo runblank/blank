@@ -226,6 +226,9 @@ its own parts, and a screen you leave unarranged gets a plain default.
   by stage, visits by day, jobs over time), or for a switch between a list and its board,
   give that list `"show_as"`. Read the topic `lists`. Never make a second list for the
   same rows.
+- When the person wants a list or a page somewhere else in the sidebar, a group with another
+  name, or says that there are too many lists, that is a change too: the topic `lists`,
+  under "Groups in the sidebar".
 - In a first build, give `"show_as"` to each list that plainly calls for it: a board
   where the rows move through steps, a calendar where they have a day people plan by, a
   timeline where they last and follow one another.
