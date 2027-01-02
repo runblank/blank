@@ -32,6 +32,20 @@ const COLUMN_GAP: f32 = 14.0;
 /// The room between fields and between rows of the AI's form layout.
 const FORM_GAP: f32 = 12.0;
 
+/// What a list's width has more than the cells of a form in it, in pixels: the room beside the
+/// form, and its edges.
+const LIST_EDGES: f32 = 52.0;
+
+/// The least width a field needs to be read and written in, in pixels.
+fn field_least(kind: FieldKind) -> f32 {
+    match kind {
+        FieldKind::Flag => 0.0,
+        // A day and a time stand beside each other.
+        FieldKind::Moment => 220.0,
+        _ => 110.0,
+    }
+}
+
 /// What the new-row form tells the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FormEvent {
@@ -279,6 +293,8 @@ pub struct NewRowForm {
     layout: Option<FormLayout>,
     /// The shown columns the fields stand under, when the form sits in a list.
     slots: Option<Vec<FormSlot>>,
+    /// How wide the list is that the form sits in, in pixels.
+    list_width: f32,
     /// The tab stop of the filled button.
     add_focus: FocusHandle,
     /// The tab stop of the text button.
@@ -375,6 +391,7 @@ impl NewRowForm {
             fields: Vec::with_capacity(fields.len()),
             layout,
             slots: None,
+            list_width: 0.0,
             add_focus: cx.focus_handle().tab_stop(true),
             cancel_focus: cx.focus_handle().tab_stop(true),
             focus_target: Some(0),
@@ -421,6 +438,27 @@ impl NewRowForm {
     pub fn with_slots(mut self, slots: Vec<FormSlot>) -> Self {
         self.slots = Some(slots);
         self
+    }
+
+    /// Says how wide the list is now.
+    pub fn set_list_width(&mut self, width: f32) {
+        self.list_width = width;
+    }
+
+    /// The least width of the cell under a column, in pixels.
+    fn slot_least(&self, slot: &FormSlot) -> f32 {
+        let field = slot.field.and_then(|index| self.fields.get(index));
+        field.map_or(slot.least, |field| {
+            slot.least.max(field_least(field.spec.kind))
+        })
+    }
+
+    /// The columns the fields stand under. `None` where the fields find no room there.
+    fn slots_with_room(&self) -> Option<&[FormSlot]> {
+        let slots = self.slots.as_deref()?;
+        let least: f32 = slots.iter().map(|slot| self.slot_least(slot)).sum();
+        let gaps = COLUMN_GAP * slots.len().saturating_sub(1) as f32;
+        (least + gaps <= self.list_width - LIST_EDGES).then_some(slots)
     }
 
     /// Starts the named fields with these values, as if a person had picked or typed them.
@@ -1051,12 +1089,10 @@ impl NewRowForm {
     /// Draws the form in the AI's rows, with fields it left out after them evenly.
     fn layout_body(&self, buttons: Div, window: &Window, cx: &App) -> Div {
         let colors = cx.theme().colors;
-        let Some(layout) = &self.layout else {
-            return div();
-        };
+        let rows = self.layout.as_ref().map(|layout| layout.rows.as_slice());
         let mut placed = vec![false; self.fields.len()];
         let mut body = div().flex().flex_col().gap(px(FORM_GAP)).w_full();
-        for row in &layout.rows {
+        for row in rows.unwrap_or_default() {
             let mut line = div()
                 .flex()
                 .flex_row()
@@ -1100,7 +1136,7 @@ impl NewRowForm {
                         .flex_grow(1.0)
                         .flex_shrink(1.0)
                         .flex_basis(relative(0.0))
-                        .min_w(px(120.0))
+                        .min_w(px(field_least(self.fields[index].spec.kind).max(120.0)))
                         .child(self.label_stack(&self.fields[index], window, cx)),
                 );
             }
@@ -1783,13 +1819,15 @@ impl Render for NewRowForm {
             );
 
         let mut body = div().flex().flex_col().gap(px(8.0));
-        if self.layout.is_some() {
+        let slots = self.slots_with_room();
+        let laid_out = self.layout.is_some() || (self.slots.is_some() && slots.is_none());
+        if laid_out {
             body = self.layout_body(buttons, window, cx);
-        } else if let Some(slots) = &self.slots {
+        } else if let Some(slots) = slots {
             let mut used = vec![false; count];
             let mut lead = div().flex().flex_row().items_start().gap(px(COLUMN_GAP));
             for slot in slots {
-                let cell = slot_cell(slot.room, slot.least);
+                let cell = slot_cell(slot.room, self.slot_least(slot));
                 if let Some(index) = slot.field
                     && let Some(field) = self.fields.get(index)
                 {
@@ -1889,10 +1927,6 @@ impl Render for NewRowForm {
             .on_action(cx.listener(Self::on_dismiss))
             .on_action(cx.listener(Self::on_closed_pick_escape))
             .child(body);
-        if self.layout.is_some() {
-            root.w_full()
-        } else {
-            root
-        }
+        if laid_out { root.w_full() } else { root }
     }
 }

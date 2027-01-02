@@ -2830,6 +2830,9 @@ impl Render for ListView {
             return root;
         };
         let geometry = self.table_geometry(page, list_width);
+        if let Some(form) = &self.form {
+            form.update(cx, |form, _| form.set_list_width(list_width));
+        }
         let column_names: Vec<String> = page
             .columns
             .iter()
