@@ -12,12 +12,12 @@ use blank_ui::{
     Button, Logo, LongTextInput, LongTextInputEvent, Mark, MarkKind, ProgressLine, RunningRing,
     Sidebar, SidebarContent, SidebarGroup, SidebarRow, TextStyles, WorkingRing, WorkingRingSize,
     icons,
-    sizes::{CORNER_CONTAINER, CORNER_CONTROL, CORNER_MARK},
+    sizes::{CORNER_CONTAINER, CORNER_CONTROL, CORNER_MARK, TOP_BAR_HEIGHT},
 };
 use gpui::{
     AnyElement, BoxShadow, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, Hsla, IntoElement, KeyDownEvent, Render, SharedString, Subscription, Task, Window,
-    div, prelude::*, px, relative, svg,
+    WindowControlArea, div, prelude::*, px, relative, svg,
 };
 
 use crate::{
@@ -39,6 +39,9 @@ const PANE_MARGIN: f32 = 16.0;
 
 /// A pane of a workspace that has nothing yet and isn't built now.
 const NOTHING_YET: PaneContent = PaneContent::NothingYet { working: false };
+
+/// The room over the logo of the rail. The window's buttons stand there.
+const RAIL_TOP: f32 = 48.0;
 
 /// The width of the rail at the left of the Build and Ready screens.
 const RAIL_WIDTH: f32 = 264.0;
@@ -548,9 +551,7 @@ impl FirstRunView {
         let colors = cx.theme().colors;
         let now = self.now;
         let rail = rail()
-            .when(logo, |this| {
-                this.child(div().mb(px(22.0)).child(Logo::new().height(18.0)))
-            })
+            .when(logo, |this| this.child(rail_logo()))
             .child(rail_title("Building your workspace.", colors))
             .child(rail_sub(
                 "Takes about 5 minutes, depending on what you need.",
@@ -606,14 +607,7 @@ impl FirstRunView {
         let focused = field.read(cx).focus_handle(cx).is_focused(window);
         let has_text = !field.read(cx).text().trim().is_empty();
         let mut rail = rail()
-            .when(logo, |this| {
-                this.child(
-                    div()
-                        .flex_none()
-                        .mb(px(18.0))
-                        .child(Logo::new().height(18.0)),
-                )
-            })
+            .when(logo, |this| this.child(rail_logo()))
             .child(rail_title("Your workspace\nis set up.", colors).flex_none())
             .child(
                 rail_body(
@@ -1088,7 +1082,15 @@ fn room(content: Div) -> Div {
         .justify_center()
         .overflow_hidden()
         .px(px(24.0))
+        .relative()
+        .child(mover(TOP_BAR_HEIGHT).absolute().top_0().left_0())
         .child(content)
+}
+
+/// Empty room at the top, by which the window is moved.
+fn mover(high: f32) -> Div {
+    let room = div().flex_none().w_full().h(px(high));
+    room.window_control_area(WindowControlArea::Drag)
 }
 
 /// The rail at the left of the Build and Ready screens: 264 px wide, full height, with its
@@ -1100,11 +1102,19 @@ fn rail() -> Div {
         .flex_none()
         .w(px(RAIL_WIDTH))
         .h_full()
-        .pt(px(26.0))
         .pr(px(20.0))
         .pb(px(18.0))
         .pl(px(24.0))
         .overflow_hidden()
+        .child(mover(RAIL_TOP))
+}
+
+/// The logo at the top of the rail, under the window's buttons.
+fn rail_logo() -> Div {
+    div()
+        .flex_none()
+        .mb(px(22.0))
+        .child(Logo::new().height(18.0))
 }
 
 /// The rail's title: 20 px on 26, semibold, `ink`, left aligned.
