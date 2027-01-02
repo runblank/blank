@@ -869,10 +869,12 @@ impl ScheduledView {
             .child(name)
             .children(menu);
         let why = action.and_then(|action| action.why.as_deref());
-        let button = div().flex().gap(px(6.0)).children(self.button(row, cx));
+        let button = self.button(row, cx);
+        let has_room = button.is_some() || action.is_none();
+        let button = div().flex().gap(px(6.0)).children(button);
         let button = div()
-            .mt(px(14.0))
             .mb(px(18.0))
+            .when(has_room, |this| this.mt(px(14.0)))
             .when(action.is_none(), |this| this.min_h(px(28.0)))
             .child(Appear::new(("scheduled-button", self.button_turn), button).skip(still));
         div()
