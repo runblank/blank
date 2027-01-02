@@ -516,6 +516,13 @@ impl BlankWindow {
         let sign_in_events = cx.subscribe(&sign_in, |this, _, event: &SignInEvent, cx| {
             this.sign_in_event(event, cx);
         });
+        // A button that goes leaves the keyboard to the window.
+        cx.on_focus_lost(window, |this, window, cx| {
+            if matches!(this.place, Place::Today | Place::Scheduled) {
+                this.focus_handle.focus(window, cx);
+            }
+        })
+        .detach();
         let setup_preview = cx.new(crate::setup_preview::SetupPreview::new);
         let setup_preview_observation = cx.observe(&setup_preview, |_, _, cx| cx.notify());
         let toasts = cx.new(ToastHolder::new);

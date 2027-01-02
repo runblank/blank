@@ -93,6 +93,8 @@ pub struct ScheduledView {
     /// The action drawn last and how it stood, and how often its button changed.
     shown: Option<(i64, ScheduledState)>,
     button_turn: u64,
+    /// The keyboard on that button. It stays there when another one takes its place.
+    button_focus: FocusHandle,
     scroll: ScrollHandle,
     motion: ListMotion<ScheduledPart>,
     room: Room,
@@ -137,6 +139,7 @@ impl ScheduledView {
             closed_at: None,
             shown: None,
             button_turn: 0,
+            button_focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             motion: ListMotion::default(),
             room: Room::new(),
@@ -807,7 +810,9 @@ impl ScheduledView {
             .as_ref()
             .filter(|action| action.row.id == row.id);
         let button = |id: &'static str, label: &'static str| {
-            Button::new((id, row.id.unsigned_abs()), label).plain()
+            Button::new((id, row.id.unsigned_abs()), label)
+                .plain()
+                .by_keyboard(&self.button_focus)
         };
         let step = |id, label, step: ActionStep| {
             button(id, label).on_click(cx.listener(move |this, _, _, cx| this.decide(step, cx)))
