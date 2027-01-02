@@ -3,7 +3,7 @@
 use blank_theme::ActiveTheme;
 use gpui::{
     AnyElement, App, AppContext, BoxShadow, Context, CursorStyle, Div, Entity, FontWeight,
-    IntoElement, Pixels, Point, Render, SharedString, Stateful, Window, div, prelude::*, px,
+    IntoElement, Pixels, Point, Render, SharedString, Stateful, Window, div, point, prelude::*, px,
 };
 
 use super::{ROW, SIDE, Sidebar, SidebarEvent, SidebarRow};
@@ -12,6 +12,9 @@ use crate::{TextStyles, UI_FONT, ui_font_features};
 
 /// How wide the row is that follows the pointer.
 const HELD_WIDTH: f32 = 184.0;
+/// How near the end of the lists the pointer lets them scroll, and how far in one frame.
+const EDGE: f32 = 24.0;
+const EDGE_STEP: f32 = 4.0;
 
 /// The row that is held, as it follows the pointer.
 #[derive(Clone)]
@@ -146,11 +149,28 @@ impl Sidebar {
         near.filter(|slot| !slot.own)
     }
 
-    /// The line where the held row goes.
-    pub(super) fn drop_line(&mut self, cx: &App) -> Option<AnyElement> {
+    /// The line where the held row goes. The lists follow the pointer at their ends.
+    pub(super) fn drop_line(&mut self, window: &Window, cx: &App) -> Option<AnyElement> {
         // The mouse was let go somewhere else.
         if !cx.has_active_drag() {
             self.held = None;
+        }
+        let pointer = self.held.as_ref()?.pointer;
+        let room = self.scroll.bounds();
+        if room.contains(&pointer) {
+            let most = self.scroll.max_offset().y;
+            let at = self.scroll.offset().y;
+            let to = if pointer.y < room.top() + px(EDGE) {
+                (at + px(EDGE_STEP)).min(px(0.0))
+            } else if pointer.y > room.bottom() - px(EDGE) {
+                (at - px(EDGE_STEP)).max(-most)
+            } else {
+                at
+            };
+            if to != at {
+                self.scroll.set_offset(point(px(0.0), to));
+                window.request_animation_frame();
+            }
         }
         let line = div()
             .absolute()

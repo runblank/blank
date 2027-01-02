@@ -685,7 +685,7 @@ impl Render for Sidebar {
             .collect();
         let (groups, rows) = self.groups(window, cx);
         self.bring_in_sight(&rows, window);
-        let drop_line = self.drop_line(cx);
+        let drop_line = self.drop_line(window, cx);
         let open = self.content.open.as_ref();
         let in_groups = rows.into_iter().find(|(key, _)| Some(key) == open);
         let in_last = self.content.last.as_ref().filter(|row| self.is_open(row));
