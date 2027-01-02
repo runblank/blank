@@ -462,9 +462,15 @@ impl BlankWindow {
         if moving {
             window.request_animation_frame();
         } else if std::mem::take(&mut sidebar.goes) {
-            // The window gets the keyboard back when it went with a row.
+            // The keyboard doesn't go with a row: the window gets it, or the sidebar over it.
             cx.on_next_frame(window, |this, window, cx| {
-                if !this.focus_handle.contains_focused(window, cx) {
+                if this.focus_handle.contains_focused(window, cx) {
+                    return;
+                }
+                if this.sidebar.over {
+                    window.blur(cx);
+                    window.focus_next(cx);
+                } else {
                     this.focus_handle.focus(window, cx);
                 }
             });
@@ -510,6 +516,7 @@ impl BlankWindow {
             // The keyboard comes here before it goes to the place under it.
             .tab_group()
             .tab_index(-1)
+            .tab_stop(false)
             .absolute()
             .top_0()
             .left_0()
