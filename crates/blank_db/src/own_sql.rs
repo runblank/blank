@@ -777,6 +777,11 @@ const FILES: &[(i32, &str, &str)] = &[
         include_str!("../sql/0183_fact_action_times.sql"),
     ),
     (
+        184,
+        "0184_action_names.sql",
+        include_str!("../sql/0184_action_names.sql"),
+    ),
+    (
         185,
         "0185_sidebar_groups.sql",
         include_str!("../sql/0185_sidebar_groups.sql"),

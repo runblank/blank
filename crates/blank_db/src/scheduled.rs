@@ -565,15 +565,18 @@ impl Database {
         let db = self.clone();
         self.run(async move {
             let (rows, time, order) = part.sql();
-            let found = "($2 = '' OR strpos(lower(p.card->>'name'), lower($2)) > 0)";
+            let found = "($2 = '' OR strpos(p.find, lower($2)) > 0)";
             let beyond = if order.is_empty() { ">" } else { "<" };
             let (at, id) = after.unzip();
             let most = i64::from(limit.min(MOST_ROWS));
             let read: Vec<ActionDbRow> = sqlx::query_as(AssertSqlSafe(format!(
                 "SELECT {} FROM blank_core.proposals p \
-                  WHERE p.person = $1 AND {rows} AND {found} \
-                    AND ($3::float8 IS NULL OR (p.{time}, p.id) {beyond} (to_timestamp($3), $4)) \
-                  ORDER BY p.{time} {order}, p.id {order} LIMIT $5",
+                  WHERE p.id IN (SELECT p.id FROM blank_core.proposals p \
+                      WHERE p.person = $1 AND {rows} AND {found} \
+                        AND ($3::float8 IS NULL \
+                             OR (p.{time}, p.id) {beyond} (to_timestamp($3), $4)) \
+                      ORDER BY p.{time} {order}, p.id {order} LIMIT $5) \
+                  ORDER BY p.{time} {order}, p.id {order}",
                 columns(&format!("p.{time}"))
             )))
             .bind(db.person())
