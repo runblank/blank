@@ -84,6 +84,7 @@ impl RenderOnce for Voice {
             .items_center()
             .gap(px(10.0))
             .w(px(268.0))
+            .max_w_full()
             .mt(px(7.0))
             .mb(px(2.0))
             .child(
@@ -124,6 +125,7 @@ impl RenderOnce for Voice {
             )
             .child(
                 div()
+                    .flex_none()
                     .text_size(px(12.0))
                     .text_color(colors.soft)
                     .child(running(self.seconds)),

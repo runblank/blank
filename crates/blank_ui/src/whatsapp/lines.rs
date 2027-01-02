@@ -144,6 +144,7 @@ impl RenderOnce for VoiceLine {
             .items_center()
             .gap(px(10.0))
             .w(px(268.0))
+            .max_w_full()
             .mt(px(7.0))
             .mb(px(4.0))
             .child(
@@ -174,6 +175,7 @@ impl RenderOnce for VoiceLine {
             )
             .child(
                 div()
+                    .flex_none()
                     .text_size(px(12.0))
                     .text_color(colors.soft)
                     .child(self.length),
