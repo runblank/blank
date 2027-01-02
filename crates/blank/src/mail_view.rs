@@ -32,6 +32,9 @@ use crate::store::Store;
 
 /// The width of the thread list on the left of the mail screen.
 pub const LIST_WIDTH: f32 = 340.0;
+/// How narrow the list gets where the letter beside it has less than [`LETTER_WIDTH`].
+const LIST_LEAST: f32 = 264.0;
+const LETTER_WIDTH: f32 = 400.0;
 
 /// The height of one thread line in the list.
 const ROW_HEIGHT: f32 = 77.0;
@@ -1641,8 +1644,10 @@ impl Render for MailView {
                 div()
                     .flex()
                     .flex_col()
-                    .flex_none()
-                    .w(px(LIST_WIDTH))
+                    .flex_grow(0.0)
+                    .flex_shrink(1000.0)
+                    .flex_basis(px(LIST_WIDTH))
+                    .min_w(px(LIST_LEAST))
                     .min_h_0()
                     .overflow_hidden()
                     .border_r_1()
@@ -1652,6 +1657,14 @@ impl Render for MailView {
                     .when_some(status, |this, line| this.child(line))
                     .child(body),
             )
-            .child(div().flex_1().min_w_0().h_full().child(self.thread.clone()))
+            .child(
+                div()
+                    .flex_grow(1.0)
+                    .flex_shrink(1.0)
+                    .flex_basis(px(LETTER_WIDTH))
+                    .min_w_0()
+                    .h_full()
+                    .child(self.thread.clone()),
+            )
     }
 }
