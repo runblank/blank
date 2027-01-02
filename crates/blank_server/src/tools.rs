@@ -141,9 +141,9 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "workspace",
         description: "Reads what the workspace has. Without arguments it gives the map: every \
-                      table with its columns and rules, the lists in the order of the top bar, \
-                      the sheets, the facts the workspace handles, and its other views and \
-                      functions. With show it gives one thing in full, as the SQL statements \
+                      table with its columns and rules, the lists, the sheets, the facts the \
+                      workspace handles, its other views and functions, and the sidebar with \
+                      its groups. With show it gives one thing in full, as the SQL statements \
                       that make it. With tried it answers as the workspace would be after \
                       that change, and nothing is kept. Call it before you read rows or \
                       prepare a change.",
