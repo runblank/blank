@@ -23,6 +23,9 @@ const DOTS_SIZE: f32 = 17.0;
 const ITEM_HEIGHT: f32 = 26.0;
 /// The smallest width of the list.
 const MIN_LIST_WIDTH: f32 = 160.0;
+/// The same two in a list of a few short names.
+const SHORT_ITEM_HEIGHT: f32 = 27.0;
+const SHORT_LIST_WIDTH: f32 = 142.0;
 /// The largest width of the list.
 const MAX_LIST_WIDTH: f32 = 280.0;
 /// How far below the mark the list starts.
@@ -87,6 +90,7 @@ pub struct RowMenu {
     items: Vec<RowMenuItem>,
     icon: &'static [u8],
     upward: bool,
+    short: bool,
     open: bool,
     active: Option<usize>,
     mark_hovered: bool,
@@ -103,6 +107,7 @@ impl RowMenu {
             items,
             icon: icons::ELLIPSIS,
             upward: false,
+            short: false,
             open: false,
             active: None,
             mark_hovered: false,
@@ -132,6 +137,12 @@ impl RowMenu {
     /// Opens the list upward from the mark's left edge instead of downward from its right edge.
     pub fn upward(mut self) -> Self {
         self.upward = true;
+        self
+    }
+
+    /// Keeps the list as narrow as a few short names allow, with no line between them.
+    pub fn short(mut self) -> Self {
+        self.short = true;
         self
     }
 
@@ -314,10 +325,15 @@ impl RowMenu {
     /// fading out and takes nothing.
     fn render_list(&self, menu_id: EntityId, open: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = cx.theme().colors;
+        let (item_height, width) = match self.short {
+            true => (SHORT_ITEM_HEIGHT, SHORT_LIST_WIDTH),
+            false => (ITEM_HEIGHT, MIN_LIST_WIDTH),
+        };
         let mut items = Vec::new();
         let mut previous_dangerous = false;
         for (index, item) in self.items.iter().enumerate() {
-            if index > 0 && (item.separated || (item.dangerous && !previous_dangerous)) {
+            let apart = item.dangerous && !previous_dangerous && !self.short;
+            if index > 0 && (item.separated || apart) {
                 items.push(
                     div()
                         .flex_none()
@@ -351,8 +367,8 @@ impl RowMenu {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .h(px(ITEM_HEIGHT))
-                    .px(px(8.0))
+                    .h(px(item_height))
+                    .px(px(if self.short { 9.0 } else { 8.0 }))
                     .rounded(px(4.0))
                     .text_body()
                     .text_color(words)
@@ -380,7 +396,7 @@ impl RowMenu {
             })
             .flex()
             .flex_col()
-            .min_w(px(MIN_LIST_WIDTH))
+            .min_w(px(width))
             .max_w(px(MAX_LIST_WIDTH))
             .p(px(4.0))
             .rounded(px(8.0))
