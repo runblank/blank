@@ -5219,7 +5219,7 @@ impl BlankWindow {
             id,
             back: ActionStep::Undo,
         };
-        let words = format!("Scheduled for {}", clock.in_list(at));
+        let words = format!("Scheduled for {}", clock.after_word(at));
         self.show_toast(words, ToastTone::Plain, Some(undo), cx);
     }
 

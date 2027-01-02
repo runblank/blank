@@ -75,12 +75,22 @@ impl ActionClock {
         format!("{day} at {}", self.time(at))
     }
 
-    /// In a sentence: `today at 10:12 am` or `on Dec 30, 2026 at 4:40 pm`.
-    pub fn in_sentence(&self, at: i64) -> String {
+    /// After `for` or `to`: `today at 10:12 am` or `Dec 30, 2026 at 4:40 pm`.
+    pub fn after_word(&self, at: i64) -> String {
         match self.day_word(at) {
             Some(word) => format!("{} at {}", word.to_lowercase(), self.time(at)),
-            None => format!("on {}", self.in_list(at)),
+            None => self.in_list(at),
         }
+    }
+
+    /// In a sentence: `today at 10:12 am` or `on Dec 30, 2026 at 4:40 pm`.
+    pub fn in_sentence(&self, at: i64) -> String {
+        let on = if self.day_word(at).is_none() {
+            "on "
+        } else {
+            ""
+        };
+        format!("{on}{}", self.after_word(at))
     }
 
     /// `at 10:14 am`, or with its day when that isn't the day of `before`.

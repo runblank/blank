@@ -508,7 +508,7 @@ impl ScheduledView {
             ActionStep::Undo => Some(("Undone".to_string(), ActionStep::Run)),
             ActionStep::Move(at) => {
                 let zone = self.zone(cx);
-                let words = ActionClock::now(zone.as_deref()).in_list(at);
+                let words = ActionClock::now(zone.as_deref()).after_word(at);
                 Some((format!("Moved to {words}"), ActionStep::Move(before)))
             }
             ActionStep::Approve | ActionStep::Run | ActionStep::Stop | ActionStep::PutBack => None,
