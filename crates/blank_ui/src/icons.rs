@@ -122,6 +122,8 @@ pub const MOUSE_POINTER_CLICK: &[u8] = include_bytes!("../assets/icons/mouse-poi
 pub const NAVIGATION: &[u8] = include_bytes!("../assets/icons/navigation.svg");
 /// A parcel.
 pub const PACKAGE: &[u8] = include_bytes!("../assets/icons/package.svg");
+/// A window with a part at its left side.
+pub const PANEL_LEFT: &[u8] = include_bytes!("../assets/icons/panel-left.svg");
 /// A paperclip.
 pub const PAPERCLIP: &[u8] = include_bytes!("../assets/icons/paperclip.svg");
 /// Two pause bars.
@@ -164,6 +166,8 @@ pub const STICKER: &[u8] = include_bytes!("../assets/icons/sticker.svg");
 pub const STORE: &[u8] = include_bytes!("../assets/icons/store.svg");
 /// Crosses words out.
 pub const STRIKETHROUGH: &[u8] = include_bytes!("../assets/icons/strikethrough.svg");
+/// The sun.
+pub const SUN: &[u8] = include_bytes!("../assets/icons/sun.svg");
 /// A price tag.
 pub const TAG: &[u8] = include_bytes!("../assets/icons/tag.svg");
 /// A trash can.
@@ -400,6 +404,10 @@ pub const ALL: &[Icon] = &[
         svg: PACKAGE,
     },
     Icon {
+        name: "panel-left",
+        svg: PANEL_LEFT,
+    },
+    Icon {
         name: "paperclip",
         svg: PAPERCLIP,
     },
@@ -482,6 +490,10 @@ pub const ALL: &[Icon] = &[
     Icon {
         name: "strikethrough",
         svg: STRIKETHROUGH,
+    },
+    Icon {
+        name: "sun",
+        svg: SUN,
     },
     Icon {
         name: "tag",
