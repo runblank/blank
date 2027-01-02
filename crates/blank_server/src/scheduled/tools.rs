@@ -17,6 +17,16 @@ use crate::{
 const MOST_WAITING: u32 = 50;
 const LATELY: u32 = 10;
 
+/// What `at` is for every tool that can prepare something for later.
+pub(crate) fn at_takes() -> Value {
+    json!({
+        "type": "string",
+        "description": "When it should happen, in the workspace's time zone, such as \
+                        2027-01-15 09:00. Leave it out for what should happen as soon as the \
+                        person says yes. The guide on scheduling says more.",
+    })
+}
+
 /// The workspace's clock.
 pub(crate) fn clock(db: &Database) -> Clock {
     Clock::of(Some(db.time_zone()))
@@ -45,6 +55,15 @@ pub(crate) fn time_of(db: &Database, at: &str) -> Result<i64, String> {
             db.time_zone()
         )),
     }
+}
+
+/// What an AI is told once something with a time waits for a yes.
+pub(crate) fn waits_until(db: &Database, at: i64) -> String {
+    format!(
+        "It now waits on Today for a person's yes. After that Blank runs it by itself at {}, \
+         exactly as it is. Nothing changes until then.",
+        written(db, at)
+    )
 }
 
 /// What the `scheduled` tool takes.

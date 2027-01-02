@@ -2,7 +2,7 @@
 
 use blank_core::{ItemState, ListViewKind, SheetRef, TodayItem, TurnNewest, TurnPreview, TurnTab};
 use blank_db::{
-    ChangeKind, CheckOutcome, Database, DryRun, DryRunCheck, DryRunStep, FactOutcome,
+    ActionTime, ChangeKind, CheckOutcome, Database, DryRun, DryRunCheck, DryRunStep, FactOutcome,
     MOST_READ_ROWS, MailSuggestionAdded, MigrationProposal, NewFact, NewProposal, Outcome,
     PersonState, ProposalStatus, ReadOutcome, Screen, ScreenContent, ScreenView,
 };
@@ -15,7 +15,9 @@ use crate::files::FileError;
 use crate::{
     manual,
     person::Person,
-    scheduled::tools::{reschedule, reschedule_takes, scheduled, scheduled_takes},
+    scheduled::tools::{
+        at_takes, reschedule, reschedule_takes, scheduled, scheduled_takes, time_of, waits_until,
+    },
     shared::{ReadingPassInfo, Shared, StepTicked},
     tried::Tried,
     tried::TriedChanges,
@@ -134,8 +136,8 @@ const TOOLS: &[Tool] = &[
         description: "The manual for working in this workspace. Call it first, without \
                       arguments: it says what a workspace is, what a person sees, and how \
                       to work here. With about it gives one topic in full: lists, sheets, \
-                      facts, changes, rows, cards, editing, layout, pages, actions, people or \
-                      files. \
+                      facts, changes, rows, cards, scheduling, editing, layout, pages, \
+                      actions, people or files. \
                       Read a topic before you write what it covers.",
         takes: guide_takes,
     },
@@ -252,7 +254,7 @@ const TOOLS: &[Tool] = &[
                       of that waiting structure row and keeps the parts of its card and \
                       examples that you do not give, and add_examples gives example rows to \
                       put after them. card is what the row on Today says: read the guide on \
-                      cards.",
+                      cards. With at, the change waits for that time once it is approved.",
         takes: propose_change_takes,
     },
     Tool {
@@ -262,7 +264,8 @@ const TOOLS: &[Tool] = &[
                       approve, and put back when they undo. Blank tries them first and \
                       refuses what would not work. Read the guide on rows for how a change \
                       is written, and the guide on cards for the card. When the map lists a \
-                      fact for what happened, record the fact instead.",
+                      fact for what happened, record the fact instead. With at, the changes \
+                      are made by Blank itself at that time once they are approved.",
         takes: propose_rows_takes,
     },
     Tool {
@@ -403,8 +406,8 @@ pub(crate) async fn call(
         "reschedule" => reschedule(shared, db, given).await,
         "plan" => plan(given, shared, person, turn),
         "try_change" => try_change(db, given, shared, person, turn).await,
-        "propose_change" => propose_change(db, actor, given, person.tried()).await,
-        "propose_rows" => propose_rows(db, actor, given).await,
+        "propose_change" => propose_change(db, actor, given, person.tried(), turn).await,
+        "propose_rows" => propose_rows(db, actor, given, turn).await,
         "suggest" => suggest(db, actor, given, reading).await,
         "nothing" => nothing(db, given, reading).await,
         "fact" => fact(db, actor, given).await,
@@ -1662,6 +1665,8 @@ struct ProposeChangeAsked {
     replaces: Option<i64>,
     #[serde(default)]
     add_examples: Option<Vec<Value>>,
+    #[serde(default)]
+    at: Option<String>,
 }
 
 fn propose_change_takes() -> Value {
@@ -1705,6 +1710,7 @@ fn propose_change_takes() -> Value {
             },
             "add_examples": add_examples_takes(),
             "card": propose_card_takes(),
+            "at": at_takes(),
         },
         "required": ["title", "card"],
         "additionalProperties": false,
@@ -1752,9 +1758,26 @@ fn card_takes() -> Value {
     })
 }
 
+/// When something an AI prepares should run, with the request it is prepared in.
+fn action_time(
+    db: &Database,
+    at: Option<&str>,
+    turn: Option<i64>,
+) -> Result<Option<ActionTime>, Said> {
+    let at = at.map(|at| time_of(db, at)).transpose();
+    let at = at.map_err(|why| Said::no(format!("Nothing was prepared. {why}")))?;
+    Ok(at.map(|at| ActionTime { at, turn }))
+}
+
 /// Puts a change to the structure on Today, after trying it and any row changes that go
 /// with it. The change is either the one tried under a number or the scripts given.
-async fn propose_change(db: &Database, actor: &str, given: Value, tried: &TriedChanges) -> Said {
+async fn propose_change(
+    db: &Database,
+    actor: &str,
+    given: Value,
+    tried: &TriedChanges,
+    turn: Option<i64>,
+) -> Said {
     let asked: ProposeChangeAsked = match arguments(given) {
         Ok(asked) => asked,
         Err(said) => return said,
@@ -1788,6 +1811,15 @@ async fn propose_change(db: &Database, actor: &str, given: Value, tried: &TriedC
             Err(error) => return broke(error),
         },
         None => None,
+    };
+    let time = match action_time(db, asked.at.as_deref(), turn) {
+        // What takes the place of a change for later is for later as well.
+        Ok(None) => old
+            .as_ref()
+            .and_then(|old| old.at)
+            .map(|at| ActionTime { at, turn }),
+        Ok(time) => time,
+        Err(said) => return said,
     };
     let number = asked.tried;
     let scripts_given = asked.up.is_some() || asked.down.is_some() || asked.rows.is_some();
@@ -1926,7 +1958,7 @@ async fn propose_change(db: &Database, actor: &str, given: Value, tried: &TriedC
         Err(error) => return broke(error),
     };
     let added = db
-        .add_rule_with_rows_and_examples(actor, change.id, card, rows, examples, None)
+        .add_rule_with_rows_and_examples(actor, change.id, card, rows, examples, time)
         .await;
     let added = match added {
         Ok(added) => added,
@@ -1959,7 +1991,12 @@ async fn propose_change(db: &Database, actor: &str, given: Value, tried: &TriedC
     if let Some(number) = number {
         tried.forget(number);
     }
-    Said::changed("The change now waits on Today for a person's yes. Nothing changes until then.")
+    match time {
+        Some(time) => Said::changed(waits_until(db, time.at)),
+        None => Said::changed(
+            "The change now waits on Today for a person's yes. Nothing changes until then.",
+        ),
+    }
 }
 
 /// Takes the new row of a failed replacement off Today again, and says in the log when that
@@ -2129,6 +2166,8 @@ fn keep_examples_of_tables(examples: &str, tables: &[String]) -> Result<Option<S
 struct ProposeRowsAsked {
     card: Value,
     changes: Vec<Value>,
+    #[serde(default)]
+    at: Option<String>,
 }
 
 fn propose_rows_takes() -> Value {
@@ -2136,6 +2175,7 @@ fn propose_rows_takes() -> Value {
         "type": "object",
         "properties": {
             "card": card_takes(),
+            "at": at_takes(),
             "changes": {
                 "type": "array",
                 "minItems": 1,
@@ -2184,9 +2224,13 @@ fn propose_rows_takes() -> Value {
 }
 
 /// Puts row changes on Today as one row, after trying them.
-async fn propose_rows(db: &Database, actor: &str, given: Value) -> Said {
+async fn propose_rows(db: &Database, actor: &str, given: Value, turn: Option<i64>) -> Said {
     let asked: ProposeRowsAsked = match arguments(given) {
         Ok(asked) => asked,
+        Err(said) => return said,
+    };
+    let time = match action_time(db, asked.at.as_deref(), turn) {
+        Ok(time) => time,
         Err(said) => return said,
     };
     let card = match card_text(&asked.card) {
@@ -2210,13 +2254,14 @@ async fn propose_rows(db: &Database, actor: &str, given: Value) -> Said {
         card,
         changes,
         held: false,
-        time: None,
+        time,
     };
-    match db.add_proposal(actor, proposal).await {
-        Ok(_) => Said::changed(
+    match (db.add_proposal(actor, proposal).await, time) {
+        (Ok(_), Some(time)) => Said::changed(waits_until(db, time.at)),
+        (Ok(_), None) => Said::changed(
             "The row changes now wait on Today for a person's yes. Nothing changes until then.",
         ),
-        Err(error) => broke(error),
+        (Err(error), _) => broke(error),
     }
 }
 

@@ -401,7 +401,7 @@ fn not_there(id: i64) -> String {
 }
 
 /// A row as the page shows it.
-fn shown(row: ActionRow) -> ScheduledRow {
+pub(crate) fn shown(row: ActionRow) -> ScheduledRow {
     let state = match row.status {
         _ if row.running => ScheduledState::Running,
         ProposalStatus::Failed => ScheduledState::Failed,
