@@ -6,10 +6,12 @@ use std::f32::consts::FRAC_PI_2;
 
 use blank_theme::ActiveTheme;
 use gpui::{
-    AnyElement, Context, Div, EventEmitter, FontWeight, IntoElement, Render, ScrollHandle,
-    SharedString, Transformation, Window, WindowControlArea, div, prelude::*, px, radians, svg,
+    AnyElement, App, Context, Div, ElementId, EventEmitter, FontWeight, IntoElement, KeyBinding,
+    MouseButton, NoAction, Render, ScrollHandle, SharedString, Stateful, Transformation, Window,
+    WindowControlArea, div, prelude::*, px, radians, svg,
 };
 
+use crate::charts::{BODY, ChartText, META, text_width};
 use crate::motion::{Fade, GLIDE, GlideValue};
 use crate::sizes::{CORNER_CONTROL, SIDEBAR_WIDTH, TOP_BAR_HEIGHT};
 use crate::{Button, Logo, TextStyles, TooltipExt, icons};
@@ -20,6 +22,8 @@ const LOGO_HEIGHT: f32 = 18.0;
 const ROW: f32 = 26.0;
 /// How far the rows stand from the sides.
 const SIDE: f32 = 8.0;
+/// How large the icon of a place is.
+const ICON: f32 = 15.0;
 /// The line inside a row that shows where the keyboard is.
 const RING: f32 = 2.0;
 /// The height of a group's name with the room over and under it. The first has less over it.
@@ -161,6 +165,44 @@ impl OpenMark {
     }
 }
 
+/// Registers the sidebar's key bindings (key context "Sidebar"). Call once at start-up.
+pub fn bind_sidebar_keys(cx: &mut App) {
+    // Enter presses the row that has the keyboard, whatever it does elsewhere in the window.
+    cx.bind_keys([KeyBinding::new("enter", NoAction, Some("Sidebar"))]);
+}
+
+/// Something in the sidebar that can be pressed, also with the keyboard. Its line shows where
+/// the keyboard is. A press with the mouse leaves the keyboard where it was.
+fn pressable(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
+    let focus = cx.theme().colors.focus;
+    div()
+        .id(id)
+        .tab_index(0)
+        .border(px(RING))
+        .border_color(gpui::transparent_black())
+        .focus_visible(move |style| style.border_color(focus))
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+}
+
+/// Whether the name of a row is cut off.
+fn is_cut(row: &SidebarRow, window: &Window, cx: &App) -> bool {
+    let wide = |words: &str, style: ChartText, weight| {
+        let style = ChartText { weight, ..style };
+        text_width(window, words, style, cx.theme().colors.ink).as_f32() + SIDE
+    };
+    let count = row.count.as_ref().map_or(0.0, |count| {
+        let bold = if row.waits {
+            FontWeight::SEMIBOLD
+        } else {
+            META.weight
+        };
+        wide(count, META, bold)
+    });
+    let icon = row.icon.map_or(0.0, |_| ICON + SIDE);
+    let room = SIDEBAR_WIDTH - 1.0 - 4.0 * SIDE;
+    wide(&row.name, BODY, FontWeight::MEDIUM) - SIDE + icon + count > room
+}
+
 /// The sidebar of one window.
 #[derive(Default)]
 pub struct Sidebar {
@@ -230,17 +272,17 @@ impl Sidebar {
     /// logo. The window is moved by it.
     fn top(&self, cx: &mut Context<Self>) -> Div {
         let colors = cx.theme().colors;
-        let hide = div()
-            .id("sidebar-hide")
+        let button = Button::new("sidebar-hide-button", "")
+            .quiet()
+            .soft()
+            .icon_only(icons::PANEL_LEFT);
+        let hide = pressable("sidebar-hide", cx)
+            .m(px(-RING))
+            .rounded(px(CORNER_CONTROL + RING))
             .with_tooltip("Hide sidebar")
             .occlude()
-            .child(
-                Button::new("sidebar-hide-button", "")
-                    .quiet()
-                    .soft()
-                    .icon_only(icons::PANEL_LEFT)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::Hidden))),
-            );
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::Hidden)))
+            .child(button);
         div()
             .flex_none()
             .window_control_area(WindowControlArea::Drag)
@@ -272,27 +314,27 @@ impl Sidebar {
         self.content.open.as_ref() == Some(&row.key)
     }
 
-    fn row(&self, row: &SidebarRow, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&self, row: &SidebarRow, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
         let open = self.is_open(row);
         let soft = if open { colors.soft_on } else { colors.soft };
         let key = row.key.clone();
-        div()
-            .id(row.key.clone())
+        pressable(row.key.clone(), cx)
             .flex()
             .flex_none()
             .items_center()
             .gap(px(8.0))
             .h(px(ROW))
             .px(px(SIDE - RING))
-            .border(px(RING))
-            .border_color(gpui::transparent_black())
             .rounded(px(CORNER_CONTROL))
             .cursor_pointer()
             .when(!open, |this| this.hover(|style| style.bg(colors.band_over)))
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(SidebarEvent::Opened(key.clone()))))
+            .when(is_cut(row, window, cx), |this| {
+                this.with_tooltip(row.name.clone())
+            })
             .when_some(row.icon, |this, icon| {
-                let icon = svg().data(icon).flex_none().size(px(15.0));
+                let icon = svg().data(icon).flex_none().size(px(ICON));
                 this.child(icon.text_color(soft))
             })
             .child(
@@ -337,9 +379,9 @@ impl Sidebar {
             .text_color(colors.soft)
             .group_hover(key.clone(), |style| style.text_color(colors.ink))
             .with_transformation(turned);
-        let name = div()
-            .id(key.clone())
+        let name = pressable(key.clone(), cx)
             .group(key.clone())
+            .m(px(-RING))
             .flex()
             .items_center()
             .gap(px(3.0))
@@ -402,7 +444,7 @@ impl Sidebar {
                 let drawn = div()
                     .flex_none()
                     .h(px(ROW * share))
-                    .child(self.row(row, cx));
+                    .child(self.row(row, window, cx));
                 shown.push(if share < 1.0 {
                     drawn.overflow_hidden().opacity(share).into_any_element()
                 } else {
@@ -421,11 +463,15 @@ impl Render for Sidebar {
         let places = &self.content.places;
         let in_places = places.iter().position(|row| self.is_open(row));
         let in_places = in_places.map(|index| (places[index].key.clone(), ROW * index as f32));
-        let places: Vec<AnyElement> = places.iter().map(|row| self.row(row, cx)).collect();
+        let places: Vec<AnyElement> = places.iter().map(|row| self.row(row, window, cx)).collect();
         let (groups, in_groups) = self.groups(window, cx);
         let in_last = self.content.last.as_ref().filter(|row| self.is_open(row));
         let in_last = in_last.map(|row| (row.key.clone(), OVER_LAST));
-        let last = self.content.last.as_ref().map(|row| self.row(row, cx));
+        let last = self
+            .content
+            .last
+            .as_ref()
+            .map(|row| self.row(row, window, cx));
         let [places_mark, groups_mark, last_mark] = &mut self.marks;
         let places_mark = places_mark.draw(in_places, still, window, cx);
         let groups_mark = groups_mark.draw(in_groups, still, window, cx);
@@ -438,6 +484,7 @@ impl Render for Sidebar {
             .w(px(SIDEBAR_WIDTH))
             .h_full()
             .bg(colors.band)
+            .key_context("Sidebar")
             .border_r_1()
             .border_color(colors.line)
             .child(self.top(cx))
