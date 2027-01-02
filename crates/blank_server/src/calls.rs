@@ -389,6 +389,15 @@ pub(crate) async fn answer(
                 let id = decision.proposal;
                 let db = open(&caller)?;
                 let login = db.person().to_string();
+                let timed = match crate::scheduled::approve(shared, &db, id).await {
+                    Ok(None) => None,
+                    Ok(Some((outcome, at))) => Some((Ok(outcome), at)),
+                    Err(error) => Some((Err(error), None)),
+                };
+                if let Some((outcome, at)) = timed {
+                    let answer = decided(shared, "approve", id, outcome).await?;
+                    return Ok(Decided { at, ..answer });
+                }
                 let decision = WhatsAppDecision::Approve;
                 let outcome = match today::decide(shared, &caller, &db, id, decision).await {
                     Ok(None) => db.approve_proposal(id, login).await,
@@ -404,13 +413,25 @@ pub(crate) async fn answer(
                 let id = decision.proposal;
                 let db = open(&caller)?;
                 let login = db.person().to_string();
+                if crate::scheduled::undo(shared, &db, id)
+                    .await
+                    .map_err(failed)?
+                {
+                    let done = DecisionOutcome {
+                        outcome: Outcome::Done,
+                        tell: vec![login],
+                    };
+                    return decided(shared, "undo", id, Ok(done)).await;
+                }
                 let decision = WhatsAppDecision::Undo;
                 let outcome = match today::decide(shared, &caller, &db, id, decision).await {
                     Ok(None) => db.undo_proposal(id, login).await,
                     Ok(Some(outcome)) => Ok(outcome),
                     Err(error) => Err(error),
                 };
-                decided(shared, "undo", id, outcome).await
+                let answer = decided(shared, "undo", id, outcome).await;
+                crate::scheduled::tell(shared, db.person(), Notice::Scheduled);
+                answer
             })
             .await
         }
@@ -420,7 +441,9 @@ pub(crate) async fn answer(
                 let db = open(&caller)?;
                 let person = db.person().to_string();
                 let outcome = db.withdraw_proposal(id, person).await;
-                decided(shared, "withdraw", id, outcome).await
+                let answer = decided(shared, "withdraw", id, outcome).await;
+                crate::scheduled::tell(shared, db.person(), Notice::Scheduled);
+                answer
             })
             .await
         }
@@ -910,7 +933,7 @@ fn find_failed(error: anyhow::Error) -> Failure {
 }
 
 /// Says how a decision went, and tells every window that the workspace changed.
-async fn decided(
+pub(crate) async fn decided(
     shared: &Shared,
     what: &'static str,
     id: i64,

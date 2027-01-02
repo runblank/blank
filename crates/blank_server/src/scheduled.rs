@@ -9,7 +9,8 @@ use std::{
 use anyhow::Context;
 use blank_core::{ItemState, Moment, TodayItem, why_not};
 use blank_db::{
-    Action, ActionEnd, ActionPart, ActionRow, Database, DueAction, DueWork, ProposalStatus, Stop,
+    Action, ActionAgreed, ActionEnd, ActionPart, ActionRow, Database, DecisionOutcome, DueAction,
+    DueWork, Outcome, ProposalStatus, Stop,
 };
 use blank_protocol::{
     AskedWords, Decided, Decision, Failure, Method, Notice, Progress, Reschedule, ScheduledAction,
@@ -20,7 +21,7 @@ use serde_json::Value;
 use tokio::sync::{Notify, watch};
 
 use crate::{
-    calls::{failed, open, reply},
+    calls::{decided, failed, open, reply},
     person::Person,
     shared::{Caller, Shared},
     whatsapp::library::today,
@@ -32,6 +33,9 @@ const LOOKS_AT_LEAST: Duration = Duration::from_secs(20);
 
 /// The shortest wait, for a time that is almost there.
 const SOON: Duration = Duration::from_millis(10);
+
+/// How long an answer waits for an action to begin or to stop. It goes on by itself after that.
+const ANSWERS_WITHIN: Duration = Duration::from_secs(5);
 
 /// What the server keeps of the actions with a time.
 #[derive(Default)]
@@ -60,6 +64,14 @@ impl Scheduler {
     fn now_runs(&self, running: Option<(i64, watch::Sender<bool>)>) {
         *self.running.lock().unwrap_or_else(PoisonError::into_inner) = running;
         self.moved.send_modify(|moved| *moved += 1);
+    }
+
+    /// Tells an action that runs to stop.
+    fn stop(&self, id: i64) {
+        let running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, stop)) = running.as_ref().filter(|(runs, _)| *runs == id) {
+            stop.send_replace(true);
+        }
     }
 }
 
@@ -168,6 +180,114 @@ pub(crate) fn tell(shared: &Shared, login: &str, notice: Notice) {
     }
 }
 
+/// A person says yes to a row. Nothing when the row has no time. One whose time has passed runs
+/// at once, and the answer comes when it is over; any other waits, and the answer has its time.
+pub(crate) async fn approve(
+    shared: &Arc<Shared>,
+    db: &Database,
+    id: i64,
+) -> anyhow::Result<Option<(DecisionOutcome, Option<i64>)>> {
+    let mut moved = shared.scheduled.moved.subscribe();
+    let at = match db.agree_to_action(id).await? {
+        ActionAgreed::NoTime => return Ok(None),
+        ActionAgreed::Decided => anyhow::bail!("row {id} on Today was decided before"),
+        ActionAgreed::Waits(at) => Some(at),
+        ActionAgreed::Due => None,
+    };
+    shared.scheduled.wake();
+    tell(shared, db.person(), Notice::Scheduled);
+    let tell = vec![db.person().to_string()];
+    let done = |outcome| DecisionOutcome { outcome, tell };
+    if at.is_some() {
+        return Ok(Some((done(Outcome::Done), at)));
+    }
+    loop {
+        let action = db.action(id).await?;
+        let action = action.context("the action went back to Today")?;
+        match action.row.status {
+            ProposalStatus::Approved => return Ok(Some((done(Outcome::Done), None))),
+            ProposalStatus::Failed => {
+                let why = why_not(action.error.as_deref().unwrap_or_default(), false);
+                return Ok(Some((done(Outcome::Failed(why)), None)));
+            }
+            _ => moved.changed().await.context("the server stops")?,
+        }
+    }
+}
+
+/// Takes the yes to a row back that still waits for its time. Gives whether there was one.
+pub(crate) async fn undo(shared: &Shared, db: &Database, id: i64) -> anyhow::Result<bool> {
+    let back = db.disagree_to_action(id).await?;
+    if back {
+        shared.scheduled.wake();
+        tell(shared, db.person(), Notice::Scheduled);
+    }
+    Ok(back)
+}
+
+/// Waits a short while until the action stands as it should.
+async fn until(
+    db: &Database,
+    moved: &mut watch::Receiver<u64>,
+    id: i64,
+    stands: impl Fn(&ActionRow) -> bool,
+) -> anyhow::Result<()> {
+    let waits = async {
+        while db
+            .action(id)
+            .await?
+            .is_some_and(|found| !stands(&found.row))
+        {
+            moved.changed().await.context("the server stops")?;
+        }
+        Ok(())
+    };
+    tokio::time::timeout(ANSWERS_WITHIN, waits)
+        .await
+        .unwrap_or(Ok(()))
+}
+
+/// Lets an action run now, and answers once it has begun.
+async fn run_now(shared: &Shared, db: &Database, id: i64) -> anyhow::Result<DecisionOutcome> {
+    let mut moved = shared.scheduled.moved.subscribe();
+    let outcome = db.run_action_now(id).await?;
+    if outcome.outcome == Outcome::Done {
+        shared.scheduled.wake();
+        let begun = |row: &ActionRow| row.running || row.status != ProposalStatus::Scheduled;
+        until(db, &mut moved, id, begun).await?;
+    }
+    Ok(outcome)
+}
+
+/// Stops an action that runs, and answers once it has ended. What can't be stopped any more
+/// ends as it ends.
+async fn stop(shared: &Shared, db: &Database, id: i64) -> anyhow::Result<DecisionOutcome> {
+    let mut moved = shared.scheduled.moved.subscribe();
+    let tell = vec![db.person().to_string()];
+    let found = db.action(id).await?;
+    let outcome = match found {
+        None => Outcome::Failed(not_there(id)),
+        Some(_) => {
+            shared.scheduled.stop(id);
+            until(db, &mut moved, id, |row| !row.running).await?;
+            Outcome::Done
+        }
+    };
+    Ok(DecisionOutcome { outcome, tell })
+}
+
+/// Moves an action to another time.
+pub(crate) async fn reschedule(
+    shared: &Shared,
+    db: &Database,
+    id: i64,
+    at: i64,
+) -> anyhow::Result<DecisionOutcome> {
+    let outcome = db.move_action(id, at).await?;
+    shared.scheduled.wake();
+    Ok(outcome)
+}
+
 /// Whether this is a call about actions with a time.
 pub(crate) fn is_call(method: &str) -> bool {
     [call::Scheduled::NAME, call::ScheduledAction::NAME].contains(&method) || changes(method)
@@ -186,7 +306,7 @@ pub(crate) fn changes(method: &str) -> bool {
 
 /// Answers one call about actions with a time, as the person who asks.
 pub(crate) async fn answer(
-    _shared: &Arc<Shared>,
+    shared: &Arc<Shared>,
     caller: Caller,
     method: &str,
     params: Value,
@@ -218,25 +338,33 @@ pub(crate) async fn answer(
         }
         call::Reschedule::NAME => {
             reply::<call::Reschedule, _, _>(params, |asked: Reschedule| async move {
-                Ok(not_there(asked.proposal))
+                let moved = reschedule(shared, &db, asked.proposal, asked.at).await;
+                let at = Some(asked.at);
+                let moved = said(shared, "reschedule", asked.proposal, moved).await?;
+                let at = at.filter(|_| moved.done);
+                Ok(Decided { at, ..moved })
             })
             .await
         }
         call::RunNow::NAME => {
             reply::<call::RunNow, _, _>(params, |asked: Decision| async move {
-                Ok(not_there(asked.proposal))
+                let runs = run_now(shared, &db, asked.proposal).await;
+                said(shared, "run_now", asked.proposal, runs).await
             })
             .await
         }
         call::StopAction::NAME => {
             reply::<call::StopAction, _, _>(params, |asked: Decision| async move {
-                Ok(not_there(asked.proposal))
+                let stopped = stop(shared, &db, asked.proposal).await;
+                said(shared, "stop_action", asked.proposal, stopped).await
             })
             .await
         }
         call::PutBack::NAME => {
             reply::<call::PutBack, _, _>(params, |asked: Decision| async move {
-                Ok(not_there(asked.proposal))
+                let back = db.put_action_back(asked.proposal).await;
+                shared.scheduled.wake();
+                said(shared, "put_back", asked.proposal, back).await
             })
             .await
         }
@@ -247,13 +375,27 @@ pub(crate) async fn answer(
     }
 }
 
-/// The answer about a row this person doesn't have.
-fn not_there(id: i64) -> Decided {
-    Decided {
-        done: false,
-        refusal: Some(format!("There is no row with number {id}.")),
-        at: None,
+/// Says how a change to an action went, and has the person's windows read it again.
+async fn said(
+    shared: &Shared,
+    what: &'static str,
+    id: i64,
+    outcome: anyhow::Result<DecisionOutcome>,
+) -> Result<Decided, Failure> {
+    let people = match &outcome {
+        Ok(outcome) => outcome.tell.clone(),
+        Err(_) => Vec::new(),
+    };
+    let answer = decided(shared, what, id, outcome).await?;
+    for login in people {
+        tell(shared, &login, Notice::Scheduled);
     }
+    Ok(answer)
+}
+
+/// What is said about a row this person doesn't have.
+fn not_there(id: i64) -> String {
+    format!("There is no row with number {id}.")
 }
 
 /// A row as the page shows it.
