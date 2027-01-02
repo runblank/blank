@@ -80,11 +80,8 @@ pub(crate) async fn keep_places(
     let moves = after.iter().filter_map(|(what, stands)| {
         let stood = now.get(what)?;
         let moves = known.get(what) == Some(stands) && stood != stands;
-        moves.then(|| {
-            serde_json::json!({
-                "page": what.0, "id": what.1, "group": stood.0, "order": stood.1,
-            })
-        })
+        let kind = if what.0 { "page" } else { "list" };
+        moves.then(|| serde_json::json!({kind: what.1, "group": stood.0, "order": stood.1}))
     });
     let moves: Vec<serde_json::Value> = moves.collect();
     if moves.is_empty() {
@@ -181,14 +178,12 @@ async fn move_in_tx(
         return Ok(refused(crate::NOT_SAVED));
     };
     let moves = moved.changes.iter().filter_map(|change| {
-        let (page, id) = match &change.place {
-            Place::Page(id) => (true, id),
-            Place::List(id) => (false, id),
+        let (kind, id) = match &change.place {
+            Place::Page(id) => ("page", id),
+            Place::List(id) => ("list", id),
             _ => return None,
         };
-        Some(serde_json::json!({
-            "page": page, "id": id, "group": change.group, "order": change.order,
-        }))
+        Some(serde_json::json!({kind: id, "group": change.group, "order": change.order}))
     });
     let moves: Vec<serde_json::Value> = moves.collect();
     let changed = !moves.is_empty();

@@ -271,6 +271,12 @@ impl DryRun {
     }
 }
 
+/// Whether two comments hold the same settings, written in another way.
+fn same_settings(before: &str, after: &str) -> bool {
+    let before = blank_core::parse_json(before).filter(|settings| settings.is_object());
+    before.is_some() && before == blank_core::parse_json(after)
+}
+
 /// Compares two org schema listings by `(kind, name)`.
 pub(crate) fn compare(before: &[SchemaItem], after: &[SchemaItem]) -> Vec<SchemaChange> {
     use std::collections::{BTreeMap, BTreeSet};
@@ -313,7 +319,9 @@ pub(crate) fn compare(before: &[SchemaItem], after: &[SchemaItem]) -> Vec<Schema
                 after: None,
             }),
             (Some(before_definition), Some(after_definition))
-                if before_definition != after_definition =>
+                if before_definition != after_definition
+                    && !(kind == "comment"
+                        && same_settings(before_definition, after_definition)) =>
             {
                 changes.push(SchemaChange {
                     change: ChangeKind::Altered,
