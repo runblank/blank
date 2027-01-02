@@ -1,12 +1,17 @@
 //! The scheduled actions as the store reads them, and what a person does with one.
 
+use std::{future::Future, time::Duration};
+
 use blank_protocol::{
     Decided, Decision, Nothing, Reschedule, ScheduledAction, ScheduledOf, ScheduledRows,
     call::{self, Method},
 };
-use gpui::{App, AppContext, Context, Task};
+use gpui::{App, AppContext, Context, FutureExt, Task};
 
-use crate::store::{Store, StoreEvent};
+use crate::store::{Store, StoreEvent, log_decision};
+
+/// How long an action that runs at once may keep Today from being read again.
+const WAITS: Duration = Duration::from_secs(1);
 
 /// The reading of Today that the news of an action asks for.
 #[derive(Default)]
@@ -119,6 +124,14 @@ impl Store {
                 let asked = Reschedule { proposal: id, at };
                 self.write("reschedule", id, link.call::<call::Reschedule>(asked), cx)
             }
+            ActionStep::Approve
+                if self
+                    .today()
+                    .iter()
+                    .any(|row| row.id == id && row.at.is_some()) =>
+            {
+                self.approve_action(id, link.call::<call::Approve>(asked), cx)
+            }
             ActionStep::Approve => self.write("approve", id, link.call::<call::Approve>(asked), cx),
             ActionStep::Run => self.write("run now", id, link.call::<call::RunNow>(asked), cx),
             ActionStep::Stop => self.write("stop", id, link.call::<call::StopAction>(asked), cx),
@@ -127,6 +140,35 @@ impl Store {
                 self.write("put back", id, link.call::<call::PutBack>(asked), cx)
             }
             ActionStep::Undo => self.write("undo", id, link.call::<call::Undo>(asked), cx),
+        })
+    }
+
+    /// Says yes to an action with a time. The answer about one that runs at once comes when it
+    /// is over, which can take minutes. Nothing else is read for a moment only: after that
+    /// Today shows that it isn't done yet.
+    fn approve_action(
+        &mut self,
+        id: i64,
+        asked: impl Future<Output = anyhow::Result<Decided>> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<anyhow::Result<Decided>> {
+        let mut answer = cx.background_spawn(asked);
+        let world = self.begin_write();
+        cx.spawn(async move |this, cx| {
+            let quick = (&mut answer).with_timeout(WAITS, cx.background_executor());
+            let quick = quick.await;
+            let read = |store: &mut Store, cx: &mut Context<Store>| store.end_write(world, cx);
+            this.update(cx, read).ok();
+            let result = match quick {
+                Ok(result) => result,
+                Err(_) => {
+                    let result = answer.await;
+                    this.update(cx, |store, cx| store.read(cx)).ok();
+                    result
+                }
+            };
+            log_decision("approve", id, &result);
+            result
         })
     }
 }

@@ -3182,33 +3182,31 @@ impl Store {
         work: impl Future<Output = anyhow::Result<Decided>> + 'static,
         cx: &mut Context<Self>,
     ) -> Task<anyhow::Result<Decided>> {
-        self.writes += 1;
-        let world = self.world;
-        // A read that started before this decision would show the row as it was.
-        self.reading = None;
+        let world = self.begin_write();
         cx.spawn(async move |this, cx| {
             let result = work.await;
-            match &result {
-                Ok(decided) if decided.done => {}
-                Ok(_) => tracing::warn!(what, id, "the workspace refused a decision"),
-                Err(error) => {
-                    tracing::error!(what, id, reason = %format!("{error:#}"), "a decision could not be carried out")
-                }
-            }
-            this.update(cx, |store: &mut Store, cx| {
-                // Those of a workspace that was left are not counted any more.
-                if store.world == world {
-                    store.written(cx);
-                }
-            })
-            .ok();
+            log_decision(what, id, &result);
+            this.update(cx, |store: &mut Store, cx| store.end_write(world, cx))
+                .ok();
             result
         })
     }
 
-    fn written(&mut self, cx: &mut Context<Self>) {
-        self.writes -= 1;
-        self.read(cx);
+    /// Counts a decision that is under way. Gives the workspace it is made in.
+    pub(crate) fn begin_write(&mut self) -> u64 {
+        self.writes += 1;
+        // A read that started before this decision would show the row as it was.
+        self.reading = None;
+        self.world
+    }
+
+    /// Takes that a decision is over, and reads the workspace again.
+    pub(crate) fn end_write(&mut self, world: u64, cx: &mut Context<Self>) {
+        // Those of a workspace that was left are not counted any more.
+        if self.world == world {
+            self.writes -= 1;
+            self.read(cx);
+        }
     }
 
     /// Whether a read or a decision is still under way.
@@ -3547,6 +3545,17 @@ impl Store {
         };
         let link = self.open_link()?.clone();
         Some(cx.background_spawn(async move { link.call::<call::History>(asked).await }))
+    }
+}
+
+/// Writes down when a decision was not carried out.
+pub(crate) fn log_decision(what: &'static str, id: i64, result: &anyhow::Result<Decided>) {
+    match result {
+        Ok(decided) if decided.done => {}
+        Ok(_) => tracing::warn!(what, id, "the workspace refused a decision"),
+        Err(error) => {
+            tracing::error!(what, id, reason = %format!("{error:#}"), "a decision could not be carried out")
+        }
     }
 }
 
