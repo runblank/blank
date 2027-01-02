@@ -6,12 +6,12 @@ use std::rc::Rc;
 use blank_core::{Place, TodayItem, Workspace};
 use blank_theme::ActiveTheme;
 use blank_ui::motion::{Appear, GlideValue, OPEN, QUICK};
-use blank_ui::sizes::{CORNER_CONTAINER, TOP_BAR_HEIGHT};
+use blank_ui::sizes::{CORNER_CONTAINER, CORNER_CONTROL, TOP_BAR_HEIGHT};
 use blank_ui::{Button, TextStyles, TopBarBounds, icons};
 use gpui::{
-    AnyElement, App, Bounds, BoxShadow, Context, Div, Entity, EntityId, EventEmitter, FocusHandle,
-    Focusable, Hsla, IntoElement, Pixels, Render, Size, Window, WindowControlArea, canvas, div,
-    fill, point, prelude::*, px, size,
+    AnyElement, App, BorderStyle, Bounds, BoxShadow, Context, Div, Entity, EntityId, EventEmitter,
+    FocusHandle, Focusable, Hsla, IntoElement, Pixels, Render, Size, Window, WindowControlArea,
+    canvas, div, fill, point, prelude::*, px, quad, size, transparent_black,
 };
 
 use crate::actions::{TourClose, TourNext};
@@ -26,11 +26,11 @@ const WINDOW_MARGIN: f32 = 8.0;
 const TAB_BOX_SIDE: f32 = 8.0;
 const TAB_BOX_HEIGHT: f32 = 28.0;
 /// How far the box grows past the bar's field and the plus.
-const FIELD_BOX_GROW: f32 = 4.0;
-const PLUS_BOX_GROW: f32 = 3.0;
+const FIELD_BOX_GROW: f32 = 2.0;
+const PLUS_BOX_GROW: f32 = 1.0;
 /// How close a box may come to the window's edge.
 const BOX_MARGIN: f32 = 4.0;
-/// How wide the box's line is, on its own edge.
+/// How wide the line around the bright part is.
 const BOX_LINE: f32 = 2.0;
 /// A card under a tab sits this far under the top bar.
 const TAB_CARD_GAP: f32 = 12.0;
@@ -676,71 +676,26 @@ fn paint_scrim(
     line: Hsla,
     window: &mut Window,
 ) {
-    let mut paint = |x: Pixels, y: Pixels, w: Pixels, h: Pixels| {
-        if w > px(0.0) && h > px(0.0) {
-            window.paint_quad(fill(Bounds::new(point(x, y), size(w, h)), color));
-        }
-    };
     let Some(bright) = bright else {
-        paint(
-            bounds.left(),
-            bounds.top(),
-            bounds.size.width,
-            bounds.size.height,
-        );
+        window.paint_quad(fill(bounds, color));
         return;
     };
-    let left = bright.left().max(bounds.left()).min(bounds.right());
-    let right = bright.right().max(bounds.left()).min(bounds.right());
-    let top = bright.top().max(bounds.top()).min(bounds.bottom());
-    let bottom = bright.bottom().max(bounds.top()).min(bounds.bottom());
-    if left >= right || top >= bottom {
-        paint(
-            bounds.left(),
-            bounds.top(),
-            bounds.size.width,
-            bounds.size.height,
-        );
-        return;
-    }
-    paint(
-        bounds.left(),
-        bounds.top(),
-        bounds.size.width,
-        top - bounds.top(),
-    );
-    paint(
-        bounds.left(),
-        bottom,
-        bounds.size.width,
-        bounds.bottom() - bottom,
-    );
-    paint(bounds.left(), top, left - bounds.left(), bottom - top);
-    paint(right, top, bounds.right() - right, bottom - top);
-    let width = right - left;
-    let height = bottom - top;
-    let line = |x: Pixels, y: Pixels, w: Pixels, h: Pixels, window: &mut Window| {
-        if w > px(0.0) && h > px(0.0) {
-            window.paint_quad(fill(Bounds::new(point(x, y), size(w, h)), line));
-        }
+    // One line all around that is so wide that it covers the rest of the window. Its inner
+    // edge has round corners.
+    let corner = px(CORNER_CONTROL);
+    let wide = bounds.size.width.max(bounds.size.height);
+    let mut around = |by: Pixels, color: Hsla| {
+        window.paint_quad(quad(
+            bright.dilate(by),
+            corner + by,
+            transparent_black(),
+            by,
+            color,
+            BorderStyle::default(),
+        ));
     };
-    let thickness = px(BOX_LINE).min(width * 0.5).min(height * 0.5);
-    line(left, top, width, thickness, window);
-    line(left, bottom - thickness, width, thickness, window);
-    line(
-        left,
-        top + thickness,
-        thickness,
-        height - thickness * 2.0,
-        window,
-    );
-    line(
-        right - thickness,
-        top + thickness,
-        thickness,
-        height - thickness * 2.0,
-        window,
-    );
+    around(wide, color);
+    around(px(BOX_LINE), line);
 }
 
 #[cfg(test)]
