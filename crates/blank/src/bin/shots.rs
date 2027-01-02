@@ -15803,6 +15803,13 @@ mod macos {
         ]
     }
 
+    /// The keys that go through the sidebar of a sample page's window first, and then `keys`.
+    macro_rules! past_the_sidebar {
+        ($keys:literal) => {
+            concat!("tab tab tab tab tab tab tab tab tab tab ", $keys)
+        };
+    }
+
     fn key_scenes() -> Vec<KeyScene> {
         vec![
             KeyScene {
@@ -16067,31 +16074,31 @@ mod macos {
                 name: "page-number-tile-focused",
                 size: (1440.0, 900.0),
                 build: page_number_tile_keys,
-                keys: "tab",
+                keys: past_the_sidebar!("tab"),
             },
             KeyScene {
                 name: "page-number-tile-enter",
                 size: (1440.0, 900.0),
                 build: page_number_tile_keys,
-                keys: "tab enter",
+                keys: past_the_sidebar!("tab enter"),
             },
             KeyScene {
                 name: "page-action-held",
                 size: (1440.0, 900.0),
                 build: page_board_keys_scene,
-                keys: "tab tab tab",
+                keys: past_the_sidebar!("tab tab tab"),
             },
             KeyScene {
                 name: "page-board-keys",
                 size: (1440.0, 900.0),
                 build: page_board_keys_scene,
-                keys: "tab down right",
+                keys: past_the_sidebar!("tab down right"),
             },
             KeyScene {
                 name: "page-board-menu",
                 size: (1440.0, 900.0),
                 build: page_board_keys_scene,
-                keys: "tab down space",
+                keys: past_the_sidebar!("tab down space"),
             },
             KeyScene {
                 name: "sheet-edit-tab",
