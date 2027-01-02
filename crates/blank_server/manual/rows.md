@@ -33,7 +33,8 @@ are applied in order, all of them or none.
 `propose_rows` tries the changes first and keeps nothing of the trial. It refuses, and
 says why, when they would not work: a column that does not exist, a value that is
 needed and missing, a rule of the table that is broken. Then the changes wait on Today
-under your card (the guide on `cards`). One proposal holds at most 200 changes.
+under your card (the guide on `cards`). One proposal holds at most 200 changes. With `at`
+they are made at a later time, by Blank itself (the guide on `scheduling`).
 
 Approving applies them. Undoing puts every row back as it was, and is refused for a row
 that was changed again in the meantime.

@@ -21,7 +21,9 @@ not know that there is a database.
 ## Always
 
 - `"name"`: who or what the row is about, as the person names it: a customer, a job.
-  For a change to the workspace itself, name what it adds: "Suppliers list".
+  For a change to the workspace itself, name what it adds: "Suppliers list". With a time
+  (the topic `scheduling`) it says what will happen, as the person would say it: "Raise
+  service prices by 5%".
 - `"plan"`: what approving will do, in one or two sentences that start with a verb.
 
 ## When they help
@@ -40,6 +42,10 @@ not know that there is a database.
 - `"facts"`: labels and values read from the source. The card of a new list or page that
   stands under a group says which: `{"label": "Group", "value": "Work"}`.
 - `"lines"`: what a batch covers, one line each. `"more"` is a closing line under them.
+- `"table"`: what changes, as a small table: `{"columns": ["Service", "Now", "After"],
+  "rows": [["Gutter cleaning", "$180", "$189"]], "more": "33 more services"}`. Give one to
+  everything with a time, because the person opens it again later. At most about 8 rows;
+  `"more"` says what is left out.
 - `"tour"`: only on a new workspace's card; the topic `start` says how.
 
 Write every value ready to read: "Jan 4", "$6,500". Use sentence case and the person's

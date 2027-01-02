@@ -29,13 +29,14 @@ const FILES_CLOUD: &str = concat!(
     include_str!("../manual/files_cloud.md")
 );
 /// The manual's topics, by name.
-const TOPICS: [(&str, &str); 14] = [
+const TOPICS: [(&str, &str); 15] = [
     ("lists", include_str!("../manual/lists.md")),
     ("sheets", include_str!("../manual/sheets.md")),
     ("facts", include_str!("../manual/facts.md")),
     ("changes", include_str!("../manual/changes.md")),
     ("rows", include_str!("../manual/rows.md")),
     ("cards", include_str!("../manual/cards.md")),
+    ("scheduling", include_str!("../manual/scheduling.md")),
     ("editing", include_str!("../manual/editing.md")),
     ("layout", include_str!("../manual/layout.md")),
     ("pages", include_str!("../manual/pages.md")),

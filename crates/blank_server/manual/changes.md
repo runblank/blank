@@ -12,7 +12,8 @@ rolled back. A change is refused when a script fails, or when after down anythin
 the change would add, remove or alter. Call it until the change passes. Its answer then
 ends with a number for what was tried. Call `propose_change` once with that number in
 `tried`: it tries the change again and puts it on Today. Do not send the scripts a
-second time. Blank keeps a tried change for half an hour; when it says it no longer has
+second time. With `at` it waits for that time once it is approved (the topic
+`scheduling`). Blank keeps a tried change for half an hour; when it says it no longer has
 one, send `up`, `down` and `rows` to `propose_change` yourself. Nothing changes until a
 person approves. Approving runs up. Undoing runs down, and is refused once rows were put
 into what the change made, so that nothing a person entered is lost.
