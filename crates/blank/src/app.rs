@@ -14,8 +14,8 @@ use blank_protocol::{AccountStanding, Changed, ContextItem, MailFolder, MailStan
 use blank_theme::ActiveTheme;
 use blank_ui::{
     BackLink, Button, HeaderScope, StepState, TextStyles, Toast, ToastEvent, ToastHolder,
-    ToastTone, TopBar, TopBarBounds, TopBarMark, TopBarNotice, TopBarStep, UI_FONT, ViewHeader,
-    WorkingRing, WorkingRingSize,
+    ToastTone, TopBar, TopBarBounds, TopBarMark, TopBarStep, UI_FONT, ViewHeader, WorkingRing,
+    WorkingRingSize,
     motion::{Appear, Leave, OPEN, QUICK, Side},
     ui_font_features,
 };
@@ -65,7 +65,7 @@ use crate::{
     store::{FirstRunStep, NOT_CONNECTED, Phase, Store, StoreEvent},
     today::{Today, TodayEvent},
     tour::{Tour, TourCard, TourEvent, first_run_cards},
-    update::{self, UpdateEvent, UpdatePhase, UpdateState, UpdateStatus},
+    update::{self, UpdateEvent, UpdateState, UpdateStatus},
     upgrade::{UpgradeEvent, UpgradeView},
     voice::{Voice, VoiceEvent},
     voice_pill::SETTINGS_LABEL,
@@ -6004,92 +6004,6 @@ impl Render for BlankWindow {
                 .active(place_shows && matches!(&place, Place::Scheduled))
                 .on_click(cx.listener(|this, _, _, cx| this.go_to_tab(Place::Scheduled, cx)));
             top_bar = top_bar.mark(scheduled);
-            if !self.preview && !self.settings.is_open() && self.file.is_none() {
-                if let Some(notice) = self.cloud_notice(cx) {
-                    match notice {
-                        CloudNotice::Reconnecting => {
-                            top_bar = top_bar.notice(TopBarNotice::new(
-                                "top-bar-cloud-reconnecting",
-                                "Reconnecting…",
-                            ));
-                        }
-                        CloudNotice::NoConnection => {
-                            let try_now = Button::new("top-bar-cloud-try-now", "Try now")
-                                .plain()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(store) = &this.store {
-                                        store.update(cx, |store, _| store.try_line_now());
-                                    }
-                                }));
-                            top_bar = top_bar.notice(
-                                TopBarNotice::new(
-                                    "top-bar-cloud-no-connection",
-                                    "No connection. Blank keeps trying.",
-                                )
-                                .button(try_now),
-                            );
-                        }
-                    }
-                } else if let Some(plan) = self.cloud_plan(cx) {
-                    match plan {
-                        CloudPlan::NotMoved => {
-                            let move_now = Button::new("top-bar-cloud-move-now", "Move now")
-                                .plain()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(store) = &this.store {
-                                        store.update(cx, |store, cx| store.start_move(cx));
-                                    }
-                                }));
-                            top_bar = top_bar.notice(
-                                TopBarNotice::new(
-                                    "top-bar-cloud-not-moved",
-                                    "Your business isn't on Cloud yet.",
-                                )
-                                .button(move_now),
-                            );
-                        }
-                        CloudPlan::Moved => {
-                            let open = Button::new("top-bar-cloud-open", "Open").plain().on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    if let Some(store) = &this.store {
-                                        store.update(cx, |store, cx| store.open_paid_cloud(cx));
-                                    }
-                                }),
-                            );
-                            top_bar = top_bar.notice(
-                                TopBarNotice::new(
-                                    "top-bar-cloud-moved",
-                                    "Your business is on Cloud.",
-                                )
-                                .button(open),
-                            );
-                        }
-                    }
-                } else if self.notice_needed(cx) {
-                    top_bar = top_bar.notice(
-                        TopBarNotice::new("top-bar-notice", "Connect your AI").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.open_settings_on(Some(SettingsPart::Ai), cx)
-                            }),
-                        ),
-                    );
-                } else {
-                    let update = self.update_status(cx);
-                    if let UpdatePhase::Ready { version } = update.phase {
-                        let restart = Button::new("top-bar-update-restart", "Restart")
-                            .plain()
-                            .disabled(update.restarting)
-                            .on_click(cx.listener(|this, _, _, cx| this.restart_into_update(cx)));
-                        top_bar = top_bar.notice(
-                            TopBarNotice::new(
-                                "top-bar-update-notice",
-                                format!("Blank {version} is ready."),
-                            )
-                            .button(restart),
-                        );
-                    }
-                }
-            }
             if !self.preview
                 && matches!(&place, Place::Today)
                 && self.sheets.is_empty()

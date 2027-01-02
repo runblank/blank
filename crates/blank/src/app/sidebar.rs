@@ -2,12 +2,13 @@
 
 use blank_core::Place;
 use blank_ui::{
-    Sidebar, SidebarContent, SidebarEvent, SidebarGroup, SidebarRow, icons,
+    Sidebar, SidebarContent, SidebarEvent, SidebarGroup, SidebarNote, SidebarRow, icons,
     motion::{OPEN, QUICK, Side},
 };
 use gpui::{AnyElement, App, Context, Entity, SharedString, Subscription, prelude::*};
 
 use super::{BlankWindow, grouped};
+use crate::{cloud::CloudNotice, plan::CloudPlan, settings::SettingsPart, update::UpdatePhase};
 
 const TODAY: &str = "today";
 const SCHEDULED: &str = "scheduled";
@@ -39,6 +40,40 @@ fn place_of(key: &str) -> Option<Place> {
         TODAY => Some(Place::Today),
         SCHEDULED => Some(Place::Scheduled),
         _ => None,
+    }
+}
+
+/// What the window has to say, and what a press on it does.
+#[derive(Clone, Debug, PartialEq)]
+enum Notice {
+    Reconnecting,
+    NoConnection,
+    Plan(CloudPlan),
+    ConnectAi,
+    Update { version: String, restarting: bool },
+}
+
+impl Notice {
+    fn note(&self) -> SidebarNote {
+        match self {
+            Self::Reconnecting => SidebarNote::new("Reconnecting…"),
+            Self::NoConnection => {
+                SidebarNote::new("No connection. Blank keeps trying.").button("Try now")
+            }
+            Self::Plan(CloudPlan::NotMoved) => {
+                SidebarNote::new("Your business isn't on Cloud yet.").button("Move now")
+            }
+            Self::Plan(CloudPlan::Moved) => {
+                SidebarNote::new("Your business is on Cloud.").button("Open")
+            }
+            Self::ConnectAi => SidebarNote::new("Connect your AI").pressed(),
+            Self::Update {
+                version,
+                restarting,
+            } => SidebarNote::new(format!("Blank {version} is ready."))
+                .button("Restart")
+                .off(*restarting),
+        }
     }
 }
 
@@ -77,10 +112,59 @@ impl BlankWindow {
                     }
                 }
             },
-            SidebarEvent::Hidden
-            | SidebarEvent::Shown
-            | SidebarEvent::NotePressed
-            | SidebarEvent::Folded(_) => {}
+            SidebarEvent::NotePressed => self.notice_pressed(cx),
+            SidebarEvent::Hidden | SidebarEvent::Shown | SidebarEvent::Folded(_) => {}
+        }
+    }
+
+    /// The one thing the window has to say: the most important, when there are several.
+    fn notice(&self, cx: &App) -> Option<Notice> {
+        if self.preview || self.settings.is_open() || self.file.is_some() {
+            return None;
+        }
+        if let Some(notice) = self.cloud_notice(cx) {
+            return Some(match notice {
+                CloudNotice::Reconnecting => Notice::Reconnecting,
+                CloudNotice::NoConnection => Notice::NoConnection,
+            });
+        }
+        if let Some(plan) = self.cloud_plan(cx) {
+            return Some(Notice::Plan(plan));
+        }
+        if self.notice_needed(cx) {
+            return Some(Notice::ConnectAi);
+        }
+        let update = self.update_status(cx);
+        let UpdatePhase::Ready { version } = update.phase else {
+            return None;
+        };
+        Some(Notice::Update {
+            version: version.to_string(),
+            restarting: update.restarting,
+        })
+    }
+
+    fn notice_pressed(&mut self, cx: &mut Context<Self>) {
+        let Some(notice) = self.notice(cx) else {
+            return;
+        };
+        match notice {
+            Notice::Reconnecting => {}
+            Notice::ConnectAi => self.open_settings_on(Some(SettingsPart::Ai), cx),
+            Notice::Update { .. } => self.restart_into_update(cx),
+            Notice::NoConnection => {
+                if let Some(store) = &self.store {
+                    store.update(cx, |store, _| store.try_line_now());
+                }
+            }
+            Notice::Plan(plan) => {
+                if let Some(store) = &self.store {
+                    store.update(cx, |store, cx| match plan {
+                        CloudPlan::NotMoved => store.start_move(cx),
+                        CloudPlan::Moved => store.open_paid_cloud(cx),
+                    });
+                }
+            }
         }
     }
 
@@ -176,6 +260,7 @@ impl BlankWindow {
         SidebarContent {
             places,
             groups: vec![SidebarGroup { name: None, rows }],
+            note: self.notice(cx).map(|notice| notice.note()),
             last: (!self.preview).then_some(settings),
             open: Some(self.lit_row(cx)),
             ..SidebarContent::default()
