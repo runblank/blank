@@ -237,8 +237,6 @@ pub struct Store {
     /// How many actions have a time and wait for it, or run.
     pub(crate) scheduled: u64,
     today: Vec<TodayItem>,
-    /// The day as Today's title says it. `None` until it has been read.
-    day: Option<String>,
     /// The day as `YYYY-MM-DD`, the workspace's own day. `None` until it has been read.
     date: Option<String>,
     /// The name of the workspace's time zone. `None` until it has been read.
@@ -997,7 +995,6 @@ impl Store {
         self.lists.clear();
         self.pages.clear();
         self.today.clear();
-        self.day = None;
         self.date = None;
         self.time_zone = None;
         self.scheduled = 0;
@@ -1276,7 +1273,6 @@ impl Store {
             scheduled: 0,
             pages: Vec::new(),
             today: Vec::new(),
-            day: None,
             date: None,
             time_zone: None,
             ai: None,
@@ -1749,7 +1745,7 @@ impl Store {
     /// Takes the rows of Today as they were read last.
     pub(crate) fn take_today(&mut self, rows: TodayRows, cx: &mut Context<Self>) {
         let TodayRows {
-            day,
+            day: _,
             date,
             time_zone,
             items,
@@ -1759,10 +1755,9 @@ impl Store {
             self.scheduled = scheduled;
             cx.notify();
         }
-        let times = (&self.day, &self.date, &self.time_zone) != (&day, &date, &time_zone);
+        let times = (&self.date, &self.time_zone) != (&date, &time_zone);
         if times || self.today != items {
             self.today = items;
-            self.day = day;
             self.date = date;
             self.time_zone = time_zone;
             cx.notify();
@@ -2005,11 +2000,6 @@ impl Store {
     /// Today's rows, as last read.
     pub fn today(&self) -> &[TodayItem] {
         &self.today
-    }
-
-    /// The day as Today's title says it: `Friday, December 18`. `None` until it has been read.
-    pub fn day(&self) -> Option<&str> {
-        self.day.as_deref()
     }
 
     /// The workspace's day as `YYYY-MM-DD`. `None` until it has been read.

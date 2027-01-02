@@ -672,19 +672,17 @@ impl BlankWindow {
 
     /// Takes what the store last read.
     fn copy_from(&mut self, store: &Entity<Store>, cx: &mut Context<Self>) {
-        let (lists, pages, items, day, zone) = {
+        let (lists, pages, items, zone) = {
             let store = store.read(cx);
             (
                 store.lists().to_vec(),
                 store.page_summaries().to_vec(),
                 store.today().to_vec(),
-                store.day().map(str::to_string),
                 store.time_zone().map(str::to_string),
             )
         };
         self.workspace.lists = lists;
         self.workspace.pages = pages;
-        self.workspace.day = day;
         self.today.update(cx, |today, cx| {
             today.set_time_zone(zone.as_deref(), cx);
             today.set_items(items, cx);
@@ -4278,12 +4276,11 @@ impl BlankWindow {
         }
     }
 
-    /// The one line of context beside the open view's title: the day on Today, and in a
-    /// list what the workspace says about it, or about the process that is shown.
+    /// The one line of context beside a list's title: what the workspace says about the
+    /// list, or about the process that is shown.
     pub fn aside(&self) -> Option<String> {
         match self.current_place() {
-            Place::Today => self.workspace.day.clone(),
-            Place::Scheduled | Place::Page(_) => None,
+            Place::Today | Place::Scheduled | Place::Page(_) => None,
             Place::List(id) => {
                 // The filter row shows the count at its right when it is on, so the header
                 // does not say it a second time.
@@ -6155,9 +6152,7 @@ impl Render for BlankWindow {
                 }));
             header = header.action(filter);
         }
-        if !matches!(&place, Place::Today | Place::Scheduled)
-            && let Some(aside) = self.aside()
-        {
+        if let Some(aside) = self.aside() {
             header = header.aside(aside);
         }
         let settings_open = self.settings.is_open() || moving_open;

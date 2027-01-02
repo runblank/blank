@@ -1705,13 +1705,6 @@ mod macos {
         view.into()
     }
 
-    fn blank_window_day(window: &mut Window, cx: &mut App) -> AnyView {
-        let mut workspace = sample_workspace();
-        workspace.day = Some("Friday, December 18, 2026".to_string());
-        cx.new(|cx| BlankWindow::new(workspace, sample_today(), window, cx))
-            .into()
-    }
-
     fn blank_window_name(window: &mut Window, cx: &mut App) -> AnyView {
         let mut items = sample_today();
         items[0].about = Some(SheetRef {
@@ -12616,12 +12609,6 @@ mod macos {
                 hover: None,
             },
             Scene {
-                name: "window-day",
-                size: (1440.0, 900.0),
-                build: blank_window_day,
-                hover: None,
-            },
-            Scene {
                 name: "window-tour-today",
                 size: (1440.0, 900.0),
                 build: blank_window_tour_today,
@@ -16761,9 +16748,6 @@ mod macos {
 
         // What each view says beside its title.
         let mut asides = Vec::new();
-        if let Some(day) = cx.read(|cx| view.read(cx).aside()) {
-            asides.push(format!("Today \"{day}\""));
-        }
 
         let first_with_proof = cx.read(|cx| {
             store
