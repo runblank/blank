@@ -197,6 +197,8 @@ pub struct NewProposal {
     pub held: bool,
     /// When it should run. `None`: as soon as it is approved.
     pub time: Option<ActionTime>,
+    /// The edit to a file it stands for, as JSON text (an object). It needs a time.
+    pub file: Option<String>,
 }
 
 /// Whether the proposal with this id was withdrawn.
@@ -604,7 +606,7 @@ impl Database {
                 .context("begin the proposal transaction")?;
             let (id, status, card, changes, examples, error, migration, at): ProposalDbRow =
                 sqlx::query_as(
-                    "INSERT INTO blank_core.proposals (card, changes, status, person, run_at, turn_id, stands) VALUES ($1::jsonb, $2::jsonb, $3, $4, to_timestamp($5), $6, $7::jsonb) RETURNING id, status, card::text, changes::text, examples::text, error, migration_id, floor(extract(epoch FROM run_at))::bigint",
+                    "INSERT INTO blank_core.proposals (card, changes, status, person, run_at, turn_id, stands, file) VALUES ($1::jsonb, $2::jsonb, $3, $4, to_timestamp($5), $6, $7::jsonb, $8::jsonb) RETURNING id, status, card::text, changes::text, examples::text, error, migration_id, floor(extract(epoch FROM run_at))::bigint",
                 )
                 .bind(&proposal.card)
                 .bind(&proposal.changes)
@@ -613,6 +615,7 @@ impl Database {
                 .bind(time.map(|time| time.at as f64))
                 .bind(time.and_then(|time| time.turn))
                 .bind(&stands)
+                .bind(&proposal.file)
                 .fetch_one(&mut *tx)
                 .await
                 .context("store the proposal")?;

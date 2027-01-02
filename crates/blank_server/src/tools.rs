@@ -2255,6 +2255,7 @@ async fn propose_rows(db: &Database, actor: &str, given: Value, turn: Option<i64
         changes,
         held: false,
         time,
+        file: None,
     };
     match (db.add_proposal(actor, proposal).await, time) {
         (Ok(_), Some(time)) => Said::changed(waits_until(db, time.at)),
