@@ -3,6 +3,7 @@ use crate::audit;
 use crate::dry_run;
 use crate::lists::read_only;
 use crate::migrations::Outcome;
+use crate::scheduled;
 use crate::sheets::sheet_kinds;
 use anyhow::Context;
 use blank_core::{ItemState, Moment, TodayItem};
@@ -13,16 +14,19 @@ use sqlx::PgConnection;
 pub enum ProposalStatus {
     Waiting,
     Held,
+    /// Approved, and waiting for its time or running.
+    Scheduled,
     Approved,
     Failed,
     Withdrawn,
 }
 
 impl ProposalStatus {
-    fn from_db(text: &str) -> anyhow::Result<Self> {
+    pub(crate) fn from_db(text: &str) -> anyhow::Result<Self> {
         match text {
             "waiting" => Ok(Self::Waiting),
             "held" => Ok(Self::Held),
+            "scheduled" => Ok(Self::Scheduled),
             "approved" => Ok(Self::Approved),
             "failed" => Ok(Self::Failed),
             "withdrawn" => Ok(Self::Withdrawn),
@@ -79,6 +83,8 @@ type TodayDbRow = (
     Option<bool>,
     Option<i64>,
     Option<String>,
+    Option<i64>,
+    bool,
     Option<i64>,
     bool,
 );
@@ -604,7 +610,8 @@ impl Database {
 
     /// What Today shows: every proposal that is still open, and those decided today.
     /// Open ones come first, newest first, then approved ones, most recently approved first,
-    /// at most twenty of those. Withdrawn ones are never shown.
+    /// at most twenty of those. Withdrawn ones are never shown. One with a time stays when it
+    /// couldn't be done, and is left out when it ran by itself.
     pub fn today(&self) -> impl Future<Output = anyhow::Result<Vec<TodayItem>>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
@@ -615,9 +622,11 @@ impl Database {
                  to_char(decided_at, 'FMHH12:MI am'), to_char(decided_at, 'Mon FMDD'), \
                  decided_at::date = current_date, floor(extract(epoch FROM now() - decided_at))::bigint, \
                  error, (extract(epoch FROM decided_at) * 1000000)::bigint, \
-                 function IS NOT NULL AND function->'undo' IS NULL \
+                 function IS NOT NULL AND function->'undo' IS NULL, \
+                 floor(extract(epoch FROM run_at))::bigint, again \
                  FROM blank_core.proposals \
-                 WHERE person = $1 AND status <> 'withdrawn' AND (status IN ('waiting', 'held') OR decided_at::date = current_date) \
+                 WHERE person = $1 AND (status IN ('waiting', 'held') OR (status = 'failed' AND run_at IS NOT NULL) \
+                       OR (status IN ('approved', 'failed') AND decided_at >= current_date AND (run_at IS NULL OR agreed_at >= run_at))) \
                  ORDER BY (status = 'approved'), CASE WHEN status = 'approved' THEN decided_at END DESC, id DESC",
             )
             .bind(db.person())
@@ -640,10 +649,12 @@ impl Database {
                 error,
                 decided_micro,
                 for_good,
+                at,
+                again,
             ) in rows
             {
                 let state = match ProposalStatus::from_db(&status)? {
-                    ProposalStatus::Withdrawn => continue,
+                    ProposalStatus::Withdrawn | ProposalStatus::Scheduled => continue,
                     ProposalStatus::Waiting => ItemState::Waiting,
                     ProposalStatus::Held => ItemState::Held,
                     ProposalStatus::Approved => ItemState::Approved,
@@ -674,6 +685,8 @@ impl Database {
                     error.as_deref(),
                 );
                 item.for_good = for_good;
+                item.at = at;
+                item.again = again;
                 ranked.push((item, state == ItemState::Approved, decided_micro, id));
             }
             let viewer = db.person().to_string();
@@ -736,7 +749,7 @@ impl Database {
 
     /// The waiting rows that stand for a structure change, in id order, each with its row
     /// id, title, up, down, rows and examples. Only rows that ask and stand for a structure
-    /// change are given, for the person the database is open as.
+    /// change are given, for the person the database is open as, and none with a time.
     pub fn setup_waiting(
         &self,
     ) -> impl Future<Output = anyhow::Result<Vec<WaitingSetup>>> + Send + 'static {
@@ -747,7 +760,7 @@ impl Database {
                         NULLIF(p.changes::text, '[]'), NULLIF(p.examples::text, '[]') \
                  FROM blank_core.proposals p \
                  JOIN blank_core.migrations m ON m.id = p.migration_id \
-                 WHERE p.person = $1 AND p.status = 'waiting' \
+                 WHERE p.person = $1 AND p.status = 'waiting' AND p.run_at IS NULL \
                  ORDER BY p.id",
             )
             .bind(db.person())
@@ -799,9 +812,10 @@ impl Database {
         })
     }
 
-    /// Takes a proposal that waits, needs a look or failed off Today for good. Nothing in the
-    /// workspace changes and no scripts run. An approved row, a held row and one already
-    /// withdrawn are refused, with a plain reason and nothing changed.
+    /// Takes a proposal that waits, needs a look or failed off Today for good, or cancels one
+    /// that waits for its time. Nothing in the workspace changes and no scripts run. An
+    /// approved row, a held row, one that runs and one already withdrawn are refused, with a
+    /// plain reason and nothing changed.
     pub fn withdraw_proposal(
         &self,
         id: i64,
@@ -820,18 +834,20 @@ impl Database {
                 .begin()
                 .await
                 .context("begin the withdraw transaction")?;
-            let status: Option<String> = sqlx::query_scalar(
-                "SELECT status FROM blank_core.proposals WHERE id = $1 AND person = $2 FOR UPDATE",
+            let stands: Option<(String, bool)> = sqlx::query_as(
+                "SELECT status, token IS NOT NULL FROM blank_core.proposals WHERE id = $1 AND person = $2 FOR UPDATE",
             )
             .bind(id)
             .bind(db.person())
             .fetch_optional(&mut *tx)
             .await
             .context("read the proposal's status")?;
-            let refusal = match status.as_deref() {
+            let refusal = match stands {
                 None => Some(format!("There is no row with number {id}.")),
-                Some(text) => match ProposalStatus::from_db(text)? {
+                Some((text, key)) => match ProposalStatus::from_db(&text)? {
                     ProposalStatus::Waiting | ProposalStatus::Failed => None,
+                    ProposalStatus::Scheduled if key => Some(scheduled::runs_now(id)),
+                    ProposalStatus::Scheduled => None,
                     ProposalStatus::Approved => Some(format!(
                         "Row {id} is approved. The person undoes approved rows themselves."
                     )),
@@ -850,7 +866,7 @@ impl Database {
                 return Ok(DecisionOutcome::failed(reason, vec![person]));
             }
             sqlx::query(
-                "UPDATE blank_core.proposals SET status = 'withdrawn', withdrawn_at = now(), token = NULL, token_actor = NULL WHERE id = $1",
+                "UPDATE blank_core.proposals SET agreed_at = CASE status WHEN 'scheduled' THEN agreed_at END, status = 'withdrawn', withdrawn_at = now(), token = NULL, token_actor = NULL WHERE id = $1",
             )
             .bind(id)
             .execute(&mut *tx)

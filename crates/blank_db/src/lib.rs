@@ -36,6 +36,7 @@ mod views;
 
 mod own_sql;
 mod proposals;
+mod scheduled;
 mod settings;
 mod sheets;
 mod sidebar;
