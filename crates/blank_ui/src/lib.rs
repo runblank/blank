@@ -20,7 +20,6 @@ pub mod sizes;
 pub mod text;
 pub mod text_input;
 pub mod tick_box;
-pub mod top_bar;
 pub mod view_header;
 pub mod working_ring;
 
@@ -66,7 +65,6 @@ pub use sidebar::{
 pub use text::TextStyles;
 pub use text_input::{TextInput, TextInputEvent, bind_text_input_keys, field_box};
 pub use tick_box::{TickBox, TickBoxEvent, bind_control_keys};
-pub use top_bar::{StepState, TopBar, TopBarBounds, TopBarMark, TopBarNotice, TopBarStep};
 pub use view_header::{HeaderScope, ViewHeader};
 pub use working_ring::{RunningRing, WorkingRing, WorkingRingSize};
 
@@ -105,9 +103,8 @@ pub mod prelude {
     pub use crate::{
         Button, ButtonVariant, DatePicker, DatePickerEvent, FieldSize, HeaderScope, KeyHint, Logo,
         LongTextInput, LongTextInputEvent, Mark, MarkKind, NumberField, NumberFieldEvent,
-        StepState, TextInput, TextInputEvent, TextStyles, TopBar, TopBarMark, TopBarNotice,
-        TopBarStep, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize, bind_field_keys,
-        bind_text_input_keys, field_box, load_fonts, ui_font_features,
+        TextInput, TextInputEvent, TextStyles, UI_FONT, ViewHeader, WorkingRing, WorkingRingSize,
+        bind_field_keys, bind_text_input_keys, field_box, load_fonts, ui_font_features,
     };
     pub use crate::{Chip, ChipTone};
     pub use crate::{PickChoice, PickList, PickListEvent, PickListSize};
