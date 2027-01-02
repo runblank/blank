@@ -1,6 +1,6 @@
 //! The sidebar of a window: what stands in it, and what a press there does.
 
-use blank_core::Place;
+use blank_core::{Place, sidebar_groups};
 use blank_theme::ActiveTheme;
 use blank_ui::{
     Sidebar, SidebarContent, SidebarEvent, SidebarGroup, SidebarNote, SidebarRow, icons,
@@ -279,12 +279,10 @@ impl BlankWindow {
 
     /// The places in the order of their rows.
     fn sidebar_places(&self) -> Vec<Place> {
-        let pages = self.workspace.pages.iter();
-        let lists = self.workspace.lists.iter();
+        let groups = sidebar_groups(&self.workspace.lists, &self.workspace.pages);
         [Place::Today, Place::Scheduled]
             .into_iter()
-            .chain(pages.map(|page| Place::Page(page.id.clone())))
-            .chain(lists.map(|list| Place::List(list.id.clone())))
+            .chain(groups.into_iter().flat_map(|group| group.places))
             .collect()
     }
 
@@ -330,30 +328,35 @@ impl BlankWindow {
         };
         let today = SidebarRow::new(TODAY, "Today").icon(icons::SUN);
         let waits = u64::try_from(self.today.read(cx).waiting()).unwrap_or(u64::MAX);
+        let store = self.store.as_ref().map(|store| store.read(cx));
         let places = if self.preview {
             vec![today]
         } else {
-            let store = self.store.as_ref().map(|store| store.read(cx));
             let mail = store.map_or(0, |store| store.mail_unread());
             let chats = store.map_or(0, |store| store.whatsapp_counts().not_answered);
             let email = SidebarRow::new(EMAIL, "Email").icon(icons::MAIL);
             let whatsapp = SidebarRow::new(WHATSAPP, "WhatsApp").icon(icons::MESSAGE_CIRCLE);
+            let scheduled = SidebarRow::new(SCHEDULED, "Scheduled").icon(icons::CLOCK);
             vec![
                 waiting(today, waits),
-                SidebarRow::new(SCHEDULED, "Scheduled").icon(icons::CLOCK),
+                scheduled,
                 waiting(email, mail),
                 waiting(whatsapp, chats),
             ]
         };
-        let rows = self.sidebar_places();
-        let rows: Vec<SidebarRow> = rows
-            .iter()
-            .filter_map(|row| self.sidebar_row(row))
-            .collect();
+        let groups = sidebar_groups(&self.workspace.lists, &self.workspace.pages);
+        let groups = groups.into_iter().map(|group| SidebarGroup {
+            name: group.name.map(SharedString::from),
+            rows: group
+                .places
+                .iter()
+                .filter_map(|place| self.sidebar_row(place))
+                .collect(),
+        });
         let settings = SidebarRow::new(SETTINGS, "Settings").icon(icons::SETTINGS);
         SidebarContent {
             places,
-            groups: vec![SidebarGroup { name: None, rows }],
+            groups: groups.collect(),
             note: self.notice(cx).map(|notice| notice.note()),
             last: (!self.preview).then_some(settings),
             open: Some(self.lit_row(cx)),
