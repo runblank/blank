@@ -11,7 +11,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use blank_db::{CopyError, CopyProgress, CopyStop, Database, DbConfig, restore_copy};
+use blank_db::{CopyError, CopyProgress, CopyStop, CopyUse, Database, DbConfig, restore_copy};
 use sha2::{Digest, Sha256};
 
 use crate::moving_in::{self, Meta};
@@ -324,6 +324,7 @@ fn restore_local(state_dir: &Path, install_dir: &Path, dir: &Path, mut meta: Met
         install_dir,
         free - LOCAL_ROOM,
         &stop,
+        CopyUse::Backup,
         |progress| {
             if matches!(progress, CopyProgress::Checking) {
                 update_phase_at(dir, &id, "checking");

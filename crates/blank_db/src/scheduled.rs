@@ -537,19 +537,6 @@ impl Database {
         })
     }
 
-    /// Puts every action that waits for its time back on Today, so that nothing runs by itself
-    /// in a workspace that was opened from a copy.
-    pub fn actions_wait_again(&self) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
-        let db = self.clone();
-        self.run(async move {
-            sqlx::query(WAIT_AGAIN)
-                .execute(db.core())
-                .await
-                .context("put the actions of a copy back on Today")?;
-            Ok(())
-        })
-    }
-
     /// How many actions of this person wait for their time.
     pub fn scheduled_count(&self) -> impl Future<Output = anyhow::Result<u64>> + Send + 'static {
         let db = self.clone();
@@ -688,7 +675,7 @@ impl Database {
 }
 
 /// Puts actions that wait for their time, or run, back on Today.
-const WAIT_AGAIN: &str = "UPDATE blank_core.proposals \
+pub(crate) const WAIT_AGAIN: &str = "UPDATE blank_core.proposals \
     SET status = 'waiting', agreed_at = NULL, started_at = NULL, progress = NULL, \
         token = NULL, token_actor = NULL \
   WHERE status = 'scheduled'";

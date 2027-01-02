@@ -1869,6 +1869,7 @@ fn restore_database(
     install_dir: &Path,
     manifest: &CopyManifest,
     stop: &CopyStop,
+    copy_use: CopyUse,
     mut progress: impl FnMut(CopyProgress),
 ) -> Result<(), CopyError> {
     progress(CopyProgress::Records);
@@ -1943,6 +1944,9 @@ fn restore_database(
     ))?;
     progress(CopyProgress::Checking);
     runtime.block_on(verify_restored(port, &restore_password, manifest, &script))?;
+    if copy_use == CopyUse::Backup {
+        runtime.block_on(actions_wait_again(port, &password))?;
+    }
     runtime.block_on(async {
         let pool = admin_pool(port, "blank", &password).await?;
         sqlx::query("ALTER DATABASE blank OWNER TO blank_core")
@@ -2806,6 +2810,34 @@ fn flush_restored(staging: &Path, install_dir: &Path, stop: &CopyStop) -> Result
     Ok(())
 }
 
+/// What a copy is opened for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyUse {
+    /// The business goes on here. What was approved for a later time still happens.
+    Move,
+    /// It is a backup, or a copy beside the business. Nothing runs by itself in it: what was
+    /// approved for a later time waits on Today again.
+    Backup,
+}
+
+/// Puts the actions that wait for their time back on Today. A copy from before there were any
+/// is left as it is.
+async fn actions_wait_again(port: u16, password: &str) -> Result<(), CopyError> {
+    let pool = admin_pool(port, "blank", password).await?;
+    let sql = format!(
+        "DO $$ BEGIN \
+            IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute \
+                        WHERE attrelid = to_regclass('blank_core.proposals') \
+                          AND attname = 'run_at' AND NOT attisdropped) \
+            THEN {}; END IF; END $$",
+        crate::scheduled::WAIT_AGAIN
+    );
+    let done = sqlx::raw_sql(AssertSqlSafe(sql)).execute(&pool).await;
+    pool.close().await;
+    done.map(drop)
+        .map_err(|error| CopyError::Failed(format!("put the copy's actions on Today: {error}")))
+}
+
 /// Brings a copy back into a workspace folder that does not exist or is empty.
 pub fn restore_copy(
     copy_path: &Path,
@@ -2813,6 +2845,7 @@ pub fn restore_copy(
     install_dir: &Path,
     max_bytes: u64,
     stop: &CopyStop,
+    copy_use: CopyUse,
     mut progress: impl FnMut(CopyProgress),
 ) -> Result<CopyManifest, CopyError> {
     check_destination(workspace)?;
@@ -2821,7 +2854,7 @@ pub fn restore_copy(
     let manifest = unpack_copy(copy_path, &staging, max_bytes, stop, &mut progress)?;
     let _cleanup = RemoveDirOnDrop(staging.clone());
     progress(CopyProgress::Checking);
-    restore_database(&staging, install_dir, &manifest, stop, |_| {})?;
+    restore_database(&staging, install_dir, &manifest, stop, copy_use, |_| {})?;
     check_stop(stop)?;
     fs::remove_dir_all(staging.join(".copy"))
         .map_err(|error| CopyError::Failed(format!("clean the building folder: {error}")))?;

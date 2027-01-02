@@ -922,6 +922,6 @@ async fn prepare_schemas(admin: &PgPool, admin_made: bool) -> anyhow::Result<()>
 
 mod copy;
 pub use copy::{
-    COPY_FORMAT, CopyError, CopyFiles, CopyKind, CopyManifest, CopyProgress, CopyStop,
+    COPY_FORMAT, CopyError, CopyFiles, CopyKind, CopyManifest, CopyProgress, CopyStop, CopyUse,
     read_copy_manifest, restore_copy, unpack_copy,
 };

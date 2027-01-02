@@ -20,7 +20,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use blank_db::{CopyError, CopyProgress, CopyStop, restore_copy};
+use blank_db::{CopyError, CopyProgress, CopyStop, CopyUse, restore_copy};
 use blank_protocol::PROTOCOL_VERSION;
 use futures_util::StreamExt;
 use rand::{RngExt, distr::Alphanumeric};
@@ -431,6 +431,7 @@ fn run_restore(moving: Arc<Moving>, meta: Meta, stop: CopyStop) {
         &moving.install_dir,
         free - ROOM,
         &stop,
+        CopyUse::Move,
         |progress| {
             if matches!(progress, CopyProgress::Checking) {
                 update_phase(&progress_moving, &id, "checking");

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use blank_db::{CopyError, CopyStop, restore_copy};
+use blank_db::{CopyError, CopyStop, CopyUse, restore_copy};
 use rand::{RngExt, distr::Alphanumeric};
 use sha2::{Digest, Sha256};
 
@@ -457,7 +457,15 @@ async fn restore_candidate(
         let install = settings.install_dir.clone();
         let stop_copy = copy_stop.clone();
         let restored = tokio::task::spawn_blocking(move || {
-            restore_copy(&path, &state, &install, max_bytes, &stop_copy, |_| {})
+            restore_copy(
+                &path,
+                &state,
+                &install,
+                max_bytes,
+                &stop_copy,
+                CopyUse::Backup,
+                |_| {},
+            )
         })
         .await
         .map_err(|_| anyhow::anyhow!("the restore thread stopped"))?;
