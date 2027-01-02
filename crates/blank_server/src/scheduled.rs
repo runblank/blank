@@ -159,7 +159,11 @@ async fn run(shared: &Arc<Shared>, db: &Database, due: DueAction) -> anyhow::Res
     };
     shared.recheck_people().await;
     shared.scheduled.now_runs(None);
-    tell(shared, &due.person, Notice::Changed);
+    match due.work {
+        // Others may have the file open.
+        DueWork::File(_) => shared.tell(Notice::Changed),
+        _ => tell(shared, &due.person, Notice::Changed),
+    }
     tell(shared, &due.person, Notice::Scheduled);
     went
 }

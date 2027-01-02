@@ -363,7 +363,10 @@ pub(super) async fn undo(
         Err(Ended::Refused { why, .. }) => Some(why),
         Err(Ended::Broke(error)) => Some(format!("{error:#}")),
     };
-    Ok(Some(db.file_taken_back(back, why).await?))
+    let outcome = db.file_taken_back(back, why).await?;
+    // Others may have the file open.
+    shared.tell(Notice::Changed);
+    Ok(Some(outcome))
 }
 
 async fn put_back(
