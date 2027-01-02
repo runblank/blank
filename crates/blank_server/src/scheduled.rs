@@ -85,6 +85,7 @@ impl Scheduler {
 pub(crate) async fn work(shared: Arc<Shared>) {
     let mut watch = shared.workspace_watch();
     let mut tidied = None::<Instant>;
+    let mut broke_off = false;
     loop {
         // While the business moves, nothing runs here.
         let open = shared.database().filter(|_| !shared.is_moving());
@@ -97,10 +98,14 @@ pub(crate) async fn work(shared: Arc<Shared>) {
             }
         }
         let wait = match open {
-            Some(db) => round(&shared, &db).await.unwrap_or_else(|error| {
-                tracing::warn!(reason = %format!("{error:#}"), "the actions with a time were not looked at");
-                LOOKS_AT_LEAST
-            }),
+            Some(db) => {
+                let next = round(&shared, &db, broke_off).await;
+                broke_off = next.is_err();
+                next.unwrap_or_else(|error| {
+                    tracing::warn!(reason = %format!("{error:#}"), "the actions with a time were not looked at");
+                    LOOKS_AT_LEAST
+                })
+            }
             None => LOOKS_AT_LEAST,
         };
         tokio::select! {
@@ -113,8 +118,15 @@ pub(crate) async fn work(shared: Arc<Shared>) {
     }
 }
 
-/// Runs what is due, one after the other, and gives when to look again.
-async fn round(shared: &Arc<Shared>, db: &Database) -> anyhow::Result<Duration> {
+/// Runs what is due, one after the other, and gives when to look again. When the round before
+/// broke off, the action it ran may still be marked as running and is looked after first.
+async fn round(shared: &Arc<Shared>, db: &Database, broke_off: bool) -> anyhow::Result<Duration> {
+    if broke_off {
+        let _one = shared.scheduled.one.lock().await;
+        db.recover_actions().await?;
+        shared.tell(Notice::Changed);
+        shared.tell(Notice::Scheduled);
+    }
     loop {
         let _one = shared.scheduled.one.lock().await;
         if shared.is_moving() {
