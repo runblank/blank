@@ -14,7 +14,7 @@ use blank_db::{ActionEnd, Database, DueAction};
 use blank_editors::{
     FileKind,
     tools::ToolAnswer,
-    whole::{FileCopy, NotReplaced, hash_of, replace},
+    whole::{FileCopy, NotReplaced, hash_of, is_open_elsewhere, replace},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -122,6 +122,20 @@ async fn copy_of(
     .context("copy a file")
 }
 
+/// Puts the file at `new` in the place of the one at `path`, when that still holds `held`.
+async fn put_in_place(new: PathBuf, path: PathBuf, held: String) -> Result<(), Ended> {
+    let name = name_of(&path);
+    let lock = files_web::file_lock(&path);
+    let _writes = lock.lock().await;
+    let put = tokio::task::spawn_blocking(move || replace(&new, &path, &held, None));
+    let put = put.await.context("write a file")?;
+    put.map_err(|ended| from_disk(ended, &name))
+}
+
+fn name_of(path: &Path) -> String {
+    own_file_name(&path.to_string_lossy()).to_string()
+}
+
 /// Runs the steps on the copy, one after the other.
 async fn run_steps(kind: FileKind, steps: &[FileStep], copy: &FileCopy) -> Result<(), StepEnded> {
     let editor = Arc::new(FileTurn::in_folder(Some(copy.folder().to_path_buf())));
@@ -138,7 +152,9 @@ async fn run_steps(kind: FileKind, steps: &[FileStep], copy: &FileCopy) -> Resul
                 is_error: false, ..
             }) => {}
             Ok(ToolAnswer { text, .. }) => {
-                went = Err(StepEnded::No(text));
+                // The person and the AI know the file, and not the copy.
+                let said = text.replace(&path, &name_of(copy.file()));
+                went = Err(StepEnded::No(said));
                 break;
             }
             Err(error) => {
@@ -207,6 +223,9 @@ async fn make_edit(
     let workspace = shared.folder().context("the workspace's folder")?;
     let found = find(shared, person, &edit);
     let path = found.ok_or_else(|| is_gone(&name))?;
+    if is_open_elsewhere(&path) {
+        return Err(is_open(&name));
+    }
     let copy = copy_of(workspace, &path, due.id).await?;
     let copy = copy.map_err(|error| from_disk(error, &name))?;
     if copy.held() != edit.hash {
@@ -223,6 +242,6 @@ async fn make_edit(
     })?;
 
     let after = hash_of(copy.file()).map_err(|error| from_disk(error.into(), &name))?;
-    replace(copy.file(), &path, &edit.hash, None).map_err(|ended| from_disk(ended, &name))?;
+    put_in_place(copy.file().to_path_buf(), path, edit.hash).await?;
     Ok(after)
 }
