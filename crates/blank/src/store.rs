@@ -1000,6 +1000,7 @@ impl Store {
         self.day = None;
         self.date = None;
         self.time_zone = None;
+        self.scheduled = 0;
         self.ai = None;
         self.ais.clear();
         self.chosen = None;
