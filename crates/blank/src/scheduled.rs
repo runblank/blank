@@ -5,6 +5,8 @@ mod change_time;
 pub(crate) mod opened;
 mod parts;
 
+use std::time::Duration;
+
 use blank_protocol::{
     ScheduledAction, ScheduledOf, ScheduledPart, ScheduledPlace, ScheduledRow, ScheduledRows,
     ScheduledState,
@@ -25,7 +27,7 @@ use crate::{
     side_list::{ListMotion, ROW_MARK, SideRow, first_draw, group_title, side_width},
     store::{Store, StoreEvent},
     store_scheduled::ActionStep,
-    whatsapp::parts::{FindEvent, FindField, FindKey, popup_under, pressed_at},
+    whatsapp::parts::{FindEvent, FindField, FindKey, popup_under, pressed_at, when::unix_now},
 };
 use change_time::{ChangeTime, ChangeTimeEvent};
 use opened::{how_it_stands, progress_line, progress_words, running_since, what_it_does};
@@ -94,6 +96,7 @@ pub struct ScheduledView {
     scroll: ScrollHandle,
     motion: ListMotion<ScheduledPart>,
     room: Room,
+    _clock: Task<()>,
 }
 
 impl ScheduledView {
@@ -137,6 +140,7 @@ impl ScheduledView {
             scroll: ScrollHandle::new(),
             motion: ListMotion::default(),
             room: Room::new(),
+            _clock: keep_words_right(cx),
         }
     }
 
@@ -578,6 +582,21 @@ impl ScheduledView {
             cx.notify();
         }
     }
+}
+
+/// Draws the page again twice a minute, so that its words keep up with the clock: a time
+/// passes on a full minute, and what is left is rounded half a minute apart from that.
+fn keep_words_right(cx: &mut Context<ScheduledView>) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        loop {
+            let wait = 30 - unix_now().rem_euclid(30);
+            let wait = Duration::from_secs(wait.unsigned_abs());
+            cx.background_executor().timer(wait).await;
+            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                return;
+            }
+        }
+    })
 }
 
 /// Asks for at most `limit` rows of `part` after the place `after`.
