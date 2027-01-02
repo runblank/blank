@@ -180,6 +180,9 @@ pub struct TodayRows {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lists {
     pub lists: Vec<ListSummary>,
+    /// Whether this person may move lists and pages in the sidebar.
+    #[serde(default)]
+    pub may_arrange: bool,
 }
 
 /// Which rows of a list to read. It has no `Debug`, so that a search text is never

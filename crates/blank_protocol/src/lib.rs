@@ -30,7 +30,7 @@ pub use find::{
 };
 pub use frame::{Failure, Frame, Message, code};
 pub use hand::{ChangeRef, Changed, Choice, HandChange, Options, OptionsOf, RowOf, RowValues};
-pub use looks::{Arrange, Arranged};
+pub use looks::{Arrange, Arranged, MoveInSidebar};
 pub use picture::{
     LookAt, LookContent, LookSize, LookView, LookWorkspace, PictureAnswer, PictureAsked,
 };

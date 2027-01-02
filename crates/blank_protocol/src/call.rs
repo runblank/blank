@@ -401,6 +401,15 @@ impl Method for Arrange {
     type Answer = crate::Arranged;
 }
 
+/// Puts a list or a page somewhere else in the sidebar, for everybody.
+pub struct MoveInSidebar;
+
+impl Method for MoveInSidebar {
+    const NAME: &'static str = "move_in_sidebar";
+    type Params = crate::MoveInSidebar;
+    type Answer = crate::Arranged;
+}
+
 /// Asks this server for a fresh access token for the account it keeps.
 pub struct AccountToken;
 

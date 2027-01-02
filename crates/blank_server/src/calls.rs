@@ -241,7 +241,10 @@ pub(crate) async fn answer(
         name if name == call::Lists::NAME => {
             reply::<call::Lists, _, _>(params, |_: Nothing| async move {
                 let lists = open(&caller)?.lists().await.map_err(failed)?;
-                Ok(Lists { lists })
+                Ok(Lists {
+                    lists,
+                    may_arrange: false,
+                })
             })
             .await
         }
