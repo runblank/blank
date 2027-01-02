@@ -22,8 +22,8 @@ use gpui::{
     AnyElement, App, Bounds, Context, Div, ElementId, Entity, ExternalPaths, FocusHandle,
     Focusable, FontWeight, Global, KeyDownEvent, Menu, MenuItem, PathPromptOptions, Pixels,
     Stateful, StyleRefinement, Subscription, SystemMenuType, SystemNotification, Task,
-    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, canvas, deferred, div, point,
-    prelude::*, px, relative, size,
+    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowControlArea, WindowOptions, canvas,
+    deferred, div, point, prelude::*, px, relative, size,
 };
 
 use crate::{
@@ -6374,6 +6374,7 @@ impl Render for BlankWindow {
             .duration(self.screen_duration)
             .skip(self.screen_skip || first_run_showing);
 
+        let moved_by_top = has_sidebar && sidebar.strip.is_none() && !self.preview;
         let mut column = div()
             .relative()
             .flex()
@@ -6507,6 +6508,18 @@ impl Render for BlankWindow {
                     this.child(bar)
                 }
             });
+        if moved_by_top {
+            // The room over what stands at the top of a place.
+            column = column.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h(px(12.0))
+                    .window_control_area(WindowControlArea::Drag),
+            );
+        }
         let above_bar = match *self.bar_bounds.borrow() {
             Some(bounds) if bar_showing => bounds.size.height,
             _ => px(0.0),
