@@ -1,4 +1,4 @@
-//! The times of actions in words.
+//! The times of actions in words, and a time as a person types it.
 
 use jiff::civil;
 
@@ -148,6 +148,29 @@ fn counted(count: i64, what: &str) -> String {
     format!("{count} {what}{more}")
 }
 
+/// The hour and the minute in a time as people write it: `9`, `9:30`, `9 am`, `21:00`.
+pub fn typed_time(text: &str) -> Option<(u8, u8)> {
+    let text = text.trim().to_lowercase().replace('.', "");
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let half = [("am", 0), ("pm", 12)];
+    let half = half.into_iter().find_map(|(word, after)| {
+        let clock = text.strip_suffix(word)?;
+        Some((clock.trim_end(), after))
+    });
+    let clock = half.map_or(text.as_str(), |(clock, _)| clock);
+    let (hour, minute) = clock.split_once(':').unwrap_or((clock, "00"));
+    if !digits(hour) || !digits(minute) || minute.len() != 2 {
+        return None;
+    }
+    let (hour, minute): (u8, u8) = (hour.parse().ok()?, minute.parse().ok()?);
+    let hour = match half {
+        Some((_, after)) if (1..=12).contains(&hour) => hour % 12 + after,
+        Some(_) => return None,
+        None => hour,
+    };
+    (hour < 24 && minute < 60).then_some((hour, minute))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,6 +224,28 @@ mod tests {
         assert_eq!(late(2 * 3600), "2 hours late");
         assert_eq!(late(23 * 3600 + 1800), "1 day late");
         assert_eq!(late(3 * 86_400), "3 days late");
+    }
+
+    #[test]
+    fn a_time_is_read_as_people_write_it() {
+        let read = [
+            ("9", (9, 0)),
+            ("9:30", (9, 30)),
+            ("9 am", (9, 0)),
+            ("9:05PM", (21, 5)),
+            ("12 am", (0, 0)),
+            ("12:15 p.m.", (12, 15)),
+            (" 21:00 ", (21, 0)),
+            ("0:10", (0, 10)),
+        ];
+        for (text, time) in read {
+            assert_eq!(typed_time(text), Some(time), "{text}");
+        }
+        for text in [
+            "", "am", "24:00", "9:3", "9:60", "13 pm", "0 am", "soon", "-1",
+        ] {
+            assert_eq!(typed_time(text), None, "{text}");
+        }
     }
 
     #[test]
