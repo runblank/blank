@@ -1364,6 +1364,7 @@ impl BlankWindow {
                     this.reset_workspace(window, cx);
                 }
                 this.copy_from(&store, cx);
+                this.follow_sidebar(cx);
                 this.sync_prices(&store, cx);
                 this.refresh_settings(cx);
                 this.refresh_mail(cx);
@@ -1377,6 +1378,7 @@ impl BlankWindow {
                 cx.notify();
             }));
         this.store = Some(store.clone());
+        this.follow_sidebar(cx);
         this.mail_write
             .update(cx, |view, cx| view.set_store(store.clone(), cx));
         this.whatsapp.set_store(Some(store.clone()), cx);

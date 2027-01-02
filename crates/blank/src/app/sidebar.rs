@@ -8,15 +8,18 @@ use blank_ui::{
     sizes::{SIDEBAR_IN_PANE_WIDTH, SIDEBAR_WIDTH, TOP_BAR_HEIGHT},
 };
 use gpui::{
-    AnyElement, App, BoxShadow, Context, Entity, SharedString, Subscription, Window, div,
+    AnyElement, App, BoxShadow, Context, Entity, SharedString, Subscription, Task, Window, div,
     prelude::*, px,
 };
 
+use self::kept::Kept;
 use super::{BlankWindow, grouped};
 use crate::{cloud::CloudNotice, plan::CloudPlan, settings::SettingsPart, update::UpdatePhase};
 
 const TODAY: &str = "today";
 const SCHEDULED: &str = "scheduled";
+mod kept;
+
 /// Under this width of the window the sidebar is hidden by itself.
 const SMALL_WINDOW: f32 = 800.0;
 
@@ -89,8 +92,11 @@ impl Notice {
 /// The sidebar as one window has it.
 pub(super) struct WindowSidebar {
     pub(super) view: Entity<Sidebar>,
-    /// Whether the person hid it.
-    hidden: bool,
+    /// How it was left, and by whom.
+    kept: Kept,
+    whose: Option<String>,
+    /// Writes that down.
+    writing: Option<Task<()>>,
     /// Whether the window is too small for it. It opens over the place then.
     small: bool,
     over: bool,
@@ -118,7 +124,9 @@ impl WindowSidebar {
         });
         Self {
             view,
-            hidden: false,
+            kept: Kept::default(),
+            whose: None,
+            writing: None,
             small: false,
             over: false,
             shares: [Fade::new(1.0), Fade::new(0.0)].map(|share| share.duration(OPEN)),
@@ -152,12 +160,46 @@ impl BlankWindow {
                 if self.sidebar.small {
                     self.sidebar.over = shown;
                 } else {
-                    self.sidebar.hidden = !shown;
+                    self.sidebar.kept.hidden = !shown;
+                    self.keep_sidebar(cx);
                 }
             }
-            SidebarEvent::Folded(_) => {}
+            SidebarEvent::Folded(folded) => {
+                self.sidebar.kept.folded = folded.clone();
+                self.keep_sidebar(cx);
+            }
         }
         cx.notify();
+    }
+
+    /// Lets the sidebar stand as this person left it in this workspace.
+    pub(super) fn follow_sidebar(&mut self, cx: &mut Context<Self>) {
+        let whose = self.store.as_ref().map(|store| store.read(cx).whose());
+        if self.preview || whose == self.sidebar.whose {
+            return;
+        }
+        let kept = whose.as_deref().map(Kept::read).unwrap_or_default();
+        let folded = kept.folded.clone();
+        self.sidebar
+            .view
+            .update(cx, |view, cx| view.set_folded(folded, cx));
+        self.sidebar.kept = kept;
+        self.sidebar.whose = whose;
+        self.sidebar_snap = true;
+    }
+
+    fn keep_sidebar(&mut self, cx: &mut Context<Self>) {
+        let Some(whose) = self.sidebar.whose.clone() else {
+            return;
+        };
+        let kept = self.sidebar.kept.clone();
+        let before = self.sidebar.writing.take();
+        self.sidebar.writing = Some(cx.background_spawn(async move {
+            if let Some(before) = before {
+                before.await;
+            }
+            kept.write(whose);
+        }));
     }
 
     /// Closes the sidebar that lies over the place. Returns whether it did.
@@ -353,7 +395,7 @@ impl BlankWindow {
         let sidebar = &mut self.sidebar;
         sidebar.small = width < SMALL_WINDOW;
         sidebar.over &= sidebar.small;
-        let beside = !sidebar.small && (needed || !sidebar.hidden);
+        let beside = !sidebar.small && (needed || !sidebar.kept.hidden);
         let over = sidebar.small && (needed || sidebar.over);
         self.place_width = if beside { width - SIDEBAR_WIDTH } else { width };
 
