@@ -12,12 +12,18 @@ const MOST_ROWS: usize = 40;
 const MOST_BLOCKS: usize = 12;
 
 /// One page as the top bar shows it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageSummary {
     /// The id of the page: the part after `page_` in its function's name.
     pub id: String,
     /// The name people see.
     pub name: String,
+    /// The group it stands under in the sidebar. `None` when it has none.
+    #[serde(default)]
+    pub group: Option<String>,
+    /// Its place in the sidebar, lowest first. `None` when its comment gives none.
+    #[serde(default)]
+    pub order: Option<i64>,
 }
 
 /// One page, as rows of blocks side by side.

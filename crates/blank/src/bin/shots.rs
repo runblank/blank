@@ -178,6 +178,8 @@ mod macos {
                     scopes: Vec::new(),
                     tiles: Vec::new(),
                     views: Vec::new(),
+                    group: None,
+                    order: None,
                 },
                 ListSummary {
                     id: "jobs".to_string(),
@@ -187,6 +189,8 @@ mod macos {
                     scopes: Vec::new(),
                     tiles: Vec::new(),
                     views: Vec::new(),
+                    group: None,
+                    order: None,
                 },
                 ListSummary {
                     id: "invoices".to_string(),
@@ -196,6 +200,8 @@ mod macos {
                     scopes: Vec::new(),
                     tiles: Vec::new(),
                     views: Vec::new(),
+                    group: None,
+                    order: None,
                 },
             ],
             day: None,
@@ -2276,6 +2282,8 @@ mod macos {
                 scopes: Vec::new(),
                 tiles: Vec::new(),
                 views: Vec::new(),
+                group: None,
+                order: None,
             }],
             day: None,
         }
@@ -8928,6 +8936,8 @@ mod macos {
         workspace.pages = vec![blank_core::PageSummary {
             id: "overview".to_string(),
             name: "Overview".to_string(),
+            group: None,
+            order: None,
         }];
         workspace
     }
@@ -9656,6 +9666,8 @@ mod macos {
                 scopes: Vec::new(),
                 tiles: Vec::new(),
                 views: Vec::new(),
+                group: None,
+                order: None,
             }],
             pages: Vec::new(),
             day: None,
@@ -10604,6 +10616,8 @@ mod macos {
                 scopes,
                 tiles,
                 views,
+                group: None,
+                order: None,
             }],
             pages: Vec::new(),
             day: None,

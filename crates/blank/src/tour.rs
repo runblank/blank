@@ -757,6 +757,8 @@ mod tests {
             scopes: Vec::new(),
             tiles: Vec::new(),
             views: Vec::new(),
+            group: None,
+            order: None,
         }
     }
 

@@ -399,6 +399,8 @@ pub(crate) async fn read_list_summaries(
                 scopes: Vec::new(),
                 tiles: Vec::new(),
                 views: Vec::new(),
+                group: None,
+                order: None,
             });
         }
         if let (Some(name), Some(list)) = (scope, lists.last_mut()) {

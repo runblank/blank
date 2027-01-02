@@ -12,7 +12,12 @@ pub(crate) async fn read_pages(conn: &mut PgConnection) -> anyhow::Result<Vec<Pa
         .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, name)| PageSummary { id, name })
+        .map(|(id, name)| PageSummary {
+            id,
+            name,
+            group: None,
+            order: None,
+        })
         .collect())
 }
 

@@ -119,7 +119,7 @@ pub struct ListScope {
 
 /// One list as the top bar shows it. It has no derived `Debug`, so that the values a
 /// saved view filters by are never printed by accident.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListSummary {
     /// Stays the same when the list is renamed.
     pub id: String,
@@ -138,6 +138,12 @@ pub struct ListSummary {
     /// The views the list's comment saves for the person to pick.
     #[serde(default)]
     pub views: Vec<SavedView>,
+    /// The group it stands under in the sidebar. `None` when it has none.
+    #[serde(default)]
+    pub group: Option<String>,
+    /// Its place in the sidebar, lowest first. `None` when its comment gives none.
+    #[serde(default)]
+    pub order: Option<i64>,
 }
 
 impl std::fmt::Debug for ListSummary {
@@ -150,6 +156,8 @@ impl std::fmt::Debug for ListSummary {
             .field("scopes", &self.scopes)
             .field("tiles", &self.tiles)
             .field("views", &self.views.len())
+            .field("group", &self.group)
+            .field("order", &self.order)
             .finish()
     }
 }
