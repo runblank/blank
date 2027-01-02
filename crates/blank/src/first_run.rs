@@ -32,6 +32,9 @@ pub const DESCRIBE_HINT: &str = "What you do, and the apps you pay for today.";
 /// list fills the room and the logo would be cut off.
 const LOGO_MIN_HEIGHT: f32 = 520.0;
 
+/// The room around the pane of the Build and Ready screens.
+const PANE_MARGIN: f32 = 16.0;
+
 /// The width of the rail at the left of the Build and Ready screens.
 const RAIL_WIDTH: f32 = 264.0;
 
@@ -488,7 +491,7 @@ impl FirstRunView {
         &self,
         rows: &[FirstRunRow],
         foot: Option<&BuildFoot>,
-        pane_content: &PaneContent,
+        content: &PaneContent,
         logo: bool,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -517,7 +520,8 @@ impl FirstRunView {
             .when_some(foot, |this, foot| {
                 this.child(build_foot(foot, now, colors, cx))
             });
-        workspace_screen(rail, pane_content, colors)
+        let inside = pane_content(content, colors);
+        workspace_screen(rail, pane(colors).child(inside))
     }
 
     /// The screen for approving the workspace once it is ready.
@@ -526,7 +530,7 @@ impl FirstRunView {
         &mut self,
         rows: &[FirstRunRow],
         approving: bool,
-        pane: SetupPane,
+        shown: SetupPane,
         pane_fallback: &PaneContent,
         changing: bool,
         answer: Option<&ReadyAnswer>,
@@ -744,14 +748,7 @@ impl FirstRunView {
             }
         }
         rail = rail.child(list);
-        div()
-            .size_full()
-            .flex()
-            .flex_row()
-            .items_stretch()
-            .overflow_hidden()
-            .child(rail)
-            .child(preview_pane(pane, pane_fallback, colors))
+        workspace_screen(rail, preview_pane(shown, pane_fallback, colors))
     }
 
     /// The screen for describing the business.
@@ -1136,16 +1133,14 @@ fn rail_row(row: &FirstRunRow, colors: ThemeColors) -> Div {
         )
 }
 
-/// The Build and Ready screen: the rail on the left and the pane taking the rest.
-fn workspace_screen(rail: Div, pane_content: &PaneContent, colors: ThemeColors) -> Div {
+/// The Build and Ready screens: the rail on the left and the pane taking the rest.
+fn workspace_screen(rail: Div, pane: Div) -> Div {
     div()
         .size_full()
         .flex()
-        .flex_row()
-        .items_stretch()
         .overflow_hidden()
         .child(rail)
-        .child(pane(pane_content, colors))
+        .child(pane)
 }
 
 /// The time now in whole seconds since 1970.
@@ -1302,24 +1297,23 @@ fn pane_tab(name: &str, newest: bool, colors: ThemeColors) -> Div {
         })
 }
 
-/// The pane on the right: a bordered container holding a 36 px strip above the workspace
-/// view. `content` says what the strip and view show.
-fn pane(content: &PaneContent, colors: ThemeColors) -> Div {
+/// The pane on the right: a container with a line around it, over the whole height.
+fn pane(colors: ThemeColors) -> Div {
     div()
+        .relative()
         .flex()
         .flex_col()
         .flex_1()
         .min_w_0()
         .min_h_0()
-        .mt(px(16.0))
-        .mr(px(16.0))
-        .mb(px(16.0))
+        .mt(px(PANE_MARGIN))
+        .mr(px(PANE_MARGIN))
+        .mb(px(PANE_MARGIN))
         .border_1()
         .border_color(colors.line)
         .rounded(px(CORNER_CONTAINER))
-        .bg(colors.raise)
+        .bg(colors.bg)
         .overflow_hidden()
-        .child(pane_content(content, colors))
 }
 
 /// The inside of a pane of build bars: a strip of tabs or quiet bars above the view.
@@ -1376,8 +1370,8 @@ fn pane_content(content: &PaneContent, colors: ThemeColors) -> Div {
 
 /// The Ready screen's pane: the throwaway preview window, or what stands in its place
 /// while it opens or when it could not open.
-fn preview_pane(pane: SetupPane, fallback: &PaneContent, colors: ThemeColors) -> Div {
-    let body: AnyElement = match pane {
+fn preview_pane(shown: SetupPane, fallback: &PaneContent, colors: ThemeColors) -> Div {
+    let body: AnyElement = match shown {
         SetupPane::Open(window) => {
             let key = window.entity_id();
             let view = div()
@@ -1436,22 +1430,7 @@ fn preview_pane(pane: SetupPane, fallback: &PaneContent, colors: ThemeColors) ->
                 .into_any_element()
         }
     };
-    div()
-        .relative()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .min_h_0()
-        .mt(px(14.0))
-        .mr(px(14.0))
-        .mb(px(14.0))
-        .border_1()
-        .border_color(colors.line)
-        .rounded(px(CORNER_CONTROL))
-        .bg(colors.field)
-        .overflow_hidden()
-        .child(body)
+    pane(colors).child(body)
 }
 
 /// Words in the middle of a pane, with a turning ring before them when `ring` is true.
