@@ -18,6 +18,7 @@ use crate::{
     scheduled::files::{propose_file, propose_file_takes},
     scheduled::tools::{
         at_takes, reschedule, reschedule_takes, scheduled, scheduled_takes, time_of, waits_until,
+        written as written_time,
     },
     shared::{ReadingPassInfo, Shared, StepTicked},
     tried::Tried,
@@ -169,7 +170,8 @@ const TOOLS: &[Tool] = &[
         name: "today",
         description: "Reads what the person's Today page holds right now: each row's number, how \
                       it stands (waiting, needs a look, held, failed or approved), its name and \
-                      what it says it will do, and when an approved row was approved. Rows that \
+                      what it says it will do, the time a waiting row is set for, and when an \
+                      approved row was approved. Rows that \
                       wait, need a look, are held or failed come first, then the rows approved \
                       most lately, at most twenty. Read it before you build on something you \
                       prepared earlier.",
@@ -774,11 +776,12 @@ async fn today(db: &Database, given: Value) -> Said {
         Err(error) => return broke(error),
     };
     tracing::info!(tool = "today", rows = items.len(), "the AI read Today");
-    Said::yes(today_text(&items))
+    Said::yes(today_text(&items, |at| written_time(db, at)))
 }
 
-/// The words the `today` tool gives for the rows Today shows.
-fn today_text(items: &[TodayItem]) -> String {
+/// The words the `today` tool gives for the rows Today shows. `written` writes the time of a
+/// row that should happen later.
+fn today_text(items: &[TodayItem], written: impl Fn(i64) -> String) -> String {
     if items.is_empty() {
         return "Today is empty.".to_string();
     }
@@ -797,6 +800,9 @@ fn today_text(items: &[TodayItem]) -> String {
                 && let Some(approved) = &item.approved
             {
                 line.push_str(&format!(" (approved {approved})"));
+            }
+            if let Some(at) = item.at.filter(|_| item.asks()) {
+                line.push_str(&format!(" (set for {})", written(at)));
             }
             line
         })

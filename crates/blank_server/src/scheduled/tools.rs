@@ -33,7 +33,7 @@ pub(crate) fn clock(db: &Database) -> Clock {
 }
 
 /// A time as an AI writes and reads it.
-fn written(db: &Database, at: i64) -> String {
+pub(crate) fn written(db: &Database, at: i64) -> String {
     let stamp = clock(db).stamp(at);
     let minutes: String = stamp.chars().take(16).collect();
     minutes.replace('T', " ")
