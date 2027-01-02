@@ -5163,6 +5163,10 @@ impl BlankWindow {
         if self.moving.is_some() {
             return;
         }
+        let sidebar = self.sidebar.view.clone();
+        if sidebar.update(cx, |sidebar, cx| sidebar.stop_drag(window, cx)) {
+            return;
+        }
         // Escape leaves what lies over the work before it stops the work.
         if self.dismiss_sidebar(cx) || self.dismiss_in_whatsapp(cx) || self.dismiss_on_sheet(cx) {
             return;

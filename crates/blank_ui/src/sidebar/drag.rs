@@ -182,4 +182,14 @@ impl Sidebar {
             .bg(cx.theme().colors.main);
         Some(line.into_any_element())
     }
+
+    /// Puts a held row back. Returns whether there was one.
+    pub fn stop_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let held = self.held.take().is_some();
+        if held {
+            cx.stop_active_drag(window);
+            cx.notify();
+        }
+        held
+    }
 }
