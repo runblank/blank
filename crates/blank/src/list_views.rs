@@ -1262,14 +1262,17 @@ impl ListView {
                 }
             }
             CalendarMode::Month => {
-                let first_day = self
+                let week = self
                     .views
                     .week_view
                     .as_ref()
-                    .map(|view| view.read(cx).shown_span().0);
+                    .map(|view| view.read(cx).shown_span());
                 self.views.calendar_mode = CalendarMode::Month;
                 let view = self.ensure_calendar_view(window, cx);
-                if let Some(first_day) = first_day {
+                // A week in two months goes back to the one of them it came from.
+                if let Some((first_day, last_day)) = week
+                    && last_day[..7] != view.read(cx).shown_month()
+                {
                     let month = first_day[..7].to_string();
                     view.update(cx, |view, cx| view.show_month(&month, cx));
                 }

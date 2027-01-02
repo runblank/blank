@@ -1046,6 +1046,11 @@ impl CalendarView {
         grid_span(year, month, weeks)
     }
 
+    /// The month shown, written `YYYY-MM`.
+    pub fn shown_month(&self) -> String {
+        day_text(self.selected)[..7].to_string()
+    }
+
     /// The day whose week the month hands over to: the opened day, today when the month
     /// shown holds it, or the month's first day.
     pub fn week_anchor_day(&self, today: Option<&str>) -> String {
