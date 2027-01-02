@@ -1563,25 +1563,11 @@ fn newest_list_view(name: &str, columns: &[String], colors: ThemeColors) -> Div 
 /// The newest page in the pane: its name over at most four rows of boxes, with at most
 /// six boxes in each row.
 fn newest_page_view(name: &str, rows: &[usize], colors: ThemeColors) -> Div {
-    let head = div().flex().flex_none().items_center().h(px(28.0)).child(
-        div()
-            .min_w_0()
-            .truncate()
-            .text_size(px(16.0))
-            .line_height(px(22.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(colors.ink)
-            .child(name.to_string()),
-    );
-    let mut view = div().flex().flex_col().w_full().child(head);
-    for blocks in rows.iter().take(4) {
-        let mut row = div().flex().flex_none().gap(px(10.0)).mt(px(10.0));
-        for _ in 0..(*blocks).min(6) {
-            row = row.child(page_box(colors));
-        }
-        view = view.child(row);
-    }
-    view
+    let rows = rows.iter().take(4).map(|blocks| {
+        let boxes = (0..(*blocks).min(6)).map(|_| page_box(colors));
+        div().flex().gap(px(10.0)).mb(px(10.0)).children(boxes)
+    });
+    div().child(view_name(name, colors)).children(rows)
 }
 
 /// One box in a page's row: 66 px high with a quiet line border, holding a short bar and
@@ -1600,21 +1586,23 @@ fn page_box(colors: ThemeColors) -> Div {
         .border_color(colors.line)
         .rounded(px(CORNER_CONTAINER))
         .overflow_hidden()
+        .child(bar(0.60, 7.0, colors))
+        .child(bar(0.36, 12.0, colors).mt(px(12.0)))
+}
+
+/// What stands in the pane before anything is built: the same rows, without any words.
+fn nothing_yet_view(colors: ThemeColors) -> Div {
+    let heading = |_| div().child(bar(0.45, 7.0, colors));
+    div()
         .child(
             div()
-                .h(px(8.0))
-                .w(relative(0.60))
-                .rounded(px(CORNER_MARK))
-                .bg(colors.bone),
+                .h(px(20.0))
+                .mb(px(14.0))
+                .w(px(160.0))
+                .child(bar(0.56, 12.0, colors)),
         )
-        .child(
-            div()
-                .mt(px(12.0))
-                .h(px(12.0))
-                .w(relative(0.36))
-                .rounded(px(CORNER_MARK))
-                .bg(colors.bone),
-        )
+        .child(view_row(26.0, 4, heading, colors))
+        .children(view_rows(4, colors))
 }
 
 /// One quiet bar in the pane's strip: 48 by 8 px, the mark corner, in `bone`.
@@ -1625,81 +1613,6 @@ fn strip_bar(colors: ThemeColors) -> Div {
         .h(px(8.0))
         .rounded(px(CORNER_MARK))
         .bg(colors.bone)
-}
-
-/// The "nothing built yet" view inside the pane: a head bar, a header row and seven rows
-/// of four columns of quiet bars.
-fn nothing_yet_view(colors: ThemeColors) -> Div {
-    const SHARES: [f32; 4] = [1.4, 1.0, 1.0, 0.8];
-    const HEADER: [f32; 4] = [0.40, 0.50, 0.40, 0.50];
-    const ROWS: [[f32; 4]; 7] = [
-        [0.62, 0.48, 0.30, 0.40],
-        [0.48, 0.70, 0.36, 0.44],
-        [0.70, 0.40, 0.52, 0.36],
-        [0.54, 0.58, 0.34, 0.48],
-        [0.66, 0.44, 0.40, 0.30],
-        [0.50, 0.62, 0.46, 0.40],
-        [0.58, 0.36, 0.50, 0.44],
-    ];
-    let columns = |widths: [f32; 4]| {
-        SHARES
-            .into_iter()
-            .zip(widths)
-            .map(move |(share, width)| placeholder_column(share, width, colors))
-    };
-    div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .child(
-            div().flex().flex_none().items_center().h(px(28.0)).child(
-                div()
-                    .w(px(90.0))
-                    .h(px(12.0))
-                    .rounded(px(CORNER_MARK))
-                    .bg(colors.bone),
-            ),
-        )
-        .child(
-            div()
-                .mt(px(8.0))
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(12.0))
-                .py(px(8.0))
-                .border_b_1()
-                .border_color(colors.line)
-                .children(columns(HEADER)),
-        )
-        .children(ROWS.into_iter().map(move |widths| {
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .h(px(34.0))
-                .gap(px(12.0))
-                .border_b_1()
-                .border_color(colors.line)
-                .children(columns(widths))
-        }))
-}
-
-/// One column of the placeholder view: a share of the row, holding a bone bar that is
-/// `width` of the column wide.
-fn placeholder_column(share: f32, width: f32, colors: ThemeColors) -> Div {
-    div()
-        .flex_grow(share)
-        .flex_shrink(1.0)
-        .flex_basis(px(0.0))
-        .min_w_0()
-        .child(
-            div()
-                .h(px(8.0))
-                .w(relative(width))
-                .rounded(px(CORNER_MARK))
-                .bg(colors.bone),
-        )
 }
 
 /// The centred column everything sits in.
