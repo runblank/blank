@@ -8,7 +8,7 @@ use blank_theme::ActiveTheme;
 use gpui::{
     AnyElement, App, Context, Div, ElementId, EventEmitter, FontWeight, IntoElement, KeyBinding,
     MouseButton, NoAction, Render, ScrollHandle, SharedString, Stateful, Transformation, Window,
-    WindowControlArea, div, prelude::*, px, radians, svg,
+    WindowControlArea, div, point, prelude::*, px, radians, svg,
 };
 
 use crate::charts::{BODY, ChartText, META, text_width};
@@ -216,6 +216,8 @@ pub struct Sidebar {
     marks: [OpenMark; 3],
     /// Whether the mark stands at the open place at once the next time.
     still: bool,
+    /// The open place that was brought in sight last.
+    in_sight: Option<SharedString>,
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -232,6 +234,29 @@ impl Sidebar {
     /// Lets the mark stand at the open place at once, for one that was not pressed here.
     pub fn stand_still(&mut self) {
         self.still = true;
+    }
+
+    /// Scrolls to the open place once after it was opened, when it is out of sight.
+    fn bring_in_sight(&mut self, open: &Option<(SharedString, f32)>, window: &Window) {
+        let Some((key, y)) = open else {
+            self.in_sight = None;
+            return;
+        };
+        if self.in_sight.as_ref() == Some(key) {
+            return;
+        }
+        let high = self.scroll.bounds().size.height.as_f32();
+        if high <= 0.0 {
+            // Nothing was drawn yet that says how much room there is.
+            window.request_animation_frame();
+            return;
+        }
+        self.in_sight = Some(key.clone());
+        let top = -self.scroll.offset().y.as_f32();
+        if *y < top || y + ROW > top + high {
+            let top = (y - high / 2.0).clamp(0.0, self.scroll.max_offset().y.as_f32());
+            self.scroll.set_offset(point(px(0.0), px(-top)));
+        }
     }
 
     /// Folds these groups and opens all others, at once.
@@ -465,6 +490,7 @@ impl Render for Sidebar {
         let in_places = in_places.map(|index| (places[index].key.clone(), ROW * index as f32));
         let places: Vec<AnyElement> = places.iter().map(|row| self.row(row, window, cx)).collect();
         let (groups, in_groups) = self.groups(window, cx);
+        self.bring_in_sight(&in_groups, window);
         let in_last = self.content.last.as_ref().filter(|row| self.is_open(row));
         let in_last = in_last.map(|row| (row.key.clone(), OVER_LAST));
         let last = self
