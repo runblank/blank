@@ -8,9 +8,10 @@ use std::rc::Rc;
 
 use blank_theme::{ActiveTheme, ThemeColors};
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, ElementId, EventEmitter, FontWeight, IntoElement,
-    KeyBinding, MouseButton, NoAction, Pixels, Render, ScrollHandle, SharedString, Stateful,
-    Transformation, Window, WindowControlArea, canvas, div, point, prelude::*, px, radians, svg,
+    AnyElement, App, Bounds, Context, Div, ElementId, EventEmitter, FocusHandle, FontWeight,
+    IntoElement, KeyBinding, MouseButton, NoAction, Pixels, Render, ScrollHandle, SharedString,
+    Stateful, Transformation, Window, WindowControlArea, canvas, div, point, prelude::*, px,
+    radians, svg,
 };
 
 use crate::charts::{BODY, ChartText, META, text_width};
@@ -264,6 +265,11 @@ fn pressable(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
+/// The key of a group's name.
+fn group_key(name: &SharedString) -> SharedString {
+    format!("sidebar-group:{name}").into()
+}
+
 /// Whether the name of a row is cut off.
 fn is_cut(row: &SidebarRow, width: f32, window: &Window, cx: &App) -> bool {
     let wide = |words: &str, style: ChartText, weight| {
@@ -301,6 +307,10 @@ pub struct Sidebar {
     in_sight: Option<SharedString>,
     /// The row that is to come in sight the next time.
     revealed: Option<SharedString>,
+    /// What has the keyboard for each list, page and group's name, and the one that had it
+    /// the last time.
+    stops: RefCell<HashMap<SharedString, FocusHandle>>,
+    stop: Option<SharedString>,
     /// The row that is dragged, and the places it can go to.
     held: Option<Held>,
     slots: Vec<Slot>,
@@ -392,6 +402,35 @@ impl Sidebar {
         if *y < top || y + ROW > top + high {
             let top = (y - high / 2.0).clamp(0.0, self.scroll.max_offset().y.as_f32());
             self.scroll.set_offset(point(px(0.0), px(-top)));
+        }
+    }
+
+    /// What has the keyboard for the list, page or group's name with this key.
+    fn stop(&self, key: &SharedString, cx: &App) -> FocusHandle {
+        let mut stops = self.stops.borrow_mut();
+        let stop = stops.entry(key.clone());
+        stop.or_insert_with(|| cx.focus_handle().tab_stop(true).tab_index(0))
+            .clone()
+    }
+
+    /// Scrolls just far enough when the keyboard moves to something out of sight.
+    fn follow_keyboard(&mut self, rows: &[(SharedString, f32)], window: &Window) {
+        let has_it = |key: &SharedString| {
+            let stops = self.stops.borrow();
+            stops.get(key).is_some_and(|stop| stop.is_focused(window))
+        };
+        let at = rows.iter().find(|(key, _)| has_it(key));
+        let stop = at.map(|(key, _)| key.clone());
+        if self.stop == stop {
+            return;
+        }
+        self.stop = stop;
+        let Some((_, y)) = at else { return };
+        let high = self.scroll.bounds().size.height.as_f32();
+        let top = -self.scroll.offset().y.as_f32();
+        let to = top.max(y + ROW - high).min(*y).max(0.0);
+        if to != top {
+            self.scroll.set_offset(point(px(0.0), px(-to)));
         }
     }
 
@@ -493,6 +532,7 @@ impl Sidebar {
             div().id(id).px(px(SIDE))
         } else {
             pressable(id, cx)
+                .when(listed, |this| this.track_focus(&self.stop(&row.key, cx)))
                 .px(px(SIDE - RING))
                 .cursor_pointer()
                 .on_click(cx.listener(move |_, _, _, cx| {
@@ -579,7 +619,7 @@ impl Sidebar {
             return placed.child(name).into_any_element();
         }
         let folded = self.folded.contains(name);
-        let key = SharedString::from(format!("sidebar-group:{name}"));
+        let key = group_key(name);
         let pressed = name.clone();
         let turned = Transformation::rotate(radians(-FRAC_PI_2 * (1.0 - share)));
         let chevron = svg()
@@ -590,6 +630,7 @@ impl Sidebar {
             .group_hover(key.clone(), |style| style.text_color(colors.ink))
             .with_transformation(turned);
         let name = pressable(key.clone(), cx)
+            .track_focus(&self.stop(&key, cx))
             .group(key.clone())
             .m(px(-RING))
             .flex()
@@ -611,8 +652,8 @@ impl Sidebar {
         placed.child(name).into_any_element()
     }
 
-    /// The groups with their rows, and how far down each row stands. The open place stays in
-    /// sight in a group that is folded.
+    /// The groups with their rows, and how far down each row and each name stands. The open
+    /// place stays in sight in a group that is folded.
     fn groups(
         &mut self,
         window: &Window,
@@ -634,6 +675,9 @@ impl Sidebar {
                 None => div().flex_none().h(px(height)).into_any_element(),
             });
             y += height;
+            if let Some(name) = &group.name {
+                rows.push((group_key(name), y - ROW));
+            }
             let held = self.held.as_ref().map(|held| &held.key);
             let mut own = false;
             for row in &group.rows {
@@ -687,6 +731,7 @@ impl Render for Sidebar {
         self.forget_lost(cx);
         let (groups, rows) = self.groups(window, cx);
         self.bring_in_sight(&rows, window);
+        self.follow_keyboard(&rows, window);
         let drop_line = self.drop_line(window, cx);
         let open = self.content.open.as_ref();
         let in_groups = rows.into_iter().find(|(key, _)| Some(key) == open);
