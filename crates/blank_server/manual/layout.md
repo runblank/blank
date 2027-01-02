@@ -8,9 +8,9 @@ chart or a block gets. Blank draws exactly what you say with its own parts, and
 decides only how a part itself looks: its type, colors, corners and the padding
 inside it.
 
-The frame is not yours to arrange: the top bar, the bar at the bottom, Today's two
-columns, Settings, the first-run steps, and the pane a record opens in beside a
-list.
+The frame is not yours to arrange: the sidebar, the bar at the bottom, the two
+columns of Today and of Scheduled, Settings, the first-run steps, and the pane a
+record opens in beside a list.
 
 A screen you have not arranged is drawn the plain way Blank draws it today: the
 columns of a list share the width, fields stack in pairs, blocks of a page share
@@ -59,12 +59,15 @@ the next two share what is left two shares to one. The second row has one item
 
 These are fixed by Blank, whatever layout you write:
 
-- The top bar runs across the top of the window. At its left is Blank's mark,
-  then `Today`, the pages and the lists as tabs; the open tab is marked with a
-  line under it. `Today` comes first, then every page, then every list. The order
-  within the pages and within the lists is set by `"order"` in each one's comment,
-  lowest first; one with no `"order"` comes after those that have one. At the far
-  right is the gear that opens Settings.
+- The sidebar runs down the left side of the window. At its top is Blank's mark, then
+  come `Today`, `Scheduled`, `Email` and `WhatsApp`, then the lists and pages, and at
+  the bottom `Settings`. The open one is marked. A list has the number of its rows
+  beside it. `"group"` and `"order"` in the comment of each list and page say where it
+  stands (the guide on `lists`): first what has no group, then the groups, each under its
+  name. As long as nothing has a group, every page comes first and then every list.
+  A click on a group's name folds it. A person who may change the workspace can drag a
+  list or a page to another place. The button at the top hides the sidebar. In a window
+  narrower than 800 px it is hidden, and the same button opens it over the screen.
 - On a list the person may add to, a `New row` line sits under the rows. An empty
   list offers a `New row` button in its empty state. Either opens the new-row form
   directly under the column names.
@@ -88,14 +91,16 @@ These are fixed by Blank, whatever layout you write:
   quiet `Undo`. For a row that waits, needs a look or failed, a three-dot menu
   sits beside the row's name at the top of that column; its one item is `Delete`,
   which takes the row off Today for good.
+- Scheduled has two columns like Today: at the left a search field and the actions with a
+  time, under `Running`, `Scheduled` and `Completed`, and at the right the picked one.
+  There the person changes its time, runs it now, cancels it, stops it, takes it back or
+  tries it again.
 - Notices appear in a stack at the bottom right of the window, just above the bar.
   A notice about a change made by hand, an action, or a new arrangement of a
   list's columns offers `Undo` at its right end. A notice that says things wait on
   Today offers `Show` instead.
 - The bar at the bottom is the field where the person types a request.
-- Settings opens over what the window shows when the person clicks the gear at the
-  far right of the top bar; its back link at the top left returns to what was
-  under it.
+- Settings opens when the person clicks `Settings` at the bottom of the sidebar.
 
 ## Best principles
 

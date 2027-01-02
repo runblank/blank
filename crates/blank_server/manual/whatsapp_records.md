@@ -39,8 +39,8 @@ In the comment of a list, inside `{"list": {...}}`:
 Whoever opens a chat then sees the rows of this list with the same phone number at the right
 of it: the name of each row, which opens its sheet when the list links it, and these columns
 under their names. Name the two to six columns that help somebody answer. It works only for a
-list whose phone column has `"as": "phone"`. Several lists may say it: they stand in the order
-of the top bar.
+list whose phone column has `"as": "phone"`. Several lists may say it: they stand by their
+`"order"`, lowest first.
 
 ## A button
 

@@ -1,9 +1,8 @@
 # Pages and blocks
 
-A page is a screen of figures, charts and short lists, named in the top bar after
-Today and before the lists. It is for seeing how things stand at a glance. Blank has a
-fixed set of blocks. You choose blocks, give each its values and place them. You cannot
-draw anything else.
+A page is a screen of figures, charts and short lists, named in the sidebar like a list.
+It is for seeing how things stand at a glance. Blank has a fixed set of blocks. You
+choose blocks, give each its values and place them. You cannot draw anything else.
 
 Make a page when the person asks for an overview, a dashboard, a chart, a board, a
 calendar or a timeline. In a first build, add one page named Overview when the business
@@ -51,8 +50,9 @@ COMMENT ON FUNCTION org.page_overview() IS '{"page": {"name": "Overview", "order
 
 - The function is named `org.page_<id>`, takes nothing and returns `jsonb`. The id is
   lowercase letters, digits and underscores, starting with a letter.
-- The comment gives the page its `"name"` in the top bar and its `"order"` among the
-  pages, lowest first. A function without that comment is not a page.
+- The comment gives the page its `"name"` in the sidebar, its `"order"` there, lowest
+  first, and its `"group"` when the sidebar has groups (the guide on `lists`). A function
+  without that comment is not a page.
 - It returns `{"rows": [...]}`: up to forty rows, each a list of up to twelve blocks.
   Most pages need only a few rows; the limits only guard against a runaway page.
 - Blank calls it inside a read-only transaction, every time the page is shown: it reads
