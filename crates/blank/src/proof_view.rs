@@ -1,12 +1,12 @@
 //! What a prepared change is based on, as Today and the scheduled actions show it under the
 //! buttons.
 
-use blank_core::Proof;
+use blank_core::{Proof, ProofTable};
 use blank_theme::ActiveTheme;
 use blank_ui::TextStyles;
 use gpui::{App, Div, div, prelude::*, px};
 
-use crate::quote::quoted;
+use crate::{quote::quoted, whatsapp::parts::FigureTable};
 
 /// The proof beside the picked row, in the quiet look.
 pub fn proof_view(proof: &Proof, cx: &App) -> Div {
@@ -51,7 +51,7 @@ pub fn proof_body(proof: &Proof, under: bool, cx: &App) -> Option<Div> {
     let colors = cx.theme().colors;
     let has_facts = !proof.facts.is_empty();
     let has_lines = !proof.lines.is_empty();
-    if !has_facts && !has_lines && proof.more.is_none() {
+    if !has_facts && !has_lines && proof.table.is_none() && proof.more.is_none() {
         return None;
     }
     let mut view = div().flex().flex_col();
@@ -79,6 +79,9 @@ pub fn proof_body(proof: &Proof, under: bool, cx: &App) -> Option<Div> {
         }
         view = view.child(facts);
     }
+    if let Some(table) = &proof.table {
+        view = view.child(changes_table(table, cx).mt(px(18.0)));
+    }
     if has_lines {
         let mut rows = div()
             .flex()
@@ -86,7 +89,9 @@ pub fn proof_body(proof: &Proof, under: bool, cx: &App) -> Option<Div> {
             .border_t_1()
             .border_color(colors.line)
             .pt(px(6.0))
-            .when(under || has_facts, |this| this.mt(px(16.0)));
+            .when(under || has_facts || proof.table.is_some(), |this| {
+                this.mt(px(16.0))
+            });
         for line in &proof.lines {
             rows = rows.child(
                 div()
@@ -140,4 +145,22 @@ pub fn proof_body(proof: &Proof, under: bool, cx: &App) -> Option<Div> {
         );
     }
     Some(view)
+}
+
+/// The table of what changes, and quietly under it what it leaves out.
+fn changes_table(table: &ProofTable, cx: &App) -> Div {
+    let mut shown = FigureTable::new(table.columns.iter().cloned()).named();
+    for row in &table.rows {
+        shown = shown.row(row.iter().cloned());
+    }
+    div()
+        .max_w(px(620.0))
+        .child(shown)
+        .children(table.more.clone().map(|more| {
+            div()
+                .pt(px(8.0))
+                .text_body()
+                .text_color(cx.theme().colors.soft)
+                .child(more)
+        }))
 }
