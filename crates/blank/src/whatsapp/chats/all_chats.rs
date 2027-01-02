@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use super::{
-    ChatList, ListEvent, PART, Wanted,
+    ChatList, ListEvent, NARROW_WIDTH, PART, Wanted,
     beside::Beside,
     new_chat_button,
     open_chat::{OpenChat, OpenChatEvent, Who},
@@ -26,6 +26,9 @@ use crate::{
 
 /// How wide the view has to be for what stands beside the open chat.
 const ROOM_BESIDE: f32 = 1000.0;
+/// The least room an open chat can be read in. Where a side panel leaves it less, the list
+/// gives way until the panel closes.
+const CHAT_LEAST: f32 = 320.0;
 
 /// All chats and the open one.
 pub struct ChatsView {
@@ -354,7 +357,10 @@ impl Render for ChatsView {
             list.update(cx, |list, cx| list.read_again(cx));
         }
         let parts = self.parts.as_ref();
-        let has_room = !self.has_side && self.room.width(window) >= ROOM_BESIDE;
+        let room = self.room.width(window);
+        let has_room = !self.has_side && room >= ROOM_BESIDE;
+        let has_list = !self.has_side || room >= NARROW_WIDTH + CHAT_LEAST;
+        let list = parts.map(|parts| parts.list.clone());
         let beside = parts.map(|parts| parts.beside.clone());
         let beside = beside.filter(|beside| has_room && !beside.read(cx).is_empty());
         div()
@@ -363,7 +369,7 @@ impl Render for ChatsView {
             .size_full()
             .min_h_0()
             .child(self.room.probe(cx.entity().downgrade()))
-            .children(parts.map(|parts| parts.list.clone()))
+            .children(list.filter(|_| has_list))
             .children(parts.map(|parts| parts.open.clone()))
             .children(beside)
     }

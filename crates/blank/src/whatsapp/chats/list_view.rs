@@ -20,9 +20,10 @@ use crate::{
     },
 };
 
-/// How wide the list is, and how wide beside a side panel.
+/// How wide the list is.
 pub const LIST_WIDTH: f32 = 288.0;
-const NARROW_WIDTH: f32 = 262.0;
+/// How wide it is beside a side panel.
+pub const NARROW_WIDTH: f32 = 262.0;
 /// The keys of the menu that are not a number. A number's key is its name after a `#`.
 const ALL_NUMBERS: &str = "all";
 const GROUPS: &str = "groups";

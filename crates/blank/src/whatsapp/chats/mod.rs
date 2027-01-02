@@ -52,7 +52,7 @@ pub use head::{ChatHead, GroupHead, Head, HeadEvent};
 pub use item::ChatItem;
 pub use kept::PART;
 pub use lines::{DayLine, NewsLine};
-pub use list_view::{ChatLine, ChatList, LIST_WIDTH, ListEvent, Missed, Wanted};
+pub use list_view::{ChatLine, ChatList, LIST_WIDTH, ListEvent, Missed, NARROW_WIDTH, Wanted};
 pub use lock::Lock;
 pub use map::map;
 pub use message::{ChatMessage, Reached, Way, Wrong};
