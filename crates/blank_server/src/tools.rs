@@ -1434,6 +1434,8 @@ async fn build_preview(
             .map(|list| TurnTab {
                 id: list.id,
                 name: list.name,
+                group: list.group,
+                order: list.order,
             })
             .collect(),
         pages: pages
@@ -1441,6 +1443,8 @@ async fn build_preview(
             .map(|page| TurnTab {
                 id: page.id,
                 name: page.name,
+                group: page.group,
+                order: page.order,
             })
             .collect(),
         newest,

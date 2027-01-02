@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::{ListSummary, PageSummary, SidebarGroup, sidebar_groups};
+
 /// Where a turn stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -102,14 +104,19 @@ pub struct TurnStep {
     pub done: bool,
 }
 
-/// One tab the top bar would have for a workspace a turn's preview shows: a list or a
-/// page.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// One list or page the sidebar would have for a workspace a turn's preview shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnTab {
     /// Stays the same when the list or page is renamed.
     pub id: String,
     /// The name people see.
     pub name: String,
+    /// The group it would stand under. `None` when it has none.
+    #[serde(default)]
+    pub group: Option<String>,
+    /// Its place in the sidebar, lowest first. `None` when its comment gives none.
+    #[serde(default)]
+    pub order: Option<i64>,
 }
 
 /// The newest list or page of a turn's preview, and what it shows.
@@ -131,6 +138,26 @@ pub struct TurnPreview {
     pub pages: Vec<TurnTab>,
     /// The newest list or page, when there is one.
     pub newest: Option<TurnNewest>,
+}
+
+impl TurnPreview {
+    /// The sidebar the workspace would have.
+    pub fn sidebar(&self) -> Vec<SidebarGroup> {
+        let lists = self.lists.iter().cloned().map(|list| ListSummary {
+            id: list.id,
+            name: list.name,
+            group: list.group,
+            order: list.order,
+            ..ListSummary::default()
+        });
+        let pages = self.pages.iter().cloned().map(|page| PageSummary {
+            id: page.id,
+            name: page.name,
+            group: page.group,
+            order: page.order,
+        });
+        sidebar_groups(&lists.collect::<Vec<_>>(), &pages.collect::<Vec<_>>())
+    }
 }
 
 /// One turn: what a person asked the AI for, and what became of it.
