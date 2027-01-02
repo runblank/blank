@@ -230,8 +230,10 @@ pub struct Store {
     /// Whether the workspace folder held no database before this start of the app.
     fresh: bool,
     phase: Phase,
-    lists: Vec<ListSummary>,
-    pages: Vec<PageSummary>,
+    pub(crate) lists: Vec<ListSummary>,
+    pub(crate) pages: Vec<PageSummary>,
+    /// Whether this person may move lists and pages in the sidebar.
+    pub(crate) may_arrange: bool,
     /// How many actions have a time and wait for it, or run.
     pub(crate) scheduled: u64,
     today: Vec<TodayItem>,
@@ -1269,6 +1271,7 @@ impl Store {
             fresh: false,
             phase,
             lists: Vec::new(),
+            may_arrange: false,
             scheduled: 0,
             pages: Vec::new(),
             today: Vec::new(),
@@ -1717,6 +1720,7 @@ impl Store {
         self.reading = None;
         match (lists, today) {
             (Ok(lists), Ok(today)) => {
+                self.may_arrange = lists.may_arrange;
                 self.lists = lists.lists;
                 self.take_today(today, cx);
                 self.pages = match pages {
