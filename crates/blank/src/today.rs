@@ -496,20 +496,28 @@ impl Today {
         }
     }
 
-    /// Approves the row, or tries one again that couldn't be done. The row changes on screen at once and the decision is passed on to
-    /// whoever listens.
+    /// Approves the row, or tries one again that couldn't be done. The row changes on screen
+    /// at once and the decision is passed on to whoever listens. One that waits for its time
+    /// then leaves Today.
     pub fn approve(&mut self, id: i64, cx: &mut Context<Self>) {
-        if let Some(item) = self.items.iter_mut().find(|item| item.id == id) {
-            let again = item.state == ItemState::Failed && item.again;
-            if !item.asks() && !again {
-                return;
-            }
+        let clock = self.clock(now_seconds());
+        let Some(item) = self.items.iter_mut().find(|item| item.id == id) else {
+            return;
+        };
+        let again = item.state == ItemState::Failed && item.again;
+        if !item.asks() && !again {
+            return;
+        }
+        self.cursor = Some(id);
+        if !again && item.at.is_some_and(|at| !clock.has_passed(at)) {
+            let left = self.items.iter().filter(|item| item.id != id).cloned();
+            self.set_items(left.collect(), cx);
+        } else {
             item.state = ItemState::Approved;
             item.approved = Some("just now".to_string());
-            self.cursor = Some(id);
             cx.notify();
-            cx.emit(TodayEvent::Approved(id));
         }
+        cx.emit(TodayEvent::Approved(id));
     }
 
     /// Takes an approval back. The row changes on screen at once and the decision is passed on

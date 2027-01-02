@@ -27,6 +27,7 @@ use gpui::{
 };
 
 use crate::{
+    action_time::ActionClock,
     actions::{
         CloseWindow, Dismiss, FocusListSearch, FocusNext, FocusPrev, MoveDown, MovePageDown,
         MovePageUp, MoveToFirst, MoveToLast, MoveUp, NewExcelFile, NewPdf, NewWindow, NewWordFile,
@@ -62,6 +63,7 @@ use crate::{
     sheet::{SheetEvent, SheetView},
     sign_in::{SignInEvent, SignInScreen, SignInView},
     store::{FirstRunStep, NOT_CONNECTED, Phase, Store, StoreEvent},
+    store_scheduled::ActionStep,
     today::{Today, TodayEvent},
     tour::{Tour, TourCard, TourEvent, first_run_cards},
     update::{self, UpdateEvent, UpdateState, UpdateStatus},
@@ -5055,7 +5057,19 @@ impl BlankWindow {
                     return;
                 };
                 let id = *id;
-                store.update(cx, |store, cx| store.approve(id, cx));
+                let asked = store.update(cx, |store, cx| {
+                    store.step_action(id, ActionStep::Approve, cx)
+                });
+                let Some(asked) = asked else { return };
+                cx.spawn(async move |this, cx| {
+                    let Ok(decided) = asked.await else { return };
+                    // One that happened at once has no time to tell.
+                    if let Some(at) = decided.at.filter(|_| decided.done) {
+                        this.update(cx, |this, cx| this.tell_scheduled(id, at, cx))
+                            .ok();
+                    }
+                })
+                .detach();
             }
             TodayEvent::Undone(id) => {
                 let Some(store) = self.store.clone() else {
@@ -5117,6 +5131,18 @@ impl BlankWindow {
                 .detach();
             }
         }
+    }
+
+    /// Says when the approved action `id` will happen.
+    fn tell_scheduled(&mut self, id: i64, at: i64, cx: &mut Context<Self>) {
+        let store = self.store.as_ref().map(|store| store.read(cx));
+        let clock = ActionClock::now(store.and_then(|store| store.time_zone()));
+        let undo = attention::ToastAction::Step {
+            id,
+            back: ActionStep::Undo,
+        };
+        let words = format!("Scheduled for {}", clock.in_list(at));
+        self.show_toast(words, ToastTone::Plain, Some(undo), cx);
     }
 
     /// Says what came of a decision about an action that has a time.

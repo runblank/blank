@@ -482,7 +482,7 @@ impl ScheduledView {
                 let words = ActionClock::now(zone.as_deref()).in_list(at);
                 Some((format!("Moved to {words}"), ActionStep::Move(before)))
             }
-            ActionStep::Run | ActionStep::Stop | ActionStep::PutBack => None,
+            ActionStep::Approve | ActionStep::Run | ActionStep::Stop | ActionStep::PutBack => None,
         };
         self.step(id, step, said, cx);
     }

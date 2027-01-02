@@ -19,6 +19,8 @@ pub(crate) struct TodayReading {
 /// What a person does with an action that has a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActionStep {
+    /// Says yes to it: it waits for its time then, or runs at once when that has passed.
+    Approve,
     /// Moves it to another time, in seconds since 1970.
     Move(i64),
     /// Runs it now, or once more.
@@ -117,6 +119,7 @@ impl Store {
                 let asked = Reschedule { proposal: id, at };
                 self.write("reschedule", id, link.call::<call::Reschedule>(asked), cx)
             }
+            ActionStep::Approve => self.write("approve", id, link.call::<call::Approve>(asked), cx),
             ActionStep::Run => self.write("run now", id, link.call::<call::RunNow>(asked), cx),
             ActionStep::Stop => self.write("stop", id, link.call::<call::StopAction>(asked), cx),
             ActionStep::Cancel => self.write("cancel", id, link.call::<call::Withdraw>(asked), cx),
