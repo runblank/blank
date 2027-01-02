@@ -74,6 +74,12 @@ pub struct TodayItem {
     /// Whether nothing takes it back once it is approved.
     #[serde(default)]
     pub for_good: bool,
+    /// When it should happen, in seconds since 1970. `None`: as soon as it is approved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<i64>,
+    /// Whether trying again can help, for a row that couldn't be done.
+    #[serde(default)]
+    pub again: bool,
     /// The tour steps the row brings, in order.
     #[serde(default)]
     pub tour: Vec<TourStep>,
@@ -235,6 +241,8 @@ impl TodayItem {
             lines: Vec::new(),
             step,
             for_good: false,
+            at: None,
+            again: false,
             tour,
         }
     }
@@ -458,6 +466,8 @@ mod tests {
                 lines: Vec::new(),
                 step: None,
                 for_good: false,
+                at: None,
+                again: false,
                 tour: Vec::new(),
             }
         );
@@ -499,6 +509,8 @@ mod tests {
                 lines: Vec::new(),
                 step: None,
                 for_good: false,
+                at: None,
+                again: false,
                 tour: Vec::new(),
             }
         );
@@ -762,6 +774,8 @@ mod tests {
             lines: Vec::new(),
             step: None,
             for_good: false,
+            at: None,
+            again: false,
             tour: Vec::new(),
         };
         let shown = vec![

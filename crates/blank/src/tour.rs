@@ -776,6 +776,8 @@ mod tests {
             proof: None,
             step: None,
             for_good: false,
+            at: None,
+            again: false,
             tour,
             email: None,
             lines: Vec::new(),
