@@ -5,7 +5,9 @@ pub mod change_time;
 pub mod opened;
 pub mod parts;
 
-use blank_protocol::{ScheduledOf, ScheduledPart, ScheduledRow, ScheduledRows, ScheduledState};
+use blank_protocol::{
+    ScheduledOf, ScheduledPart, ScheduledPlace, ScheduledRow, ScheduledRows, ScheduledState,
+};
 use blank_theme::ActiveTheme;
 use blank_ui::{Mark, MarkKind, RunningRing, TextStyles};
 use gpui::{
@@ -25,6 +27,10 @@ use parts::{Drawn, PAGE, PARTS, PartRows, Parts};
 
 /// How far above and below what is in sight rows are drawn too.
 const NEAR: f32 = 300.0;
+/// How many rows are read at once at most when many are read again.
+const MANY: usize = 500;
+/// How near the end of the rows the next page is read.
+const AHEAD: f32 = 1000.0;
 
 /// The page of the actions that run at a time of their own.
 pub struct ScheduledView {
@@ -38,6 +44,7 @@ pub struct ScheduledView {
     /// Whether something changed since the rows were read.
     stale: bool,
     reading: Option<Task<()>>,
+    more: Option<Task<()>>,
     /// The action that is opened.
     opened: Option<i64>,
     scroll: ScrollHandle,
@@ -61,6 +68,7 @@ impl ScheduledView {
             found: None,
             stale: true,
             reading: None,
+            more: None,
             opened: None,
             scroll: ScrollHandle::new(),
             motion: ListMotion::default(),
@@ -86,6 +94,7 @@ impl ScheduledView {
         self.found = None;
         self.stale = true;
         self.reading = None;
+        self.more = None;
         self.opened = None;
         cx.notify();
     }
@@ -100,14 +109,15 @@ impl ScheduledView {
         self.find.read(cx).words(cx).to_string()
     }
 
-    /// Reads the first rows of every part.
+    /// Reads the first rows of every part. Further rows that are known
+    /// are only read again when something changed among them.
     fn read(&mut self, cx: &mut Context<Self>) {
         let Some(store) = self.store.clone() else {
             return;
         };
         let words = self.words(cx);
         let store = store.read(cx);
-        let firsts = PARTS.map(|part| ask(store, part, &words, cx));
+        let firsts = PARTS.map(|part| ask(store, part, &words, None, PAGE, cx));
         let [Some(running), Some(scheduled), Some(completed)] = firsts else {
             return;
         };
@@ -116,8 +126,12 @@ impl ScheduledView {
             let firsts = (running.await, scheduled.await, completed.await);
             if let (Ok(running), Ok(scheduled), Ok(completed)) = firsts {
                 let firsts = [running, scheduled, completed];
-                this.update(cx, |this, cx| this.take_firsts(&words, firsts, cx))
-                    .ok();
+                let again = this.update(cx, |this, cx| this.take_firsts(&words, firsts, cx));
+                for (part, known) in again.unwrap_or_default() {
+                    let rows = read_to(&this, part, &words, known, cx).await;
+                    this.update(cx, |this, cx| this.take_part(part, rows, cx))
+                        .ok();
+                }
             }
             this.update(cx, |this, cx| {
                 this.reading = None;
@@ -127,24 +141,90 @@ impl ScheduledView {
         }));
     }
 
-    /// Takes the first rows of every part.
-    fn take_firsts(&mut self, words: &str, firsts: [ScheduledRows; 3], cx: &mut Context<Self>) {
+    /// Takes the first rows of every part. Gives the parts of which more has to be read
+    /// again, each with how many of its rows are known.
+    fn take_firsts(
+        &mut self,
+        words: &str,
+        firsts: [ScheduledRows; 3],
+        cx: &mut Context<Self>,
+    ) -> Vec<(ScheduledPart, usize)> {
         let anew = self.found.as_deref() != Some(words);
+        let held = self.held_row();
+        let mut again = Vec::new();
         for (part, rows) in PARTS.into_iter().zip(firsts) {
             let known = self.parts.part_mut(part);
             if anew {
                 *known = PartRows::default();
                 known.add(rows);
-            } else {
-                known.take_first(rows);
+                continue;
+            }
+            let before = known.rows.len();
+            let fits = known.take_first(rows);
+            // A move to another time changes neither the first rows nor how many there are.
+            let may_move = part != ScheduledPart::Completed && before > PAGE as usize;
+            if !fits || may_move {
+                again.push((part, before.min(self.needed(part))));
             }
         }
         if anew {
             self.found = Some(words.to_string());
+            self.more = None;
             self.scroll.set_offset(point(px(0.0), px(0.0)));
             self.motion.start_anew();
+        } else {
+            self.hold(held);
         }
         cx.notify();
+        again
+    }
+
+    /// How many rows of `part` are needed for what is in sight and a page below it. The
+    /// others are read when somebody scrolls there.
+    fn needed(&self, part: ScheduledPart) -> usize {
+        let last = self.parts.row_at(self.sight().end);
+        let rows = self.parts.rows().take(last + 1);
+        rows.filter(|(of, _)| *of == part).count() + PAGE as usize
+    }
+
+    fn take_part(&mut self, part: ScheduledPart, rows: Option<PartRows>, cx: &mut Context<Self>) {
+        if let Some(rows) = rows {
+            let held = self.held_row();
+            *self.parts.part_mut(part) = rows;
+            self.hold(held);
+            cx.notify();
+        }
+    }
+
+    /// Reads the rows that follow when the end of those that are known comes near.
+    fn read_on(&mut self, cx: &mut Context<Self>) {
+        if self.more.is_some() || self.reading.is_some() {
+            return;
+        }
+        let (Some(part), Some(words)) = (self.parts.unread(), self.found.clone()) else {
+            return;
+        };
+        let after = self.parts.part(part).end();
+        let Some(store) = &self.store else { return };
+        let Some(asked) = ask(store.read(cx), part, &words, after, PAGE, cx) else {
+            return;
+        };
+        self.more = Some(cx.spawn(async move |this, cx| {
+            let page = asked.await;
+            this.update(cx, |this, cx| {
+                this.more = None;
+                let Ok(page) = page else { return };
+                // The rows may have been read again meanwhile and end elsewhere now.
+                let rows = this.parts.part_mut(part);
+                if rows.end() == after {
+                    rows.add(page);
+                    let known = rows.rows.iter().map(|row| row.id);
+                    this.motion.know(known);
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Puts the keyboard in the search field.
@@ -161,26 +241,78 @@ impl ScheduledView {
         top..top + if height > 0.0 { height } else { 1000.0 }
     }
 
+    /// The first row in sight and how far its top is from the top of the list, while the
+    /// list is scrolled.
+    fn held_row(&self) -> Option<(i64, f32)> {
+        let sight = self.sight();
+        if sight.start <= 0.0 {
+            return None;
+        }
+        let at = self.parts.row_at(sight.start);
+        let id = self.parts.get(at)?.id;
+        Some((id, self.parts.reach(at)?.start - sight.start))
+    }
+
+    /// Scrolls so that the row that was held stands where it did.
+    fn hold(&mut self, held: Option<(i64, f32)>) {
+        let Some((id, from_top)) = held else { return };
+        let at = self.parts.position(id);
+        let Some(reach) = at.and_then(|at| self.parts.reach(at)) else {
+            return;
+        };
+        let start = (reach.start - from_top).max(0.0);
+        if start != self.sight().start {
+            self.scroll.set_offset(point(px(0.0), px(-start)));
+            self.motion.stand_still();
+        }
+    }
+
     fn zone(&self, cx: &App) -> Option<String> {
         let store = self.store.as_ref()?;
         store.read(cx).time_zone().map(str::to_string)
     }
 }
 
-/// Asks for the first rows of `part`.
+/// Asks for at most `limit` rows of `part` after the place `after`.
 fn ask(
     store: &Store,
     part: ScheduledPart,
     words: &str,
+    after: Option<ScheduledPlace>,
+    limit: u32,
     cx: &App,
 ) -> Option<Task<anyhow::Result<ScheduledRows>>> {
     let asked = ScheduledOf {
         part,
         find: words.to_string(),
-        after: None,
-        limit: PAGE,
+        after,
+        limit,
     };
     store.scheduled_rows(asked, cx)
+}
+
+/// Reads `part` from its first row on until `known` rows are there, or all of them.
+async fn read_to(
+    this: &gpui::WeakEntity<ScheduledView>,
+    part: ScheduledPart,
+    words: &str,
+    known: usize,
+    cx: &mut gpui::AsyncApp,
+) -> Option<PartRows> {
+    let mut rows = PartRows::default();
+    loop {
+        let after = rows.end();
+        let left = known.saturating_sub(rows.rows.len());
+        let limit = left.clamp(PAGE as usize, MANY) as u32;
+        let asked = this.update(cx, |this, cx| {
+            let store = this.store.as_ref()?;
+            ask(store.read(cx), part, words, after, limit, cx)
+        });
+        rows.add(asked.ok()??.await.ok()?);
+        if rows.is_whole() || rows.rows.len() >= known {
+            return Some(rows);
+        }
+    }
 }
 
 fn title(part: ScheduledPart) -> &'static str {
@@ -264,6 +396,9 @@ impl ScheduledView {
         let colors = cx.theme().colors;
         let fresh = first_draw("scheduled-shown", window);
         let sight = self.sight();
+        if sight.end + AHEAD > self.parts.height() {
+            self.read_on(cx);
+        }
         let in_sight = self.parts.row_at(sight.start)..=self.parts.row_at(sight.end);
         let rows: Vec<_> = self
             .parts
