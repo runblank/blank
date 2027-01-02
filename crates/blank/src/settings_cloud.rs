@@ -1964,6 +1964,8 @@ impl CloudUi {
             BackupChoice::Automatic => {
                 first = first.child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .text_body()
                         .text_color(colors.soft)
                         .child("Blank backs up every night at 2:00 am."),
@@ -1975,6 +1977,8 @@ impl CloudUi {
                         .child(div().flex_none().w(px(108.0)).child(pick))
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
                                 .text_body()
                                 .text_color(colors.soft)
                                 .child("Blank backs up every day at this time."),
@@ -2732,7 +2736,7 @@ impl CloudUi {
                     .gap_y(px(8.0))
                     .child(save)
                     .child(cancel)
-                    .child(note),
+                    .child(note.max_w_full()),
             )
     }
 
