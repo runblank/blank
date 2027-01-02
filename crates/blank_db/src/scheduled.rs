@@ -2,10 +2,14 @@
 //! run by themselves. Every change of where one stands is a single step that says what it must
 //! find, so that nothing runs twice when two things happen at once.
 
+mod files;
+
 use std::future::Future;
 
 use anyhow::Context;
 use sqlx::AssertSqlSafe;
+
+pub use files::FileBack;
 
 use crate::{
     Database, DecisionOutcome, Outcome, audit,
@@ -489,14 +493,15 @@ impl Database {
 
     /// Looks after the actions that were running when Blank stopped. Changes in the database
     /// are made all at once: what is still marked as running didn't go through and runs
-    /// again. How far a function came nobody knows, so a person decides.
+    /// again. How far a function or an edit to a file came nobody knows, so a person decides.
     pub fn recover_actions(&self) -> impl Future<Output = anyhow::Result<()>> + Send + 'static {
         let db = self.clone();
         self.run(async move {
             sqlx::query(
                 "UPDATE blank_core.proposals \
                     SET token = NULL, token_actor = NULL, started_at = NULL, progress = NULL \
-                  WHERE status = 'scheduled' AND token IS NOT NULL AND function IS NULL",
+                  WHERE status = 'scheduled' AND token IS NOT NULL \
+                    AND function IS NULL AND file IS NULL",
             )
             .execute(db.core())
             .await

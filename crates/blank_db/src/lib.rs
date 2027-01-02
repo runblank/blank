@@ -72,7 +72,7 @@ pub use people::{Arrival, ComeInRefusal, Person, PersonState, Standing};
 pub use proposals::{DecisionOutcome, NewProposal, Proposal, ProposalStatus, WaitingSetup};
 pub use scheduled::{
     Action, ActionAgreed, ActionAsked, ActionEnd, ActionPart, ActionRow, ActionTime, DueAction,
-    DueWork, Stop,
+    DueWork, FileBack, Stop,
 };
 pub use sidebar::SidebarMoved;
 pub use turns::{NewTurn, Now, TurnEnd, TurnWork};
