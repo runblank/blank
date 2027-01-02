@@ -1,6 +1,6 @@
 //! What is drawn of the action that is opened, without its buttons.
 
-use blank_protocol::{AskedWords, ScheduledAction, ScheduledRow, ScheduledState};
+use blank_protocol::{AskedWords, Progress, ScheduledAction, ScheduledRow, ScheduledState};
 use blank_theme::ActiveTheme;
 use blank_ui::{ProgressLine, RunningRing, TextStyles, sizes::CORNER_CONTROL};
 use gpui::{App, Div, SharedString, div, prelude::*, px};
@@ -15,16 +15,22 @@ use crate::{
 const BAR_WIDTH: f32 = 420.0;
 const WIDTH: f32 = 620.0;
 
+/// How far an action is, while it runs.
+fn progress(row: &ScheduledRow) -> Option<&Progress> {
+    let runs = row.state == ScheduledState::Running;
+    row.progress.as_ref().filter(|_| runs)
+}
+
 /// How far a running action is: `212 of 340 jobs`.
 pub fn progress_words(row: &ScheduledRow) -> Option<String> {
-    let progress = row.progress.as_ref()?;
+    let progress = progress(row)?;
     let (done, of) = (grouped(progress.done.into()), grouped(progress.of.into()));
     Some(format!("{done} of {of} {}", progress.what))
 }
 
 /// The bar under those words.
 pub fn progress_line(row: &ScheduledRow, id: &'static str) -> Option<ProgressLine> {
-    let progress = row.progress.as_ref()?;
+    let progress = progress(row)?;
     let share = f64::from(progress.done) / f64::from(progress.of.max(1));
     let id = (id, row.id.unsigned_abs());
     Some(ProgressLine::new(share as f32).id(id).on_line())
