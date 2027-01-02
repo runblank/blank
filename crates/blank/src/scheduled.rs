@@ -2,11 +2,12 @@
 //! time and what is done, with one of them opened beside them.
 
 pub mod change_time;
-pub mod opened;
-pub mod parts;
+pub(crate) mod opened;
+mod parts;
 
 use blank_protocol::{
-    ScheduledOf, ScheduledPart, ScheduledPlace, ScheduledRow, ScheduledRows, ScheduledState,
+    ScheduledAction, ScheduledOf, ScheduledPart, ScheduledPlace, ScheduledRow, ScheduledRows,
+    ScheduledState,
 };
 use blank_theme::ActiveTheme;
 use blank_ui::{Mark, MarkKind, RunningRing, TextStyles};
@@ -20,9 +21,9 @@ use crate::{
     room::Room,
     side_list::{ListMotion, ROW_MARK, SideRow, first_draw, group_title, side_width},
     store::{Store, StoreEvent},
-    whatsapp::parts::{FindEvent, FindField},
+    whatsapp::parts::{FindEvent, FindField, FindKey},
 };
-use opened::{progress_line, progress_words, running_since};
+use opened::{how_it_stands, progress_line, progress_words, running_since, what_it_does};
 use parts::{Drawn, PAGE, PARTS, PartRows, Parts};
 
 /// How far above and below what is in sight rows are drawn too.
@@ -45,8 +46,10 @@ pub struct ScheduledView {
     stale: bool,
     reading: Option<Task<()>>,
     more: Option<Task<()>>,
-    /// The action that is opened.
+    /// The action that is opened, and all of it once it was read.
     opened: Option<i64>,
+    action: Option<ScheduledAction>,
+    opening: Option<Task<()>>,
     scroll: ScrollHandle,
     motion: ListMotion<ScheduledPart>,
     room: Room,
@@ -57,7 +60,9 @@ impl ScheduledView {
         let find = cx.new(|cx| FindField::new("Search", window, cx).without_cross());
         let find_events = cx.subscribe(&find, |this, _, event, cx| match event {
             FindEvent::Changed => this.read_again(cx),
-            FindEvent::Key(_) => {}
+            FindEvent::Key(FindKey::Down) => this.move_cursor(1, cx),
+            FindEvent::Key(FindKey::Up) => this.move_cursor(-1, cx),
+            FindEvent::Key(FindKey::Enter) => {}
         });
         Self {
             store: None,
@@ -70,6 +75,8 @@ impl ScheduledView {
             reading: None,
             more: None,
             opened: None,
+            action: None,
+            opening: None,
             scroll: ScrollHandle::new(),
             motion: ListMotion::default(),
             room: Room::new(),
@@ -96,6 +103,8 @@ impl ScheduledView {
         self.reading = None;
         self.more = None;
         self.opened = None;
+        self.action = None;
+        self.opening = None;
         cx.notify();
     }
 
@@ -109,7 +118,7 @@ impl ScheduledView {
         self.find.read(cx).words(cx).to_string()
     }
 
-    /// Reads the first rows of every part. Further rows that are known
+    /// Reads the first rows of every part and the opened action. Further rows that are known
     /// are only read again when something changed among them.
     fn read(&mut self, cx: &mut Context<Self>) {
         let Some(store) = self.store.clone() else {
@@ -121,12 +130,23 @@ impl ScheduledView {
         let [Some(running), Some(scheduled), Some(completed)] = firsts else {
             return;
         };
+        let opened = self.opened;
+        let action = opened.and_then(|id| store.scheduled_action(id, cx));
         self.stale = false;
         self.reading = Some(cx.spawn(async move |this, cx| {
             let firsts = (running.await, scheduled.await, completed.await);
+            let action = match action {
+                Some(action) => action.await.ok(),
+                None => None,
+            };
             if let (Ok(running), Ok(scheduled), Ok(completed)) = firsts {
                 let firsts = [running, scheduled, completed];
-                let again = this.update(cx, |this, cx| this.take_firsts(&words, firsts, cx));
+                let again = this.update(cx, |this, cx| {
+                    if let (Some(id), Some(action)) = (opened, action) {
+                        this.take_action(id, action, cx);
+                    }
+                    this.take_firsts(&words, firsts, cx)
+                });
                 for (part, known) in again.unwrap_or_default() {
                     let rows = read_to(&this, part, &words, known, cx).await;
                     this.update(cx, |this, cx| this.take_part(part, rows, cx))
@@ -175,6 +195,7 @@ impl ScheduledView {
         } else {
             self.hold(held);
         }
+        self.pick_one(cx);
         cx.notify();
         again
     }
@@ -194,6 +215,18 @@ impl ScheduledView {
             self.hold(held);
             cx.notify();
         }
+    }
+
+    /// Takes all of the action `id`, or that it is gone.
+    fn take_action(&mut self, id: i64, action: Option<ScheduledAction>, cx: &mut Context<Self>) {
+        if self.opened != Some(id) {
+            return;
+        }
+        if action.is_none() {
+            self.opened = None;
+        }
+        self.action = action;
+        cx.notify();
     }
 
     /// Reads the rows that follow when the end of those that are known comes near.
@@ -225,6 +258,110 @@ impl ScheduledView {
             })
             .ok();
         }));
+    }
+
+    /// Opens an action when none is: the first that waits for its time, or else the first
+    /// that runs, or else the last that is done.
+    fn pick_one(&mut self, cx: &mut Context<Self>) {
+        if self.opened.is_some() {
+            return;
+        }
+        let order = [
+            ScheduledPart::Scheduled,
+            ScheduledPart::Running,
+            ScheduledPart::Completed,
+        ];
+        let mut firsts = order.into_iter().map(|part| self.parts.part(part));
+        if let Some(row) = firsts.find_map(|part| part.rows.first()) {
+            self.open(row.id, cx);
+        }
+    }
+
+    /// Opens the action `id` and reads all of it.
+    fn open(&mut self, id: i64, cx: &mut Context<Self>) {
+        if self.opened == Some(id) {
+            return;
+        }
+        self.opened = Some(id);
+        self.action = None;
+        cx.notify();
+        let store = self.store.as_ref();
+        let Some(asked) = store.and_then(|store| store.read(cx).scheduled_action(id, cx)) else {
+            return;
+        };
+        self.opening = Some(cx.spawn(async move |this, cx| {
+            let Ok(action) = asked.await else { return };
+            this.update(cx, |this, cx| {
+                this.take_action(id, action, cx);
+                this.pick_one(cx);
+            })
+            .ok();
+        }));
+    }
+
+    /// The opened action as the list or its own reading shows it.
+    fn opened_row(&self) -> Option<&ScheduledRow> {
+        let id = self.opened?;
+        let action = self.action.as_ref().filter(|action| action.row.id == id);
+        action
+            .map(|action| &action.row)
+            .or_else(|| self.parts.find(id))
+    }
+
+    /// The action that is opened, for what the AI is told and for the keys.
+    pub fn opened(&self) -> Option<i64> {
+        self.opened
+    }
+
+    /// The names of the rows in sight.
+    pub fn names_in_sight(&self) -> Vec<String> {
+        let sight = self.sight();
+        let (first, last) = (self.parts.row_at(sight.start), self.parts.row_at(sight.end));
+        let rows = self.parts.rows().skip(first).take(last + 1 - first);
+        rows.map(|(_, row)| row.name.clone()).collect()
+    }
+
+    /// Opens the row `by` rows further down, or up when `by` is negative.
+    pub fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
+        let at = match self.opened.and_then(|id| self.parts.position(id)) {
+            Some(at) => at.saturating_add_signed(by),
+            None => self.parts.row_at(self.sight().start),
+        };
+        self.open_at(at, cx);
+    }
+
+    /// Opens the row a screenful further down, or up when `down` is false.
+    pub fn move_cursor_page(&mut self, down: bool, cx: &mut Context<Self>) {
+        let sight = self.sight();
+        let (first, last) = (self.parts.row_at(sight.start), self.parts.row_at(sight.end));
+        let page = last.saturating_sub(first).max(1) as isize;
+        self.move_cursor(if down { page } else { -page }, cx);
+    }
+
+    /// Opens the first row, or with `last` the last one that is known.
+    pub fn move_cursor_to_end(&mut self, last: bool, cx: &mut Context<Self>) {
+        self.open_at(if last { usize::MAX } else { 0 }, cx);
+    }
+
+    /// Opens the row at `at`, or the last one when there are fewer, and brings it in sight.
+    fn open_at(&mut self, at: usize, cx: &mut Context<Self>) {
+        let at = at.min(self.parts.len().saturating_sub(1));
+        let Some(id) = self.parts.get(at).map(|row| row.id) else {
+            return;
+        };
+        self.open(id, cx);
+        let (Some(reach), sight) = (self.parts.reach(at), self.sight()) else {
+            return;
+        };
+        // The first row brings the title over it along.
+        let top = if at == 0 { 0.0 } else { reach.start };
+        let start = match () {
+            _ if top < sight.start => top,
+            _ if reach.end > sight.end => reach.end - (sight.end - sight.start),
+            _ => return,
+        };
+        self.scroll.set_offset(point(px(0.0), px(-start)));
+        cx.notify();
     }
 
     /// Puts the keyboard in the search field.
@@ -366,10 +503,7 @@ impl ScheduledView {
         };
         let drawn = drawn
             .draw(bar, cx)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.opened = Some(id);
-                cx.notify();
-            }));
+            .on_click(cx.listener(move |this, _, _, cx| this.open(id, cx)));
         self.motion.row(id, drawn, cx)
     }
 
@@ -442,6 +576,34 @@ impl ScheduledView {
             .child(find.child(self.find.clone()))
             .child(self.motion.frame(self.scroll.offset(), list))
     }
+
+    /// The opened action.
+    fn pane(&self, row: &ScheduledRow, clock: &ActionClock, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors;
+        let action = self
+            .action
+            .as_ref()
+            .filter(|action| action.row.id == row.id);
+        let name = div()
+            .text_title()
+            .text_color(colors.ink)
+            .child(row.name.clone());
+        let why = action.and_then(|action| action.why.as_deref());
+        div()
+            .id(("scheduled-pane", row.id.unsigned_abs()))
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .pt(px(20.0))
+            .px(px(26.0))
+            .pb(px(26.0))
+            .child(name)
+            .child(how_it_stands(row, why, clock, cx))
+            .child(div().h(px(18.0)))
+            .children(action.map(|action| what_it_does(action, clock, cx)))
+            .into_any_element()
+    }
 }
 
 impl Render for ScheduledView {
@@ -479,6 +641,8 @@ impl Render for ScheduledView {
         let zone = self.zone(cx);
         let clock = ActionClock::now(zone.as_deref());
         let side = self.side(&clock, window, cx);
+        let row = self.opened_row().cloned();
         page.child(side)
+            .children(row.map(|row| self.pane(&row, &clock, cx)))
     }
 }

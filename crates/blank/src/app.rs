@@ -3770,7 +3770,8 @@ impl BlankWindow {
         match self.current_place() {
             Place::Today => names.extend(self.today.read(cx).names_in_sight()),
             Place::List(_) => names.extend(self.list.read(cx).names_in_sight()),
-            Place::Scheduled | Place::Page(_) => {}
+            Place::Scheduled => names.extend(self.scheduled.read(cx).names_in_sight()),
+            Place::Page(_) => {}
         }
         crate::voice::clean_hints(names)
     }
@@ -3813,7 +3814,10 @@ impl BlankWindow {
                     context.push(row);
                 }
             }
-            Place::Scheduled => {}
+            Place::Scheduled => {
+                let proposal = self.scheduled.read(cx).opened();
+                context.push(ContextItem::Scheduled { proposal });
+            }
             Place::Page(page) => {
                 context.push(ContextItem::Page { page });
             }
@@ -5349,7 +5353,9 @@ impl BlankWindow {
             Place::List(_) => self.list.update(cx, |list, cx| list.move_cursor(by, cx)),
             Place::Page(_) => self.page.update(cx, |page, cx| page.scroll_step(by, cx)),
             Place::Today => self.today.update(cx, |today, cx| today.move_cursor(by, cx)),
-            Place::Scheduled => {}
+            Place::Scheduled => self
+                .scheduled
+                .update(cx, |view, cx| view.move_cursor(by, cx)),
         }
     }
 
@@ -5376,7 +5382,9 @@ impl BlankWindow {
             Place::Today => self
                 .today
                 .update(cx, |today, cx| today.move_cursor_page(down, cx)),
-            Place::Scheduled => {}
+            Place::Scheduled => self
+                .scheduled
+                .update(cx, |view, cx| view.move_cursor_page(down, cx)),
         }
     }
 
@@ -5405,7 +5413,9 @@ impl BlankWindow {
             Place::Today => self
                 .today
                 .update(cx, |today, cx| today.move_cursor_to_end(last, cx)),
-            Place::Scheduled => {}
+            Place::Scheduled => self
+                .scheduled
+                .update(cx, |view, cx| view.move_cursor_to_end(last, cx)),
         }
     }
 
