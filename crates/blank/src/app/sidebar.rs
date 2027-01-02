@@ -101,6 +101,8 @@ pub(super) struct WindowSidebar {
     /// Whether the window is too small for it. It opens over the place then.
     small: bool,
     over: bool,
+    /// Whether rows go that may have the keyboard.
+    goes: bool,
     /// How far it stands beside the place, and how far it is over it, from 0 to 1.
     shares: [Fade; 2],
     _events: Subscription,
@@ -130,6 +132,7 @@ impl WindowSidebar {
             writing: None,
             small: false,
             over: false,
+            goes: false,
             shares: [Fade::new(1.0), Fade::new(0.0)].map(|share| share.duration(OPEN)),
             _events: events,
         }
@@ -140,7 +143,7 @@ impl BlankWindow {
     fn sidebar_event(&mut self, event: &SidebarEvent, cx: &mut Context<Self>) {
         match event {
             SidebarEvent::Opened(key) => {
-                self.sidebar.over = false;
+                self.dismiss_sidebar(cx);
                 match key.as_ref() {
                     EMAIL => self.open_mail(cx),
                     WHATSAPP => self.open_whatsapp(cx),
@@ -153,11 +156,12 @@ impl BlankWindow {
                 }
             }
             SidebarEvent::NotePressed => {
-                self.sidebar.over = false;
+                self.dismiss_sidebar(cx);
                 self.notice_pressed(cx);
             }
             SidebarEvent::Hidden | SidebarEvent::Shown => {
                 let shown = *event == SidebarEvent::Shown;
+                self.sidebar.goes = true;
                 if self.sidebar.small {
                     self.sidebar.over = shown;
                 } else {
@@ -212,6 +216,7 @@ impl BlankWindow {
     pub(super) fn dismiss_sidebar(&mut self, cx: &mut Context<Self>) -> bool {
         let was_over = std::mem::take(&mut self.sidebar.over);
         if was_over {
+            self.sidebar.goes = true;
             cx.notify();
         }
         was_over
@@ -456,6 +461,13 @@ impl BlankWindow {
         let over = share(1, over, still || !small);
         if moving {
             window.request_animation_frame();
+        } else if std::mem::take(&mut sidebar.goes) {
+            // The window gets the keyboard back when it went with a row.
+            cx.on_next_frame(window, |this, window, cx| {
+                if !this.focus_handle.contains_focused(window, cx) {
+                    this.focus_handle.focus(window, cx);
+                }
+            });
         }
         let strip = (beside < 1.0).then(|| {
             let name = self.lit_name(cx);
@@ -495,6 +507,9 @@ impl BlankWindow {
             .child(self.sidebar.view.clone());
         div()
             .id("sidebar-over")
+            // The keyboard comes here before it goes to the place under it.
+            .tab_group()
+            .tab_index(-1)
             .absolute()
             .top_0()
             .left_0()
