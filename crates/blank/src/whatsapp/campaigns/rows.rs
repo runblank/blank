@@ -9,42 +9,49 @@ use crate::whatsapp::parts::{
     ColumnWidth, StateMark, StateTone, TableColumn, When, amount::count, found,
 };
 
-/// The columns of a tab. With a side panel beside the list there is only room for some.
+/// The narrowest the name of a campaign gets.
+const NAME: f32 = 180.0;
+
+/// The columns of a tab. With a side panel beside the list there is only room for some, and in
+/// a narrow room the template goes first, then the number it is sent from.
 pub(super) fn columns(tab: CampaignTab, beside: bool) -> Vec<TableColumn> {
     use ColumnWidth::{Fixed, Share};
     let number =
         |key: &'static str, title, width| TableColumn::new(key, title, Fixed(width)).number();
     let figures = [
-        number("read", "Read", if beside { 38.0 } else { 44.0 }),
-        number("replied", "Replied", if beside { 54.0 } else { 52.0 }),
-        number("failed", "Failed", if beside { 42.0 } else { 44.0 }),
-        number("goes_out_at", "Date", 88.0),
+        number("read", "Read", if beside { 38.0 } else { 44.0 }).goes(6),
+        number("replied", "Replied", if beside { 54.0 } else { 52.0 }).goes(7),
+        number("failed", "Failed", if beside { 42.0 } else { 44.0 }).goes(8),
+        number("goes_out_at", "Date", 88.0).goes(9),
     ];
+    let name = |share| TableColumn::new("name", "Campaign", Share(share)).at_least(NAME);
     if beside {
         let mut columns = vec![
-            TableColumn::new("name", "Campaign", Share(1.0)),
-            TableColumn::new("state", "Status", Fixed(96.0)),
+            name(1.0),
+            TableColumn::new("state", "Status", Fixed(96.0)).goes(10),
         ];
         columns.extend(figures);
         return columns;
     }
     let all = matches!(tab, CampaignTab::All | CampaignTab::Sent);
-    let (name, list, from) = if all {
+    let (share, list, from) = if all {
         (1.05, 74.0, 52.0)
     } else {
         (1.1, 110.0, 90.0)
     };
     let mut columns = vec![
-        TableColumn::new("name", "Campaign", Share(name)),
-        TableColumn::new("template", "Template", Share(1.0)),
-        TableColumn::new("list", "Audience", Fixed(list)),
-        TableColumn::new("number", "From", Fixed(from)),
+        name(share),
+        TableColumn::new("template", "Template", Share(1.0))
+            .at_least(90.0)
+            .goes(1),
+        TableColumn::new("list", "Audience", Fixed(list)).goes(4),
+        TableColumn::new("number", "From", Fixed(from)).goes(2),
     ];
     if all {
         columns.extend([
             TableColumn::new("state", "Status", Fixed(90.0)),
-            number("sent", "Sent", 48.0),
-            number("delivered", "Delivered", 62.0),
+            number("sent", "Sent", 48.0).goes(5),
+            number("delivered", "Delivered", 62.0).goes(3),
         ]);
         columns.extend(figures);
         return columns;
