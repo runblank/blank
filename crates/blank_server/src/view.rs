@@ -1,5 +1,6 @@
 //! What the AI is told before the person's words: the day, the time and the time zone the
-//! workspace's database is on now, what waits on Today at that moment, and what the person
+//! workspace's database is on now, what waits on Today at that moment, how many actions wait
+//! for their time, and what the person
 //! was looking at when they typed. It holds what the workspace holds, and is never logged
 //! and never part of an error.
 
@@ -7,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use blank_core::{ItemState, ListLook, SheetRef, TodayItem};
-use blank_db::{Database, Now};
+use blank_db::{Action, ActionRow, Database, Now, ProposalStatus};
 use blank_protocol::{Cell, ContextItem};
 
 /// The first line of a view: what the lines under it are.
@@ -89,6 +90,12 @@ enum Found {
     TodayRow {
         /// What the row says about itself. `None` when the row is no longer there.
         row: Option<Marked>,
+    },
+    /// The person was on the Scheduled page. An opened action is `None` in its turn when it is
+    /// gone.
+    Scheduled {
+        /// The action that was open there, with its number.
+        opened: Option<(i64, Option<Action>)>,
     },
     /// The person had a file open in Blank.
     File {
@@ -220,7 +227,18 @@ pub(crate) async fn write(
         .await
         .context("read who the AI works for")?;
     let first = when_line(&now);
-    let second = waiting_line(&today, setup);
+    let scheduled = db
+        .scheduled_count()
+        .await
+        .context("count the scheduled actions")?;
+    let second = match scheduled {
+        0 => waiting_line(&today, setup),
+        1 => format!("{} 1 action is scheduled.", waiting_line(&today, setup)),
+        many => format!(
+            "{} {many} actions are scheduled.",
+            waiting_line(&today, setup)
+        ),
+    };
     let third = if admin {
         format!("You work for {}, the workspace's admin.", db.person())
     } else {
@@ -359,7 +377,19 @@ pub(crate) async fn write(
                 };
                 Found::RowFile { at, path }
             }
-            ContextItem::Scheduled { .. } => continue,
+            ContextItem::Scheduled { proposal } => {
+                let opened = match proposal {
+                    Some(id) => match db.action(id).await {
+                        Ok(action) => Some((id, action)),
+                        Err(_) => {
+                            incomplete = true;
+                            Some((id, None))
+                        }
+                    },
+                    None => None,
+                };
+                Found::Scheduled { opened }
+            }
             ContextItem::ListRow { list, cells, opens } => {
                 let name = lists
                     .as_ref()
@@ -435,6 +465,18 @@ fn render(found: &[Found]) -> String {
 fn line(found: &Found) -> String {
     match found {
         Found::Today => "- They were on Today.".to_string(),
+        Found::Scheduled { opened } => match opened {
+            None => "- They were on the Scheduled page.".to_string(),
+            Some((id, None)) => format!(
+                "- They were on the Scheduled page, with an action open that is no longer there \
+                 (#{id})."
+            ),
+            Some((id, Some(action))) => format!(
+                "- They were on the Scheduled page, with the action #{id} \"{}\" open. It {}.",
+                flat(&action.row.name),
+                action_words(&action.row),
+            ),
+        },
         Found::List {
             id,
             name,
@@ -578,6 +620,16 @@ fn line(found: &Found) -> String {
             }
             with_look(line, look)
         }
+    }
+}
+
+/// Where an action with a time stands, in a few words.
+fn action_words(row: &ActionRow) -> &'static str {
+    match row.status {
+        ProposalStatus::Approved => "is done",
+        ProposalStatus::Failed => "could not be done",
+        _ if row.running => "runs now",
+        _ => "waits for its time",
     }
 }
 
