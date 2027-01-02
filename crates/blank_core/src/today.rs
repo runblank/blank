@@ -12,6 +12,10 @@ const RULE_REFUSAL_PREFIX: &str = "A rule of the workspace refused it: ";
 /// Meta's for a message it doesn't take.
 pub const PLAIN_REFUSAL_PREFIX: &str = "It was refused: ";
 
+/// The opening words before a reason that says everything by itself. It is shown without an
+/// opening of its own.
+pub const WHOLE_REASON_PREFIX: &str = "In whole words: ";
+
 /// Where a Today row stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -276,13 +280,21 @@ pub struct Moment {
     pub seconds_ago: i64,
 }
 
+/// Why a row could not be done, or not be taken back, in the words its page shows.
+pub fn why_not(reason: &str, undo: bool) -> String {
+    refusal_sentence(Some(reason), undo)
+}
+
 /// The plain words Today shows when an approval or an undo could not be done.
 ///
 /// `undo` is true when taking an approval back was refused. A reason marked as a rule's
-/// own message or as plain is shown as it is after "Not done." or "Not taken back."; a technical
-/// reason that says the change is out of date gives the out-of-date sentence; anything
-/// else gives the sentence for an unknown failure.
+/// own message or as plain is shown as it is after "Not done." or "Not taken back.", and one
+/// marked as whole is shown alone; a technical reason that says the change is out of date
+/// gives the out-of-date sentence; anything else gives the sentence for an unknown failure.
 fn refusal_sentence(reason: Option<&str>, undo: bool) -> String {
+    if let Some(whole) = reason.and_then(|reason| reason.strip_prefix(WHOLE_REASON_PREFIX)) {
+        return whole.to_string();
+    }
     let in_words = [RULE_REFUSAL_PREFIX, PLAIN_REFUSAL_PREFIX]
         .into_iter()
         .find_map(|prefix| reason?.strip_prefix(prefix));
@@ -667,6 +679,8 @@ mod tests {
             r#"null value in column "name" of relation "customers" violates not-null constraint"#;
         let meta = format!("{PLAIN_REFUSAL_PREFIX}Meta paused this template.");
         assert_eq!(failed(&meta), "Not done. Meta paused this template.");
+        let whole = format!("{WHOLE_REASON_PREFIX}You stopped it.");
+        assert_eq!(failed(&whole), "You stopped it.");
 
         let shown = vec![
             failed(out_of_date),

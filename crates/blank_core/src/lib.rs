@@ -50,7 +50,8 @@ pub use page::{Page, PageSummary};
 
 pub use today::{
     Fact, ItemState, Moment, PLAIN_REFUSAL_PREFIX, PersonsStep, Proof, ProofLine, ProofTable,
-    QuotePiece, TodayEmail, TodayItem, TodayLine, TourStep, keep_places,
+    QuotePiece, TodayEmail, TodayItem, TodayLine, TourStep, WHOLE_REASON_PREFIX, keep_places,
+    why_not,
 };
 pub use turn::{Turn, TurnFailure, TurnNewest, TurnPreview, TurnState, TurnStep, TurnTab};
 
