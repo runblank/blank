@@ -94,11 +94,18 @@ impl TourCard {
 /// Blank's own cards at the end of every tour. The two about the bar are left out when it
 /// is not on screen.
 pub fn own_cards(bar_shown: bool) -> Vec<TourCard> {
-    let mut cards = vec![TourCard::new(
-        Spot::Row(EMAIL.into()),
-        "Read and answer your email",
-        "Press Email to open your Gmail or Outlook here. Only you can see it.",
-    )];
+    let mut cards = vec![
+        TourCard::new(
+            Spot::Row(row_key(&Place::Scheduled)),
+            "Schedule work for later",
+            "Ask for something and say when, like \"send this on Monday at 9\". Once you approve it, it waits here until then.",
+        ),
+        TourCard::new(
+            Spot::Row(EMAIL.into()),
+            "Read and answer your email",
+            "Press Email to open your Gmail or Outlook here. Only you can see it.",
+        ),
+    ];
     if bar_shown {
         cards.push(TourCard::new(
             Spot::BarField,
@@ -724,18 +731,19 @@ mod tests {
             ),
         ];
         let cards = first_run_cards(&workspace, &today, true);
-        assert_eq!(cards.len(), 6);
+        assert_eq!(cards.len(), 7);
         assert_eq!(cards[0].spot, row(Place::Today));
         assert_eq!(cards[0].title, "Start on Today");
         assert_eq!(cards[1].spot, row(Place::List("jobs".to_string())));
         assert_eq!(cards[1].title, "Jobs");
-        assert_eq!(cards[2].spot, Spot::Row(EMAIL.into()));
-        assert_eq!(cards[3].spot, Spot::BarField);
-        assert_eq!(cards[5].spot, Spot::Middle);
-        assert_eq!(cards[5].button(), "Done");
+        assert_eq!(cards[2].spot, row(Place::Scheduled));
+        assert_eq!(cards[3].spot, Spot::Row(EMAIL.into()));
+        assert_eq!(cards[4].spot, Spot::BarField);
+        assert_eq!(cards[6].spot, Spot::Middle);
+        assert_eq!(cards[6].button(), "Done");
 
         let without_today = first_run_cards(&workspace, &today[..1], true);
-        assert_eq!(without_today.len(), 6);
+        assert_eq!(without_today.len(), 7);
         assert_eq!(without_today[0].spot, row(Place::Today));
         assert_eq!(without_today[0].title, "Approve what waits here");
         assert_eq!(

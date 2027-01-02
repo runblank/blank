@@ -142,7 +142,7 @@ such a business.
   of its view; `"page"` is the page's id, what follows `page_` in its function's name.
   Write three to five steps: Today, then the parts in the order the work flows, starting
   where the person will add their first record. Blank adds its own last steps about
-  email, the bar and files, so leave those out.
+  Scheduled, email, the bar and files, so leave those out.
 - The tour's first step: Today is where the person says yes, so the tour explains it
   before anything else. Its `"title"` says what they do there, such as "Approve what
   waits here". The first sentence of its `"words"` names what will wait there in this
