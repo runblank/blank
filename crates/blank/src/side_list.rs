@@ -145,6 +145,10 @@ pub struct ListMotion<G> {
     /// Groups that are new on this drawing.
     new_groups: HashSet<G>,
     snap: bool,
+    /// Whether the next drawing shows other rows than before, as after a search.
+    anew: bool,
+    /// Whether the next drawing puts every row at its place at once.
+    still: bool,
 }
 
 impl<G: Copy + Eq + Hash> Default for ListMotion<G> {
@@ -159,11 +163,30 @@ impl<G: Copy + Eq + Hash> Default for ListMotion<G> {
             moved: HashSet::new(),
             new_groups: HashSet::new(),
             snap: false,
+            anew: false,
+            still: false,
         }
     }
 }
 
 impl<G: Copy + Eq + Hash> ListMotion<G> {
+    /// Lets the next drawing begin as if the list had been away, as when other rows are
+    /// searched.
+    pub fn start_anew(&mut self) {
+        self.anew = true;
+    }
+
+    /// Lets the next drawing put the rows at their places at once, for a list that is
+    /// scrolled along with what came over the rows in sight.
+    pub fn stand_still(&mut self) {
+        self.still = true;
+    }
+
+    /// Takes rows that were read on further down. They are not new to the person.
+    pub fn know(&mut self, ids: impl Iterator<Item = i64>) {
+        self.known.extend(ids);
+    }
+
     /// Takes what is drawn now: the rows in their order, the opened one, and which are in
     /// sight. `fresh` says that the list was away before.
     pub fn take(
@@ -174,13 +197,15 @@ impl<G: Copy + Eq + Hash> ListMotion<G> {
         fresh: bool,
         cx: &App,
     ) {
+        let fresh = std::mem::take(&mut self.anew) || fresh;
         let now = cx.background_executor().now();
         let picked_anew = self.pick.is_some() && self.pick != picked;
         self.pick = picked;
         self.moved.clear();
         self.new_groups.clear();
         let changed = self.rows != rows;
-        self.snap = !fresh && picked_anew && !changed;
+        let still = std::mem::take(&mut self.still);
+        self.snap = still || !fresh && picked_anew && !changed;
         if fresh {
             self.lit_at.clear();
             self.fade_at.clear();
