@@ -687,6 +687,7 @@ impl ScheduledView {
             mark,
             amount: None,
             meta: row_line(row, clock).into(),
+            timed: false,
             picked: self.opened == Some(id),
             ruled,
         };

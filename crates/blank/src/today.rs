@@ -839,6 +839,7 @@ impl Render for Today {
                     mark: mark.map(|kind| Mark::new(kind).size(ROW_MARK).into_any_element()),
                     amount: item.amount.clone().map(Into::into),
                     meta: meta.into(),
+                    timed: false,
                     picked: is_picked,
                     ruled: !last_in_group && !is_picked && !next_picked,
                 };

@@ -10,13 +10,13 @@ use std::{
 
 use blank_theme::ActiveTheme;
 use blank_ui::{
-    TextStyles,
+    TextStyles, icons,
     motion::{Appear, GlideSpace, LIT, Lit, QUICK},
     sizes::CORNER_CONTROL,
 };
 use gpui::{
     AnyElement, App, Div, ElementId, FontWeight, Pixels, Point, SharedString, Stateful, Window,
-    div, prelude::*, px,
+    div, prelude::*, px, svg,
 };
 
 /// How wide the list is in a view that is `room` wide.
@@ -46,6 +46,9 @@ pub struct SideRow {
     pub mark: Option<AnyElement>,
     pub amount: Option<SharedString>,
     pub meta: SharedString,
+    /// Whether the quiet line is a time that is still to come or was missed, which a clock
+    /// before it tells.
+    pub timed: bool,
     /// Whether it is the row that is opened.
     pub picked: bool,
     /// Whether a line stands between it and the next one.
@@ -89,6 +92,7 @@ impl SideRow {
         } else {
             colors.soft
         };
+        let clock = svg().data(icons::CLOCK).flex_none().size(px(ROW_MARK));
         div()
             .id(self.id)
             .flex()
@@ -105,11 +109,14 @@ impl SideRow {
             .child(first_line)
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
                     .min_w_0()
-                    .truncate()
                     .text_body()
                     .text_color(quiet)
-                    .child(self.meta),
+                    .when(self.timed, |line| line.child(clock.text_color(quiet)))
+                    .child(div().min_w_0().truncate().child(self.meta)),
             )
             .children(below)
     }
