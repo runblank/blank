@@ -28,7 +28,7 @@ use crate::whatsapp::SettingsPane;
 /// The width of the Settings side list, and the narrowest it may shrink to in a narrow
 /// window.
 const SIDE_WIDTH: f32 = 216.0;
-const SIDE_MIN_WIDTH: f32 = 120.0;
+const SIDE_MIN_WIDTH: f32 = 136.0;
 
 /// The widest a part's column of rows gets.
 const COLUMN_WIDTH: f32 = 560.0;
@@ -3084,7 +3084,8 @@ impl Render for SettingsView {
             .flex()
             .flex_col()
             .flex_grow_0()
-            .flex_shrink_1()
+            // It gives way before the part beside it does.
+            .flex_shrink(1000.0)
             .flex_basis(px(SIDE_WIDTH))
             .min_w(px(SIDE_MIN_WIDTH))
             .min_h_0()
