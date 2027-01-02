@@ -7,8 +7,10 @@ use gpui::{AnyElement, App, Div, FontWeight, div, prelude::*, px};
 
 use crate::whatsapp::parts::{StateMark, StateTone, written_phone};
 
-/// How wide the first three columns are. The last one takes the rest.
-const COLUMNS: [f32; 3] = [197.0, 155.0, 124.0];
+/// How wide the columns are. The last one takes the rest, and in a narrow room all of them give
+/// way, down to [`LEAST`].
+const COLUMNS: [f32; 4] = [197.0, 155.0, 124.0, 130.0];
+const LEAST: [f32; 4] = [108.0, 108.0, 74.0, 0.0];
 const TITLES: [&str; 4] = ["Number", "State", "Quality", "Name customers see"];
 
 const HEAD_HEIGHT: f32 = 26.0;
@@ -35,13 +37,12 @@ pub(super) fn table(numbers: &[AccountNumber], cx: &App) -> Div {
 /// Four cells beside each other, with a line above them.
 fn line(height: f32, cells: [AnyElement; 4], cx: &App) -> Div {
     let cells = cells.into_iter().enumerate().map(|(at, cell)| {
-        let room = div()
-            .min_w_0()
-            .when(at < COLUMNS.len(), |this| this.pr(px(10.0)));
-        match COLUMNS.get(at) {
-            Some(width) => room.flex_none().w(px(*width)).child(cell),
-            None => room.flex_1().child(cell),
-        }
+        let room = div().flex_shrink(1.0).flex_basis(px(COLUMNS[at]));
+        let room = room.min_w(px(LEAST[at]));
+        let last = at + 1 == COLUMNS.len();
+        room.flex_grow(if last { 1.0 } else { 0.0 })
+            .when(!last, |this| this.pr(px(10.0)))
+            .child(cell)
     });
     div()
         .flex()
