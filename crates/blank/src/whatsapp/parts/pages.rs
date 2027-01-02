@@ -11,11 +11,19 @@ use gpui::{
 };
 
 use super::{amount::count, page_marks::page_marks};
+use crate::room::Room;
 
 /// How many rows a page can show.
 const SIZES: [u64; 4] = [25, 50, 100, 200];
 /// How many rows a page shows until somebody chooses.
 const USUAL: u64 = 50;
+
+/// The room between two parts of the line.
+const GAP: f32 = 12.0;
+/// The width of the choice of how many rows a page shows.
+const PICK: f32 = 132.0;
+/// About how wide a letter of the small words is.
+const LETTER: f32 = 6.5;
 
 /// What [`Pages`] tells its owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +43,7 @@ pub struct Pages {
     right: f32,
     pick: Option<Entity<PickList>>,
     _picked: Option<Subscription>,
+    room: Room,
 }
 
 impl Pages {
@@ -77,6 +86,7 @@ impl Pages {
             right: 16.0,
             pick: None,
             _picked: None,
+            room: Room::new(),
         }
     }
 
@@ -199,10 +209,45 @@ impl Pages {
     }
 }
 
+/// Which parts of the line there is room for beside the pages.
+#[derive(Clone, Copy)]
+struct Fits {
+    note: bool,
+    pick: bool,
+    words: bool,
+}
+
+impl Pages {
+    /// What stands in `room`. The note goes first, then the choice of how many rows a page
+    /// shows, then which rows are shown. The pages always stay.
+    fn fits(&self, words: &str, room: f32) -> Fits {
+        let wide = |words: &str| words.chars().count() as f32 * LETTER + GAP;
+        let numbers = page_marks(self.page, self.last()).into_iter().map(|mark| {
+            let digits = mark.map_or(0, |page| page.to_string().len());
+            (digits as f32 * 8.0 + 16.0).max(26.0) + 2.0
+        });
+        let arrows = 2.0 * (30.0 + 4.0);
+        let mut left = room - 46.0 - arrows - numbers.sum::<f32>();
+        let note = self.note.as_ref().map_or(0.0, |note| wide(note));
+        let pick = self.pick.as_ref().map_or(0.0, |_| PICK + GAP);
+        let words = wide(words);
+        let fits_note = note + pick + words <= left;
+        let fits_pick = pick + words <= left;
+        if fits_pick {
+            left -= pick;
+        }
+        Fits {
+            note: fits_note,
+            pick: fits_pick,
+            words: words <= left,
+        }
+    }
+}
+
 impl EventEmitter<PagesEvent> for Pages {}
 
 impl Render for Pages {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.is_shown() {
             return div();
         }
@@ -210,6 +255,7 @@ impl Render for Pages {
         let from = self.offset() + 1;
         let to = (self.offset() + self.per_page).min(self.total);
         let words = format!("{} to {} of {}", count(from), count(to), count(self.total));
+        let fits = self.fits(&words, self.room.width(window));
         let mut pages = div().flex().items_center().gap(px(2.0)).mx(px(4.0));
         for mark in page_marks(self.page, self.last()) {
             pages = match mark {
@@ -233,10 +279,11 @@ impl Render for Pages {
                 .child(words)
         };
         div()
+            .relative()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(12.0))
+            .gap(px(GAP))
             .h(px(36.0))
             .pl(px(if self.pick.is_some() { 26.0 } else { 20.0 }))
             .pr(px(self.right))
@@ -244,9 +291,10 @@ impl Render for Pages {
             .border_color(colors.edge)
             .bg(colors.bg)
             .text_body()
-            .children(self.note.clone().map(quiet))
+            .child(self.room.probe(cx.weak_entity()))
+            .children(self.note.clone().filter(|_| fits.note).map(quiet))
             .child(div().flex_1())
-            .child(quiet(words.into()))
+            .when(fits.words, |this| this.child(quiet(words.into())))
             .child(
                 div()
                     .flex()
@@ -259,7 +307,8 @@ impl Render for Pages {
             .children(
                 self.pick
                     .clone()
-                    .map(|pick| div().flex_none().w(px(132.0)).child(pick)),
+                    .filter(|_| fits.pick)
+                    .map(|pick| div().flex_none().w(px(PICK)).child(pick)),
             )
     }
 }
