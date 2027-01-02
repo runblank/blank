@@ -10,7 +10,7 @@ use gpui::{
     SharedString, Transformation, Window, WindowControlArea, div, prelude::*, px, radians, svg,
 };
 
-use crate::motion::{Fade, GLIDE};
+use crate::motion::{Fade, GLIDE, GlideValue};
 use crate::sizes::{CORNER_CONTROL, SIDEBAR_WIDTH, TOP_BAR_HEIGHT};
 use crate::{Button, Logo, TextStyles, TooltipExt, icons};
 
@@ -25,6 +25,8 @@ const RING: f32 = 2.0;
 /// The height of a group's name with the room over and under it. The first has less over it.
 const HEADING: f32 = 30.0;
 const FIRST_HEADING: f32 = 25.0;
+/// The room over the last row.
+const OVER_LAST: f32 = 6.0;
 /// The room over rows that belong to no group.
 const NO_HEADING: f32 = 14.0;
 
@@ -100,6 +102,65 @@ pub enum SidebarEvent {
     Folded(BTreeSet<SharedString>),
 }
 
+/// The mark behind the row of the open place. It glides from row to row in one part of the
+/// sidebar, and comes and goes where the open place is in another part.
+struct OpenMark {
+    at: Option<SharedString>,
+    y: GlideValue,
+    seen: Fade,
+}
+
+impl Default for OpenMark {
+    fn default() -> Self {
+        Self {
+            at: None,
+            y: GlideValue::new(0.0),
+            seen: Fade::new(0.0),
+        }
+    }
+}
+
+impl OpenMark {
+    /// Puts the mark behind the row `key` at `y`, or takes it away.
+    fn draw(
+        &mut self,
+        row: Option<(SharedString, f32)>,
+        still: bool,
+        window: &Window,
+        cx: &Context<Sidebar>,
+    ) -> Option<Div> {
+        let now = cx.background_executor().now();
+        let still = still || cx.reduce_motion();
+        let wanted = if row.is_some() { 1.0 } else { 0.0 };
+        let mut moving = false;
+        if let Some((key, y)) = row {
+            let same = self.at.as_ref() == Some(&key);
+            if still || self.seen.value(now) <= 0.0 || same && !self.y.moving() {
+                self.y.snap(y, now);
+            } else {
+                moving = self.y.set(y, now, false);
+            }
+            self.at = Some(key);
+        }
+        moving |= self.seen.set(wanted, now, still);
+        if moving {
+            window.request_animation_frame();
+        }
+        let seen = self.seen.value(now);
+        (seen > 0.0).then(|| {
+            div()
+                .absolute()
+                .left(px(SIDE))
+                .right(px(SIDE))
+                .top(px(self.y.value()))
+                .h(px(ROW))
+                .rounded(px(CORNER_CONTROL))
+                .bg(cx.theme().colors.band_pick)
+                .opacity(seen)
+        })
+    }
+}
+
 /// The sidebar of one window.
 #[derive(Default)]
 pub struct Sidebar {
@@ -109,6 +170,10 @@ pub struct Sidebar {
     folded: BTreeSet<SharedString>,
     /// How far each group that was folded or opened here is open.
     folds: HashMap<SharedString, Fade>,
+    /// The marks behind the places, the lists and pages, and the last row.
+    marks: [OpenMark; 3],
+    /// Whether the mark stands at the open place at once the next time.
+    still: bool,
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -120,6 +185,11 @@ impl Sidebar {
             self.content = content;
             cx.notify();
         }
+    }
+
+    /// Lets the mark stand at the open place at once, for one that was not pressed here.
+    pub fn stand_still(&mut self) {
+        self.still = true;
     }
 
     /// Folds these groups and opens all others, at once.
@@ -197,9 +267,14 @@ impl Sidebar {
             )
     }
 
+    /// Whether the place of this row is open.
+    fn is_open(&self, row: &SidebarRow) -> bool {
+        self.content.open.as_ref() == Some(&row.key)
+    }
+
     fn row(&self, row: &SidebarRow, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
-        let open = self.content.open.as_ref() == Some(&row.key);
+        let open = self.is_open(row);
         let soft = if open { colors.soft_on } else { colors.soft };
         let key = row.key.clone();
         div()
@@ -214,7 +289,6 @@ impl Sidebar {
             .border_color(gpui::transparent_black())
             .rounded(px(CORNER_CONTROL))
             .cursor_pointer()
-            .when(open, |this| this.bg(colors.band_pick))
             .when(!open, |this| this.hover(|style| style.bg(colors.band_over)))
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(SidebarEvent::Opened(key.clone()))))
             .when_some(row.icon, |this, icon| {
@@ -247,7 +321,7 @@ impl Sidebar {
     fn heading(
         &self,
         name: &SharedString,
-        first: bool,
+        height: f32,
         share: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -287,28 +361,44 @@ impl Sidebar {
             );
         div()
             .flex_none()
-            .h(px(if first { FIRST_HEADING } else { HEADING }))
-            .pt(px(if first { 6.0 } else { 11.0 }))
+            .h(px(height))
+            .pt(px(height - 19.0))
             .px(px(SIDE))
             .child(name)
             .into_any_element()
     }
 
-    /// The groups with their rows. The open place stays in sight in a group that is folded.
-    fn groups(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// The groups with their rows, and how far down the open place stands. It stays in sight
+    /// in a group that is folded.
+    fn groups(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (Vec<AnyElement>, Option<(SharedString, f32)>) {
         let mut shown = Vec::new();
+        let mut open_at = None;
+        let mut y = 0.0;
         for (index, group) in self.content.groups.iter().enumerate() {
             let share = self.share(group.name.as_ref(), window, cx);
+            let height = match &group.name {
+                Some(_) if index == 0 => FIRST_HEADING,
+                Some(_) => HEADING,
+                None => NO_HEADING,
+            };
             shown.push(match &group.name {
-                Some(name) => self.heading(name, index == 0, share, cx),
-                None => div().flex_none().h(px(NO_HEADING)).into_any_element(),
+                Some(name) => self.heading(name, height, share, cx),
+                None => div().flex_none().h(px(height)).into_any_element(),
             });
+            y += height;
             for row in &group.rows {
-                let open = self.content.open.as_ref() == Some(&row.key);
-                let share = if open { 1.0 } else { share };
+                let share = if self.is_open(row) { 1.0 } else { share };
                 if share <= 0.0 {
                     continue;
                 }
+                if self.is_open(row) {
+                    open_at = Some((row.key.clone(), y));
+                }
+                y += ROW * share;
                 let drawn = div()
                     .flex_none()
                     .h(px(ROW * share))
@@ -320,16 +410,26 @@ impl Sidebar {
                 });
             }
         }
-        shown
+        (shown, open_at)
     }
 }
 
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.theme().colors;
-        let places = self.content.places.iter();
-        let places: Vec<AnyElement> = places.map(|row| self.row(row, cx)).collect();
+        let still = std::mem::take(&mut self.still);
+        let places = &self.content.places;
+        let in_places = places.iter().position(|row| self.is_open(row));
+        let in_places = in_places.map(|index| (places[index].key.clone(), ROW * index as f32));
+        let places: Vec<AnyElement> = places.iter().map(|row| self.row(row, cx)).collect();
+        let (groups, in_groups) = self.groups(window, cx);
+        let in_last = self.content.last.as_ref().filter(|row| self.is_open(row));
+        let in_last = in_last.map(|row| (row.key.clone(), OVER_LAST));
         let last = self.content.last.as_ref().map(|row| self.row(row, cx));
+        let [places_mark, groups_mark, last_mark] = &mut self.marks;
+        let places_mark = places_mark.draw(in_places, still, window, cx);
+        let groups_mark = groups_mark.draw(in_groups, still, window, cx);
+        let last_mark = last_mark.draw(in_last, still, window, cx);
         let scrolled = self.scroll.offset().y < px(0.0);
         div()
             .flex()
@@ -343,16 +443,19 @@ impl Render for Sidebar {
             .child(self.top(cx))
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_none()
                     .flex_col()
                     .px(px(SIDE))
                     .pb(px(5.0))
+                    .children(places_mark)
                     .children(places),
             )
             .child(
                 div()
                     .id("sidebar-groups")
+                    .relative()
                     .flex()
                     .flex_col()
                     .flex_1()
@@ -367,16 +470,19 @@ impl Render for Sidebar {
                     })
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .children(self.groups(window, cx)),
+                    .children(groups_mark)
+                    .children(groups),
             )
             .children(last.map(|row| {
                 div()
+                    .relative()
                     .flex_none()
-                    .pt(px(6.0))
+                    .pt(px(OVER_LAST))
                     .pb(px(7.0))
                     .px(px(SIDE))
                     .border_t_1()
                     .border_color(colors.line)
+                    .children(last_mark)
                     .child(row)
             }))
     }
