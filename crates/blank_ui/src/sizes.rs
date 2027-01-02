@@ -26,3 +26,6 @@ pub const BAR_FIELD_HEIGHT: f32 = 38.0;
 
 /// Width of the sidebar.
 pub const SIDEBAR_WIDTH: f32 = 200.0;
+
+/// Width of the sidebar inside a pane that shows a workspace.
+pub const SIDEBAR_IN_PANE_WIDTH: f32 = 180.0;
