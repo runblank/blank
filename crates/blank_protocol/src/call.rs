@@ -206,11 +206,67 @@ impl Method for Undo {
     type Answer = Decided;
 }
 
-/// Takes a row that waits, needs a look or failed off Today for good.
+/// Takes a row that waits, needs a look or failed off Today for good, and cancels one that
+/// waits for its time.
 pub struct Withdraw;
 
 impl Method for Withdraw {
     const NAME: &'static str = "withdraw";
+    type Params = Decision;
+    type Answer = Decided;
+}
+
+/// Some of the person's actions with a time.
+pub struct Scheduled;
+
+impl Method for Scheduled {
+    const NAME: &'static str = "scheduled";
+    type Params = crate::ScheduledOf;
+    type Answer = crate::ScheduledRows;
+}
+
+/// One action with a time, with everything the Scheduled page shows about it.
+pub struct ScheduledAction;
+
+impl Method for ScheduledAction {
+    const NAME: &'static str = "scheduled_action";
+    type Params = Decision;
+    type Answer = crate::ScheduledFound;
+}
+
+/// Moves an action that waits for its time to another one.
+pub struct Reschedule;
+
+impl Method for Reschedule {
+    const NAME: &'static str = "reschedule";
+    type Params = crate::Reschedule;
+    type Answer = Decided;
+}
+
+/// Runs an action at once that waits for its time, couldn't be done or was taken back. It is
+/// answered when the action has started.
+pub struct RunNow;
+
+impl Method for RunNow {
+    const NAME: &'static str = "run_now";
+    type Params = Decision;
+    type Answer = Decided;
+}
+
+/// Stops an action that runs.
+pub struct StopAction;
+
+impl Method for StopAction {
+    const NAME: &'static str = "stop_action";
+    type Params = Decision;
+    type Answer = Decided;
+}
+
+/// Takes the canceling of an action back: it waits for its time again.
+pub struct PutBack;
+
+impl Method for PutBack {
+    const NAME: &'static str = "put_back";
     type Params = Decision;
     type Answer = Decided;
 }

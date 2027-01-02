@@ -171,6 +171,9 @@ pub struct TodayRows {
     #[serde(default)]
     pub date: Option<String>,
     pub items: Vec<TodayItem>,
+    /// How many of the person's actions wait for their time.
+    #[serde(default)]
+    pub scheduled: u64,
 }
 
 /// The workspace's lists, in the order the top bar shows them.
@@ -264,6 +267,9 @@ pub struct Decided {
     /// Why the workspace refused it, in one plain sentence for the person.
     #[serde(default)]
     pub refusal: Option<String>,
+    /// When it will happen, in seconds since 1970, for a row that waits for its time now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<i64>,
 }
 
 /// One cell of a row, as a list shows it.
@@ -407,6 +413,9 @@ pub enum Notice {
     Mail(Box<crate::Mailbox>),
     /// Something in WhatsApp changed: read again the parts it names.
     WhatsApp(crate::whatsapp::WhatsAppNews),
+    /// An action with a time started, moved on, ended or was moved: read Today and the open
+    /// Scheduled page again.
+    Scheduled,
 }
 
 impl Notice {
@@ -418,13 +427,14 @@ impl Notice {
             Notice::Picture(_) => "picture",
             Notice::Mail(_) => "mail",
             Notice::WhatsApp(_) => "whatsapp",
+            Notice::Scheduled => "scheduled",
         }
     }
 
     /// What the notice carries, when it carries anything.
     pub(crate) fn params(&self) -> Option<Value> {
         match self {
-            Notice::Changed => None,
+            Notice::Changed | Notice::Scheduled => None,
             Notice::Status(status) => serde_json::to_value(status).ok(),
             Notice::Picture(asked) => serde_json::to_value(asked).ok(),
             Notice::Mail(mailbox) => serde_json::to_value(mailbox).ok(),
@@ -436,6 +446,7 @@ impl Notice {
     pub fn read(name: &str, params: Value) -> Option<Notice> {
         match name {
             "changed" => Some(Notice::Changed),
+            "scheduled" => Some(Notice::Scheduled),
             "status" => serde_json::from_value(params)
                 .ok()
                 .map(|status| Notice::Status(Box::new(status))),

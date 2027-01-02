@@ -28,6 +28,7 @@ pub mod pass;
 mod person;
 mod private_file;
 mod schedule;
+mod scheduled;
 mod shared;
 mod sign_in;
 mod store;

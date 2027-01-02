@@ -1525,6 +1525,7 @@ impl Store {
             Notice::Picture(asked) => self.draw_picture(*asked, cx),
             Notice::Mail(mailbox) => self.mail_changed(*mailbox, cx),
             Notice::WhatsApp(news) => self.whatsapp_changed(news, cx),
+            Notice::Scheduled => self.read(cx),
         }
     }
 

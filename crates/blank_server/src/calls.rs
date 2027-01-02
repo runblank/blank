@@ -102,6 +102,9 @@ pub(crate) async fn answer(
     if crate::whatsapp::is_call(method) {
         return crate::whatsapp::answer(shared, caller, method, params).await;
     }
+    if crate::scheduled::is_call(method) {
+        return crate::scheduled::answer(shared, caller, method, params).await;
+    }
     match method {
         name if name == call::Team::NAME => {
             reply::<call::Team, _, _>(params, |asked: blank_protocol::TeamAsk| async move {
@@ -188,7 +191,12 @@ pub(crate) async fn answer(
                         (None, None)
                     }
                 };
-                Ok(TodayRows { day, date, items })
+                Ok(TodayRows {
+                    day,
+                    date,
+                    items,
+                    scheduled: 0,
+                })
             })
             .await
         }
@@ -798,6 +806,7 @@ fn changes_business(method: &str) -> bool {
     ]
     .contains(&method)
         || crate::whatsapp::changes(method)
+        || crate::scheduled::changes(method)
 }
 
 /// The copy job a machine runs. The app's own server has none and does not know these calls.
@@ -855,7 +864,7 @@ fn settings_of(
 
 /// The database that works as the person who asked, or the failure that says the
 /// workspace is not open.
-fn open(caller: &Caller) -> Result<Database, Failure> {
+pub(crate) fn open(caller: &Caller) -> Result<Database, Failure> {
     caller
         .person
         .as_ref()
@@ -910,11 +919,15 @@ async fn decided(
             person.tell(Notice::Changed);
         }
     }
-    Ok(Decided { done, refusal })
+    Ok(Decided {
+        done,
+        refusal,
+        at: None,
+    })
 }
 
 /// Reads what a call was asked with, runs it and writes down what it answers.
-async fn reply<M, F, Fut>(params: Value, run: F) -> Result<Value, Failure>
+pub(crate) async fn reply<M, F, Fut>(params: Value, run: F) -> Result<Value, Failure>
 where
     M: Method,
     F: FnOnce(M::Params) -> Fut,
