@@ -3188,7 +3188,7 @@ mod macos {
     }
 
     fn today_states(_window: &mut Window, cx: &mut App) -> AnyView {
-        let today = cx.new(|_| {
+        let today = cx.new(|cx| {
             Today::new(vec![
                 TodayItem {
                     id: 1,
@@ -3320,7 +3320,7 @@ mod macos {
                     email: None,
                     lines: Vec::new(),
                 },
-            ])
+            ], cx)
         });
 
         cx.new(|_| TodayStates { today }).into()

@@ -447,7 +447,7 @@ impl BlankWindow {
                 VoiceEvent::Send(text) => this.send_words(text, window, cx),
             },
         );
-        let today = cx.new(|_| Today::new(items));
+        let today = cx.new(|cx| Today::new(items, cx));
         let today_subscription = cx.observe(&today, |_, _, cx| cx.notify());
         let today_decisions = cx.subscribe(&today, |this, _, event: &TodayEvent, cx| {
             this.today_event(event, cx);

@@ -5,8 +5,8 @@ use blank_theme::ActiveTheme;
 use blank_ui::motion::{Appear, Leave, Side, Tint};
 use blank_ui::{Button, Mark, MarkKind, RowMenu, RowMenuEvent, RowMenuItem, TextStyles, icons};
 use gpui::{
-    AnyElement, Context, Div, Entity, EventEmitter, Focusable, IntoElement, Render, ScrollHandle,
-    Subscription, Task, Window, div, prelude::*, px,
+    AnyElement, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
+    ScrollHandle, Subscription, Task, Window, div, prelude::*, px,
 };
 
 use crate::action_time::ActionClock;
@@ -90,6 +90,8 @@ pub struct Today {
     shown_action: Option<(i64, Option<ActionKind>)>,
     action_gen: u64,
     action_leave: Leave<ActionOld>,
+    /// The keyboard on the button of the picked row, and on the one beside it.
+    action_focus: [FocusHandle; 2],
     /// The room Today itself has on screen.
     room: Room,
 }
@@ -178,7 +180,7 @@ pub enum TodayEvent {
 impl EventEmitter<TodayEvent> for Today {}
 
 impl Today {
-    pub fn new(items: Vec<TodayItem>) -> Self {
+    pub fn new(items: Vec<TodayItem>, cx: &mut Context<Self>) -> Self {
         Self {
             items,
             scroll: ScrollHandle::new(),
@@ -194,6 +196,7 @@ impl Today {
             plan_tint: None,
             shown_action: None,
             action_gen: 0,
+            action_focus: [cx.focus_handle(), cx.focus_handle()],
             action_leave: Leave::new(),
             room: Room::new(),
         }
@@ -1012,12 +1015,12 @@ impl Render for Today {
         let new_action: Option<AnyElement> = match action_kind {
             Some(ActionKind::Approve { label, email }) => {
                 let id = picked.id;
-                let approve = Button::new(("today-approve", id as u64), label.clone()).on_click(
-                    cx.listener(move |this, _, _, cx| {
+                let approve = Button::new(("today-approve", id as u64), label.clone())
+                    .by_keyboard(&self.action_focus[0])
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.approve(id, cx);
-                    }),
-                );
+                    }));
                 if *email {
                     Some(
                         div()
@@ -1025,12 +1028,15 @@ impl Render for Today {
                             .items_center()
                             .gap(px(8.0))
                             .child(approve)
-                            .child(Button::new(("today-no", id as u64), "No").plain().on_click(
-                                cx.listener(move |_this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    cx.emit(TodayEvent::Deleted(id));
-                                }),
-                            ))
+                            .child(
+                                Button::new(("today-no", id as u64), "No")
+                                    .plain()
+                                    .by_keyboard(&self.action_focus[1])
+                                    .on_click(cx.listener(move |_this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        cx.emit(TodayEvent::Deleted(id));
+                                    })),
+                            )
                             .into_any_element(),
                     )
                 } else {
@@ -1041,6 +1047,7 @@ impl Render for Today {
                 let step = picked.step.clone();
                 Some(
                     Button::new(("today-step", picked.id as u64), *label)
+                        .by_keyboard(&self.action_focus[0])
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.stop_propagation();
                             if let Some(step) = step.clone() {
@@ -1055,6 +1062,7 @@ impl Render for Today {
                 Some(
                     Button::new(("today-again", id as u64), "Try again")
                         .plain()
+                        .by_keyboard(&self.action_focus[0])
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.approve(id, cx);
@@ -1067,6 +1075,7 @@ impl Render for Today {
                 Some(
                     Button::new(("today-undo", id as u64), "Undo")
                         .quiet()
+                        .by_keyboard(&self.action_focus[0])
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.undo(id, cx);
