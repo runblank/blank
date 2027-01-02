@@ -5,19 +5,25 @@
 use std::sync::Arc;
 
 use blank_db::{
-    ActionEnd, Database, DecisionOutcome, WHATSAPP_ABOUT, WhatsAppDecision, WhatsAppRefused,
-    WhatsAppWaiting,
+    ActionEnd, ActionTime, Database, DecisionOutcome, WHATSAPP_ABOUT, WhatsAppDecision,
+    WhatsAppRefused, WhatsAppWaiting,
 };
 use blank_whatsapp::{
-    ChangeCampaign, Function, Listed, Money, Reach, Refusal, SendGroupLink, function,
+    AskPerson, ChangeCampaign, Function, Listed, Money, Reach, Refusal, SendGroupLink, Shape,
+    function,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::words;
+use super::{
+    call::{self, Call},
+    words,
+};
 use crate::{
     person::Person,
+    scheduled::tools::time_of,
     shared::{Caller, Shared},
+    tools::card_text,
     whatsapp::{
         functions::{self, By, Outcome, RUNS, Step, Work, broke},
         meta::NOT_REACHED,
@@ -56,6 +62,37 @@ pub(super) fn waits(function: &Listed, with: &Value) -> bool {
             _ => false,
         },
     }
+}
+
+/// When a call should run, and whether its function can wait for a time at all.
+pub(super) fn time(
+    work: &Work,
+    function: &Listed,
+    call: &Call,
+) -> Result<Option<ActionTime>, Value> {
+    let Some(at) = &call.at else {
+        return Ok(None);
+    };
+    let name = function.name;
+    let its_own = match words::takes(function) {
+        Shape::Fields(fields) => fields.iter().any(|field| field.name == "at"),
+        _ => false,
+    };
+    if its_own {
+        let why = format!("{name} has a time of its own.");
+        return Err(call::no(&why, "the time as at inside with"));
+    }
+    if function.reach == Reach::Looks || name == AskPerson::NAME {
+        let why = format!("{name} can't wait for a time.");
+        return Err(call::no(&why, "the same call without at"));
+    }
+    let at = time_of(&work.db, at);
+    let at = at.map_err(|why| call::no(&why, "a time that is still to come"))?;
+    let By::Agent { turn } = work.by else {
+        return Ok(None);
+    };
+    let turn = Some(turn);
+    Ok(Some(ActionTime { at, turn }))
 }
 
 /// The table with what a function is about.
@@ -100,26 +137,42 @@ fn undo(name: &str, with: &Value) -> Option<Undo> {
 }
 
 /// What the function with these fields is about now, in full.
+///
+/// One that only waits for a time may be about nothing that is kept, such as a new message.
+/// What it would do says enough then.
 async fn about(work: &Work, function: &Listed, with: &Value) -> Result<Value, Vec<Refusal>> {
+    let asks = waits(function, with);
+    if !asks && !WHATSAPP_ABOUT.iter().any(|(of, _)| *of == table(function)) {
+        return Ok(Value::Null);
+    }
     let about = work.db.whatsapp_about(table(function), with).await;
-    let about = about.map_err(broke)?;
-    about.ok_or_else(|| {
-        tracing::error!(function = function.name, "what a row is about wasn't found");
-        vec![Refusal::new(blank_db::NOT_SAVED)]
-    })
+    match about.map_err(broke)? {
+        Some(about) => Ok(about),
+        None if !asks => Ok(Value::Null),
+        None => {
+            tracing::error!(function = function.name, "what a row is about wasn't found");
+            Err(vec![Refusal::new(blank_db::NOT_SAVED)])
+        }
+    }
 }
 
 /// Puts a function that was checked on Today. Gives the row's number.
 pub(super) async fn put(
     work: &Work,
     function: &Listed,
-    with: Value,
+    call: Call,
     would: Value,
-) -> Result<i64, Vec<Refusal>> {
-    let card = card(function.name, &with, &would);
+    time: Option<ActionTime>,
+) -> Result<i64, Value> {
+    let Call { with, card, .. } = call;
+    let card = match words::of(function.name) {
+        Some((_, words)) if words.today.name.is_empty() => own_card(function, &with, card)?,
+        _ => self::card(function.name, &with, &would),
+    };
+    let about = about(work, function, &with).await;
     let waiting = Waiting {
         name: function.name.to_string(),
-        about: about(work, function, &with).await?,
+        about: about.map_err(|no| call::refused(&no))?,
         undo: undo(function.name, &with),
         with,
         would,
@@ -128,8 +181,32 @@ pub(super) async fn put(
     let actor = format!("ai:{}", work.shared.agent());
     let row = work
         .db
-        .add_whatsapp_waiting(actor, card.to_string(), function);
-    row.await.map_err(broke)
+        .add_whatsapp_waiting(actor, card.to_string(), function, time);
+    row.await.map_err(|error| call::refused(&broke(error)))
+}
+
+/// What the row says of a function Blank has no words for: the agent's name and plan, and
+/// beside them everything the function was really given.
+fn own_card(function: &Listed, with: &Value, card: Option<Value>) -> Result<Value, Value> {
+    let asks = format!(
+        "{} with a time needs a card for its row on Today.",
+        function.name
+    );
+    let instead = "the same call with card: a name that says what will happen, and a plan";
+    let card = card.ok_or_else(|| call::no(&asks, instead))?;
+    card_text(&card).map_err(|said| call::no(&said.text, instead))?;
+    let given = with.as_object().into_iter().flatten();
+    let facts = given.filter_map(|(field, value)| {
+        let label = field.replace('_', " ");
+        let mut letters = label.chars();
+        let first = letters.next()?.to_uppercase();
+        let label: String = first.chain(letters).collect();
+        Some(json!({ "label": label, "value": written(value)? }))
+    });
+    let facts: Vec<Value> = facts.collect();
+    Ok(
+        json!({ "name": card["name"], "plan": card["plan"], "table": card["table"], "facts": facts }),
+    )
 }
 
 /// What the row says. Everything in it is from the call and from what Blank itself found

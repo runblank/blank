@@ -22,6 +22,7 @@ use super::functions::{By, Step, Work};
 use crate::{
     mail_reader::boundaries,
     person::Person,
+    scheduled::tools::{at_takes, waits_until},
     shared::Shared,
     tools::{Said, Tool, arguments},
 };
@@ -51,8 +52,9 @@ pub(crate) const TOOLS: &[Tool] = &[
         name: "whatsapp_do",
         description: "Runs a function of the WhatsApp library. One message to one person goes \
                       out at once. What goes to many people, gives money back or can't be \
-                      undone is put on Today and happens when a person says yes. A refusal \
-                      has the reason and what to do instead: do that, and don't send the \
+                      undone is put on Today and happens when a person says yes. With at it is \
+                      always put there, and runs by itself at that time. A refusal has the \
+                      reason and what to do instead: do that, and don't send the \
                       same call again.",
         takes: call_takes,
     },
@@ -83,6 +85,12 @@ fn call_takes() -> Value {
             "with": {
                 "type": "object",
                 "description": "What the function takes, by field.",
+            },
+            "at": at_takes(),
+            "card": {
+                "type": "object",
+                "description": "Only with at, and only when the answer asks for it: name and \
+                                plan for the row on Today, as the guide on cards says.",
             },
         },
         "required": ["name", "with"],
@@ -224,7 +232,8 @@ async fn run(
     if let Some(chat) = only {
         chat.may(&work.db, function, &call.with).await?;
     }
-    let waits = today::waits(function, &call.with);
+    let time = today::time(work, function, &call)?;
+    let waits = time.is_some() || today::waits(function, &call.with);
     let now = if waits { Step::Check } else { step };
     // What the row will be about stays as it was checked until the row is written.
     let _stays = match waits && step == Step::Do {
@@ -243,9 +252,12 @@ async fn run(
         chat.done();
     }
     if waits {
-        let row = today::put(work, function, call.with, would).await;
-        let row = row.map_err(|no| call::refused(&no))?;
-        let waits = format!("Put on Today as number {row}. It happens when the person says yes.");
+        let at = time.map(|time| time.at);
+        let row = today::put(work, function, call, would, time).await?;
+        let waits = match at {
+            Some(at) => format!("Number {row} on Today. {}", waits_until(&work.db, at)),
+            None => format!("Put on Today as number {row}. It happens when the person says yes."),
+        };
         said.insert("waits".into(), json!(waits));
     }
     Ok((said, waits))

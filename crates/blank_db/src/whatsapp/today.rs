@@ -6,7 +6,7 @@ use std::future::Future;
 use anyhow::Context;
 use blank_core::PLAIN_REFUSAL_PREFIX;
 
-use crate::{Database, DecisionOutcome, audit};
+use crate::{ActionTime, Database, DecisionOutcome, audit};
 
 /// What a person decides about a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,23 +56,27 @@ impl WhatsAppRefused {
 
 impl Database {
     /// Puts a function on the person's Today. `card` is what the row says and `function` what
-    /// approving runs, both as JSON text (objects). Gives the row's number.
+    /// approving runs, both as JSON text (objects). With a time it waits for that once it is
+    /// approved. Gives the row's number.
     pub fn add_whatsapp_waiting(
         &self,
         actor: impl Into<String>,
         card: String,
         function: String,
+        time: Option<ActionTime>,
     ) -> impl Future<Output = anyhow::Result<i64>> + Send + 'static {
         let (db, actor) = (self.clone(), actor.into());
         self.run(async move {
             let mut tx = db.core().begin().await.context("begin a row on Today")?;
             let id: i64 = sqlx::query_scalar(
-                "INSERT INTO blank_core.proposals (card, function, status, person) \
-                 VALUES ($1::jsonb, $2::jsonb, 'waiting', $3) RETURNING id",
+                "INSERT INTO blank_core.proposals (card, function, status, person, run_at, turn_id) \
+                 VALUES ($1::jsonb, $2::jsonb, 'waiting', $3, to_timestamp($4), $5) RETURNING id",
             )
             .bind(&card)
             .bind(&function)
             .bind(db.person())
+            .bind(time.map(|time| time.at as f64))
+            .bind(time.and_then(|time| time.turn))
             .fetch_one(&mut *tx)
             .await
             .context("put a function of WhatsApp on Today")?;

@@ -15,6 +15,13 @@ pub(super) struct Call {
     pub(super) name: String,
     #[serde(default)]
     pub(super) with: Value,
+    /// When it should run, as an agent writes a time. Without one it runs at once, or as soon
+    /// as a person says yes.
+    #[serde(default)]
+    pub(super) at: Option<String>,
+    /// What the row on Today says of a function with a time that Blank has no words for.
+    #[serde(default)]
+    pub(super) card: Option<Value>,
 }
 
 /// The function a call names, when it runs and can take what it is given.
